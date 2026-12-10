@@ -1,0 +1,235 @@
+html { background: {BG} !important; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html, body { color: {TEXT} !important; }
+html.folio-wait body { visibility: hidden; }
+body {
+  margin: 0 !important; background: transparent !important; max-width: none !important;
+  font-size: {SIZE}px !important; line-height: {LH} !important;
+  overflow-wrap: break-word; word-wrap: break-word; -webkit-tap-highlight-color: transparent;
+  {BODYFONT}
+}
+* { background-color: transparent !important; color: inherit !important; border-color: {RULE} !important; }
+body * { max-width: 100%; box-sizing: border-box; }
+p, li, blockquote, dd, dt, td, th, figcaption { line-height: {LH} !important; {FONT} }
+p, li, dd, dt { font-size: 1em !important; }
+p { {JUSTIFY} widows: 2; orphans: 2; }
+div, span { {FONT} }
+h1, h2, h3, h4, h5, h6 { line-height: 1.25 !important; {HFONT} break-after: avoid; page-break-after: avoid; }
+a, a * { color: {LINK} !important; text-decoration: none !important; }
+img, svg, video, image { max-width: 100% !important; height: auto; }
+pre, code, kbd, samp, tt { font-family: "Roboto Mono", "Droid Sans Mono", monospace !important; font-size: 0.88em !important; }
+pre { white-space: pre-wrap !important; padding: 0.8em 1em; border-radius: 10px; background: {CODEBG} !important; break-inside: avoid; }
+::selection { background: rgba({ACC}, 0.32); }
+mark { background: rgba({ACC}, 0.24) !important; color: inherit !important; border-radius: 3px; padding: 0 2px; }
+hr { border: 0 !important; height: 1px; background: {RULE} !important; margin: 1.6em 0; }
+table { border-collapse: collapse; }
+
+html.folio-paged { height: 100vh; overflow: hidden !important; touch-action: none; }
+html.folio-paged body { touch-action: none; }
+html.folio-scroll body:not(.folio-sheet):not(.folio-deck) { touch-action: pan-y; }
+html.folio-paged body {
+  box-sizing: border-box !important; height: 100vh !important; width: 100vw !important;
+  padding: {T}px {M}px {B}px {M}px !important; overflow: visible !important;
+  column-width: calc(100vw - {M2}px); -webkit-column-width: calc(100vw - {M2}px);
+  column-gap: {M2}px; -webkit-column-gap: {M2}px; column-fill: auto;
+  will-change: transform;
+}
+html.folio-paged img, html.folio-paged svg, html.folio-paged video {
+  max-height: calc(100vh - {T}px - {B}px - 8px) !important; object-fit: contain; break-inside: avoid;
+}
+html.folio-paged figure, html.folio-paged table, html.folio-paged blockquote { break-inside: avoid-column; }
+html.folio-scroll body { padding: {T}px {M}px {B}px {M}px !important; }
+
+/* ---------- generated docs (Markdown / text) ---------- */
+body.folio-doc { {DOCFONT} }
+.folio-doc h1 { font-size: 1.75em; margin: 0.2em 0 0.7em; font-weight: 600; letter-spacing: -0.01em; }
+.folio-doc h2 { font-size: 1.35em; margin: 1.6em 0 0.6em; font-weight: 600; }
+.folio-doc h3 { font-size: 1.15em; margin: 1.4em 0 0.5em; font-weight: 600; }
+.folio-doc h4, .folio-doc h5, .folio-doc h6 { font-size: 1em; margin: 1.2em 0 0.4em; font-weight: 600; color: {TEXT2} !important; }
+.folio-doc p { margin: 0 0 0.9em; }
+.folio-doc ul, .folio-doc ol { padding-left: 1.4em; margin: 0 0 0.9em; }
+.folio-doc li { margin: 0.2em 0; }
+.folio-doc li::marker { color: {LINK}; }
+.folio-doc li.task { list-style: none; margin-left: -1.4em; }
+.folio-doc li.task .box { display: inline-block; width: 1.05em; height: 1.05em; border: 1.5px solid {TEXT2} !important; border-radius: 5px;
+  margin-right: 0.55em; vertical-align: -0.15em; text-align: center; line-height: 1em !important; font-size: 0.85em; }
+.folio-doc li.task.done .box { background: {LINK} !important; border-color: {LINK} !important; color: {BG} !important; }
+.folio-doc li.task.done { color: {TEXT2} !important; text-decoration: line-through; text-decoration-color: {RULE}; }
+.folio-doc blockquote { margin: 0 0 1em; padding: 0.1em 0 0.1em 1em; border-left: 3px solid {LINK} !important; color: {TEXT2} !important; }
+.folio-doc .callout { margin: 0 0 1em; padding: 0.75em 1em 0.2em; border-radius: 12px; border: 1px solid {CALLOUTBORDER} !important;
+  background: {CALLOUTBG} !important; break-inside: avoid; }
+.folio-doc .callout-title { font-weight: 600; margin-bottom: 0.45em; color: {LINK} !important; }
+.folio-doc .callout-warning .callout-title, .folio-doc .callout-caution .callout-title, .folio-doc .callout-attention .callout-title { color: #F5B94A !important; }
+.folio-doc .callout-danger .callout-title, .folio-doc .callout-error .callout-title, .folio-doc .callout-bug .callout-title { color: #FF6B7A !important; }
+.folio-doc .callout-tip .callout-title, .folio-doc .callout-success .callout-title, .folio-doc .callout-check .callout-title, .folio-doc .callout-done .callout-title { color: #4FE3A2 !important; }
+.folio-doc .callout-quote .callout-title, .folio-doc .callout-example .callout-title { color: #A98BFF !important; }
+.folio-doc code { padding: 0.12em 0.4em; border-radius: 6px; background: {CODEBG} !important; }
+.folio-doc pre code { padding: 0; background: transparent !important; }
+.folio-doc .table { overflow-x: auto; margin: 0 0 1em; }
+.folio-doc table { width: 100%; font-size: 0.92em; }
+.folio-doc th, .folio-doc td { border-bottom: 1px solid {RULE} !important; padding: 0.45em 0.6em; text-align: left; vertical-align: top; }
+.folio-doc th { font-weight: 600; color: {TEXT2} !important; }
+.folio-doc .tag { color: {LINK} !important; background: {CODEBG} !important; border-radius: 999px; padding: 0.05em 0.5em; font-size: 0.88em; }
+.folio-doc .wikilink { color: {LINK} !important; border-bottom: 1px dashed {LINK} !important; }
+.folio-doc img { border-radius: 10px; }
+.folio-txt p { margin: 0 0 0.8em; text-indent: 0; }
+.folio-txt h2 { text-align: center; font-size: 1.2em; margin: 2em 0 1.2em; letter-spacing: 0.04em; }
+p:has(> img), p:has(> svg), div:has(> img:only-child) { text-indent: 0 !important; text-align: center !important; }
+.folio-doc li.task > ul, .folio-doc li.task > ol { margin-left: 1.6em; }
+
+/* ---------- folding headings (Obsidian-style) ---------- */
+.folio-doc section.fold { display: block; }
+.folio-doc .fh { position: relative; -webkit-user-select: none; user-select: none; }
+.folio-doc .fh::before {
+  content: ''; position: absolute; left: -15px; top: 0.66em; width: 6px; height: 6px;
+  border-right: 2px solid {TEXT2}; border-bottom: 2px solid {TEXT2};
+  transform: translateY(-50%) rotate(45deg); transition: transform 0.22s cubic-bezier(.2,.8,.2,1), opacity 0.2s; opacity: 0.45;
+}
+.folio-doc section.collapsed > .fh::before { transform: translateY(-50%) rotate(-45deg); opacity: 0.9; border-color: {LINK} !important; }
+.folio-doc section.collapsed > .fold-body { display: none; }
+.folio-doc section.collapsed > .fh::after { content: '  ···'; color: {TEXT2} !important; font-weight: 400; letter-spacing: 0.1em; }
+.folio-doc .fold-in { animation: folioFoldIn 0.28s cubic-bezier(.2,.8,.2,1); }
+@keyframes folioFoldIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+
+/* ---------- highlights, search hits ---------- */
+mark.folio-hl { color: inherit !important; border-radius: 3px; padding: 0.06em 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+mark.folio-hl.c-y { background: rgba(255, 205, 40, {HLA}) !important; }
+mark.folio-hl.c-g { background: rgba(52, 226, 160, {HLA}) !important; }
+mark.folio-hl.c-b { background: rgba({ACC}, {HLA}) !important; }
+mark.folio-hl.c-p { background: rgba(255, 110, 180, {HLA}) !important; }
+mark.folio-hl.has-note { border-bottom: 2px dotted {TEXT2} !important; border-radius: 3px 3px 0 0; }
+mark.folio-hit { background: rgba({ACC}, 0.55) !important; color: inherit !important; border-radius: 3px; box-shadow: 0 0 0 2px rgba({ACC}, 0.35); animation: folioHit 1.2s ease-out 1; }
+@keyframes folioHit { 0% { box-shadow: 0 0 0 10px rgba({ACC}, 0); } 30% { box-shadow: 0 0 0 4px rgba({ACC}, 0.55); } 100% { box-shadow: 0 0 0 2px rgba({ACC}, 0.35); } }
+img { filter: {IMGFILTER}; }
+
+/* ---------- footnote popup (lives outside the paged body) ---------- */
+.folio-pop { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483000; display: flex; align-items: flex-end;
+  background: rgba(0, 0, 0, 0); transition: background 0.22s; -webkit-tap-highlight-color: transparent; }
+.folio-pop.open { background: rgba(0, 0, 0, 0.28); }
+.folio-pop-card { box-sizing: border-box; width: calc(100% - 24px); margin: 0 12px {POPBOTTOM}px; max-height: 46vh; overflow-y: auto;
+  background: {POPBG} !important; color: {TEXT} !important; border: 1px solid {RULE} !important; border-radius: 20px;
+  padding: 18px 20px 6px; font-size: 0.92em; line-height: 1.5; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  transform: translateY(40px); opacity: 0; transition: transform 0.32s cubic-bezier(.05,.7,.1,1), opacity 0.22s; font-family: inherit; }
+.folio-pop.open .folio-pop-card { transform: none; opacity: 1; }
+.folio-pop-body p { margin: 0 0 0.6em !important; text-indent: 0 !important; }
+.folio-pop-go { color: {LINK} !important; font-size: 0.86em; font-weight: 600; padding: 8px 0 12px; text-align: right; }
+
+/* ---------- Office: theme-aware colours from documents ---------- */
+.bf { background: rgba(var(--f), {FILLA}) !important; }
+.cm { color: hsl(from rgb(var(--c)) h s clamp({LMIN}, l, {LMAX})) !important; }
+.cd { color: {CD} !important; }
+.cl { color: {CL} !important; }
+
+/* ---------- Word ---------- */
+.folio-office .ac { text-align: center !important; }
+.folio-office .ar { text-align: right !important; }
+.folio-office p.tight { margin-bottom: 0.3em; }
+.folio-office p.subtitle { font-size: 1.15em !important; color: {TEXT2} !important; margin: -0.3em 0 1.3em; }
+.folio-office p.li { margin: 0 0 0.35em; padding-left: var(--h); text-indent: calc(-1 * var(--h)) !important; }
+.folio-office .mk { display: inline-block; min-width: var(--h); text-indent: 0 !important; }
+.folio-office .mk.b { color: {LINK} !important; }
+.folio-office .hm { color: {TEXT2} !important; font-weight: 500; }
+.folio-office .gap { height: 0.75em; }
+.folio-office .pb { height: 0; margin: 0; }
+html.folio-paged .folio-office .pb { break-before: column; -webkit-column-break-before: always; }
+.folio-office .tab { display: inline-block; width: 2em; }
+.folio-office .mono { font-family: "Roboto Mono", "Droid Sans Mono", monospace !important; font-size: 0.92em; }
+.folio-office .sc { font-variant: small-caps; }
+.folio-office .tbl { margin: 0.2em 0 1.1em; }
+.folio-office table { width: 100%; font-size: 0.9em; }
+.folio-office table.wide { font-size: 0.76em; }
+.folio-office td { border: 1px solid {RULE} !important; padding: 0.35em 0.5em; vertical-align: top; text-align: left; overflow-wrap: anywhere; }
+.folio-office tr.hd td { font-weight: 600; }
+.folio-office td p { margin: 0 0 0.3em !important; text-indent: 0 !important; }
+.folio-office td p:last-child { margin-bottom: 0 !important; }
+.folio-office .txbx { border: 1px solid {RULE} !important; border-radius: 12px; padding: 0.75em 1em 0.15em; margin: 0.2em 0 1em;
+  background: {CODEBG} !important; break-inside: avoid; }
+.folio-office .txbx ul { margin: 0 0 0.6em; }
+.folio-office .fig { text-align: center !important; text-indent: 0 !important; margin: 0.4em 0 1em; }
+.folio-office img { border-radius: 4px; }
+.folio-office .notes { margin-top: 2.2em; padding-top: 0.7em; border-top: 1px solid {RULE} !important; font-size: 0.86em; color: {TEXT2} !important; }
+.folio-office .notes aside p { margin: 0 0 0.4em; text-indent: 0 !important; }
+.folio-office .notes h2 { font-size: 1.1em; margin-top: 0; }
+.folio-office .fnb { font-weight: 600; margin-right: 0.15em; }
+.folio-office sup.fnref { font-size: 0.7em; line-height: 0; }
+.folio-office .math { font-family: "Noto Serif", serif !important; font-style: italic; }
+.folio-office .math.disp { display: block; text-align: center !important; margin: 0.6em 0; }
+.folio-office .frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; font-size: 0.85em; line-height: 1.15 !important; }
+.folio-office .frac > span:first-child { border-bottom: 1px solid currentColor !important; padding: 0 0.15em; }
+.folio-office .rad { border-top: 1px solid currentColor !important; padding-top: 0.05em; }
+.folio-office .nary { font-size: 1.3em; vertical-align: -0.12em; }
+.folio-office .chart { margin: 0.4em auto 1.1em; break-inside: avoid; }
+.chart-ph { margin: 0.4em 0 1em; height: 4.5em; display: flex; align-items: center; justify-content: center; border: 1px dashed {RULE} !important;
+  border-radius: 12px; color: {TEXT2} !important; font-size: 0.85em; }
+.chart-ph::before { content: attr(data-n); }
+.empty-doc, .sheet-msg { color: {TEXT2} !important; text-align: center !important; font-size: 0.9em; }
+.empty-doc { margin-top: 30vh; }
+
+/* ---------- Excel ---------- */
+html.folio-scroll body.folio-sheet { padding: {T}px {CUT}px {B}px {CUT}px !important; height: 100vh; box-sizing: border-box !important;
+  display: flex; flex-direction: column; overflow: hidden; }
+.sheettabs { flex: none; display: flex; gap: 6px; overflow-x: auto; padding: 0 12px 10px; scrollbar-width: none; }
+.sheettabs::-webkit-scrollbar { display: none; }
+.sheettabs a { flex: none; padding: 0.38em 0.95em; border-radius: 999px; border: 1px solid {RULE} !important; color: {TEXT2} !important;
+  font-size: 0.78em; white-space: nowrap; line-height: 1.3; }
+.sheettabs a::before { content: attr(data-n); }
+.sheettabs a.on { color: {LINK} !important; border-color: {LINK} !important; background: rgba({ACC}, 0.12) !important; }
+.sheetbox { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
+.sheetbox::-webkit-scrollbar { display: none; }
+.xlwrap { position: relative; width: max-content; font-size: calc(0.8em * var(--z, 1)); }
+table.xl { table-layout: fixed; border-collapse: separate !important; border-spacing: 0; font-size: 1em; }
+table.xl td, table.xl th { border: 0 !important; border-right: 1px solid {RULE} !important; border-bottom: 1px solid {RULE} !important;
+  padding: 0 0.3em; height: 1.36em; line-height: 1.25 !important; white-space: nowrap; overflow: hidden; vertical-align: bottom;
+  text-align: left; font-weight: 400; box-sizing: border-box; }
+table.xl.nogrid td { border-color: transparent !important; }
+table.xl th { position: sticky; background-color: {HEADBG} !important; color: {TEXT2} !important; text-align: center; z-index: 3; vertical-align: middle; }
+table.xl th::before { content: attr(data-n); font-size: 0.82em; }
+table.xl thead th { top: 0; z-index: 5; height: 1.55em; }
+table.xl tbody th { left: 0; }
+table.xl thead th.corner { left: 0; z-index: 7; }
+table.xl td.fzc, table.xl th.fzc, table.xl tr.fz td { position: sticky; z-index: 2; background-color: {BG} !important; }
+table.xl thead th.fzc { z-index: 6; background-color: {HEADBG} !important; }
+table.xl tr.fz th { z-index: 4; }
+table.xl tr.fz td.fzc { z-index: 3; }
+table.xl td.fzc.bf, table.xl tr.fz td.bf { background: linear-gradient(rgba(var(--f), {FILLA}), rgba(var(--f), {FILLA})), {BG} !important; }
+table.xl td.r { text-align: right !important; }
+table.xl td.c { text-align: center !important; }
+table.xl td.w { white-space: normal; overflow-wrap: anywhere; }
+table.xl td.vt { vertical-align: top; }
+table.xl td.vm { vertical-align: middle; }
+table.xl td.ov { overflow: visible; }
+table.xl td.err { color: #FF7A88 !important; }
+table.xl td.fx { color: {TEXT2} !important; font-style: italic; }
+table.xl td[data-i="1"] { padding-left: 1em; } table.xl td[data-i="2"] { padding-left: 1.7em; } table.xl td[data-i="3"] { padding-left: 2.4em; }
+table.xl td[data-i="4"] { padding-left: 3.1em; } table.xl td[data-i="5"] { padding-left: 3.8em; } table.xl td[data-i="6"] { padding-left: 4.5em; }
+table.xl tr.skip td, table.xl tr.skip th { height: 1.4em; color: {TEXT2} !important; }
+table.xl a, table.xl a * { text-decoration: underline !important; }
+.xlobj { position: absolute; z-index: 1; overflow: hidden; border-radius: 6px; }
+.xlobj img { width: 100% !important; height: 100% !important; max-width: none !important; object-fit: fill; }
+.xlobj.chart { background: {POPBG} !important; border: 1px solid {RULE} !important; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25); }
+.xlobj.chart svg { width: 100%; height: 100% !important; }
+.xlmeta { display: none; }
+
+/* ---------- PowerPoint ---------- */
+body.folio-deck { font-family: "Google Sans Text", "Google Sans", Roboto, "Noto Sans", sans-serif; }
+.folio-deck .deck { width: calc(min(100%, (100vh - {T}px - {B}px - 70px) * var(--r)) * var(--z, 1)); max-width: none !important; margin: 0 auto; }
+.folio-deck .sw { margin: 0 0 1.5em; }
+.folio-deck .slide { position: relative; width: 100%; aspect-ratio: var(--r); overflow: hidden; container-type: inline-size; border-radius: 8px;
+  box-shadow: 0 2px 18px rgba(0, 0, 0, 0.28), 0 0 0 1px {RULE}; font-family: Roboto, "Noto Sans", sans-serif; line-height: 1.2;
+  text-align: left; color: #000 !important; }
+.folio-deck .slide.broken { background: {CODEBG} !important; }
+.folio-deck .slide * { box-sizing: border-box; max-width: none !important; }
+.folio-deck .sp { position: absolute; }
+.folio-deck .g { position: absolute; left: 0; top: 0; width: 100%; height: 100% !important; overflow: visible; }
+.folio-deck .tx { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; overflow: visible; }
+.folio-deck .pp { margin: 0; overflow-wrap: break-word; }
+.folio-deck .pic { overflow: hidden; }
+.folio-deck .pic img { position: absolute; max-width: none !important; border-radius: 0; }
+.folio-deck .chart svg { width: 100%; height: 100% !important; }
+.folio-deck table.pt { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.folio-deck table.pt td { line-height: 1.2 !important; overflow-wrap: break-word; }
+.folio-deck .slide a, .folio-deck .slide a * { text-decoration: underline !important; }
+.folio-deck .cap { font-size: 0.72em; color: {TEXT2} !important; margin: 0.55em 0 0; text-align: center; letter-spacing: 0.04em; }
+.folio-deck .cap::before { content: attr(data-n); }
+.folio-deck .notes { font-size: 0.88em; color: {TEXT2} !important; margin: 0.6em 0 0; padding: 0.75em 0.95em; border-radius: 12px; background: {CODEBG} !important; }
+.folio-deck .notes p { margin: 0 0 0.45em; }
+.folio-deck .notes p:last-child { margin-bottom: 0; }

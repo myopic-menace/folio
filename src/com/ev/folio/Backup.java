@@ -1,0 +1,176 @@
+package com.ev.folio;
+
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import org.json.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.*;
+
+/**
+ * Backup = reading state + settings, not the books themselves. Books are matched by original file name + size,
+ * so a restore works after a reinstall: entries for books that aren't in the library yet wait until a folder
+ * scan or import brings them in.
+ */
+public final class Backup {
+    static final Set<String> SKIP_PREFS = new HashSet<>(Arrays.asList("folders", "backup_dir", "backup_dir_name", "last_backup", "pending_restore"));
+
+    static String key(Store.Book b) { return (b.srcName != null && !b.srcName.isEmpty() ? b.srcName : b.title) + "|" + b.size; }
+
+    public static JSONObject export(Context c) throws JSONException {
+        Store st = Store.get(c);
+        JSONObject o = new JSONObject();
+        o.put("app", "folio"); o.put("version", 1); o.put("time", System.currentTimeMillis());
+        JSONObject prefs = new JSONObject();
+        for (Map.Entry<String, ?> e : st.prefs.getAll().entrySet()) {
+            String k = e.getKey();
+            if (SKIP_PREFS.contains(k) || k.startsWith("folds_")) continue;
+            Object v = e.getValue();
+            JSONObject t = new JSONObject();
+            if (v instanceof Boolean) t.put("t", "b");
+            else if (v instanceof Integer) t.put("t", "i");
+            else if (v instanceof Long) t.put("t", "l");
+            else if (v instanceof Float) t.put("t", "f");
+            else if (v instanceof String) t.put("t", "s");
+            else continue;
+            t.put("v", v instanceof Float ? (double) (Float) v : v);
+            prefs.put(k, t);
+        }
+        o.put("prefs", prefs);
+        JSONArray books = new JSONArray();
+        for (Store.Book b : st.snapshot()) {
+            JSONObject j = b.toJson();
+            for (String drop : new String[]{"id", "file", "uri", "folder", "cover", "mtime", "missing", "sub", "meta"}) j.remove(drop);
+            j.put("key", key(b));
+            j.put("folds", new JSONArray(st.prefs.getString("folds_" + b.id, "[]")));
+            books.put(j);
+        }
+        o.put("books", books);
+        return o;
+    }
+
+    /** Applies a backup. Returns how many books were matched now (the rest wait for their files). */
+    public static int restore(Context c, JSONObject o) throws JSONException {
+        if (!"folio".equals(o.optString("app"))) throw new JSONException("Not a Folio backup");
+        Store st = Store.get(c);
+        JSONObject prefs = o.optJSONObject("prefs");
+        if (prefs != null) {
+            SharedPreferences.Editor ed = st.prefs.edit();
+            Iterator<String> it = prefs.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (SKIP_PREFS.contains(k)) continue;
+                JSONObject t = prefs.getJSONObject(k);
+                switch (t.optString("t")) {
+                    case "b": ed.putBoolean(k, t.getBoolean("v")); break;
+                    case "i": ed.putInt(k, t.getInt("v")); break;
+                    case "l": ed.putLong(k, t.getLong("v")); break;
+                    case "f": ed.putFloat(k, (float) t.getDouble("v")); break;
+                    case "s": ed.putString(k, t.getString("v")); break;
+                }
+            }
+            ed.apply();
+        }
+        JSONArray books = o.optJSONArray("books");
+        JSONArray pending = new JSONArray();
+        int matched = 0;
+        if (books != null) {
+            Map<String, Store.Book> byKey = new HashMap<>();
+            for (Store.Book b : st.snapshot()) byKey.put(key(b), b);
+            for (int i = 0; i < books.length(); i++) {
+                JSONObject j = books.getJSONObject(i);
+                Store.Book b = byKey.get(j.optString("key"));
+                if (b != null) { apply(st, b, j); matched++; }
+                else pending.put(j);
+            }
+        }
+        st.prefs.edit().putString("pending_restore", pending.toString()).apply();
+        st.save();
+        return matched;
+    }
+
+    static void apply(Store st, Store.Book b, JSONObject j) {
+        Store.Book s = Store.Book.fromJson(j);
+        b.progress = s.progress; b.pos = s.pos; b.where = s.where; b.finished = s.finished; b.hidden = s.hidden;
+        if (s.opened > 0) b.opened = s.opened;
+        b.bookmarks.clear(); b.bookmarks.addAll(s.bookmarks);
+        b.highlights.clear(); b.highlights.addAll(s.highlights);
+        b.cols.clear(); b.cols.addAll(s.cols);
+        if (s.edited) { b.edited = true; b.title = s.title; b.author = s.author; b.series = s.series; b.seriesIndex = s.seriesIndex; }
+        JSONArray folds = j.optJSONArray("folds");
+        if (folds != null && folds.length() > 0) st.prefs.edit().putString("folds_" + b.id, folds.toString()).apply();
+    }
+
+    /** Called when a book enters the library: applies any waiting restore entry for it. */
+    public static void applyPending(Context c, Store.Book b) {
+        Store st = Store.get(c);
+        String raw = st.prefs.getString("pending_restore", null);
+        if (raw == null || raw.length() < 3) return;
+        try {
+            JSONArray a = new JSONArray(raw), rest = new JSONArray();
+            String k = key(b);
+            boolean hit = false;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject j = a.getJSONObject(i);
+                if (!hit && k.equals(j.optString("key"))) { apply(st, b, j); hit = true; }
+                else rest.put(j);
+            }
+            if (hit) st.prefs.edit().putString("pending_restore", rest.toString()).apply();
+        } catch (JSONException ignored) {}
+    }
+
+    public static void write(Context c, OutputStream out) throws IOException, JSONException {
+        out.write(export(c).toString(1).getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static String fileName() {
+        return "folio-backup-" + new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date()) + ".json";
+    }
+
+    /** Writes today's backup into the auto-backup folder and keeps the newest 14. */
+    public static void writeToFolder(Context c, Uri tree) throws Exception {
+        ContentResolver cr = c.getContentResolver();
+        Uri dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        String name = fileName();
+        List<String[]> existing = new ArrayList<>();
+        try (Cursor cur = cr.query(kids, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+            while (cur != null && cur.moveToNext()) {
+                String n = cur.getString(1);
+                if (n != null && n.startsWith("folio-backup-") && n.endsWith(".json")) existing.add(new String[]{cur.getString(0), n});
+            }
+        }
+        for (String[] e : existing) if (e[1].equals(name)) DocumentsContract.deleteDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, e[0]));
+        Uri file = DocumentsContract.createDocument(cr, dir, "application/json", name);
+        if (file == null) throw new IOException("Couldn't create backup file");
+        try (OutputStream out = cr.openOutputStream(file, "wt")) {
+            if (out == null) throw new IOException("Couldn't write backup");
+            write(c, out);
+        }
+        Collections.sort(existing, new Comparator<String[]>() { public int compare(String[] a, String[] b) { return b[1].compareTo(a[1]); } });
+        int keep = 13;   // plus today's
+        for (String[] e : existing) {
+            if (e[1].equals(name)) continue;
+            if (keep-- > 0) continue;
+            try { DocumentsContract.deleteDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, e[0])); } catch (Exception ignored) {}
+        }
+        Store.get(c).prefs.edit().putLong("last_backup", System.currentTimeMillis()).apply();
+    }
+
+    /** Daily auto-backup, run when the library opens. */
+    public static void maybeAuto(final Context ctx) {
+        final Context c = ctx.getApplicationContext();
+        final Store st = Store.get(c);
+        final String dir = st.prefs.getString("backup_dir", null);
+        if (dir == null) return;
+        if (System.currentTimeMillis() - st.prefs.getLong("last_backup", 0) < 20L * 3600 * 1000) return;
+        new Thread(new Runnable() { public void run() {
+            try { writeToFolder(c, Uri.parse(dir)); } catch (Exception e) { e.printStackTrace(); }
+        } }, "folio-backup").start();
+    }
+}

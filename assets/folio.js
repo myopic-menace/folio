@@ -1,0 +1,650 @@
+(function () {
+  'use strict';
+  var P = JSON.parse(Folio.params());
+  var F = window.F = { page: 0, pages: 1, paged: !!P.paged, ready: false };
+  var root = document.documentElement;
+  root.classList.add('folio-wait');
+  var style = document.createElement('style');
+  style.id = 'folio-style';
+  style.textContent = P.css;
+  (document.head || root).appendChild(style);
+  P.tap = P.tap | 0; P.turn = P.turn | 0;
+
+  function W() { return window.innerWidth || 1; }
+  function body() { return document.body; }
+  function modeClass() {
+    root.classList.toggle('folio-paged', F.paged);
+    root.classList.toggle('folio-scroll', !F.paged);
+  }
+  modeClass();
+
+  function measure() {
+    if (!F.paged || !body()) return;
+    F.pages = Math.max(1, Math.round(body().scrollWidth / W()));
+  }
+  // spreadsheets scroll inside their own box; everything else scrolls the page
+  var SHEET = false, DECK = false, SB = null;
+  function initKind() {
+    var b = body();
+    if (!b) return;
+    SHEET = b.classList.contains('folio-sheet');
+    DECK = b.classList.contains('folio-deck');
+    SB = SHEET ? document.querySelector('.sheetbox') : null;
+  }
+  function scTop() { return SB ? SB.scrollTop : window.scrollY; }
+  function viewH() { return SB ? SB.clientHeight : window.innerHeight; }
+  function fullH() { return SB ? SB.scrollHeight : root.scrollHeight; }
+  function maxScroll() { return Math.max(0, fullH() - viewH()); }
+  function scTo(y) { if (SB) SB.scrollTop = y; else window.scrollTo(window.scrollX, y); }
+  function scBy(dy) { (SB || window).scrollBy({ top: dy, behavior: P.turn === 2 ? 'auto' : 'smooth' }); }
+
+  function report() {
+    var f = frac(), end;
+    if (F.paged) end = F.pages <= 1 ? 1 : (F.page + 1) / F.pages;
+    else { var m = maxScroll(); end = m <= 0 ? 1 : Math.min(1, (scTop() + viewH()) / fullH()); if (scTop() >= m - 2) end = 1; }
+    if (DECK && !F.paged) { var sl = currentSlide(); Folio.onPos(f, end, sl[0], sl[1]); return; }
+    Folio.onPos(f, end, F.paged ? F.page : 0, F.paged ? F.pages : 0);
+  }
+  /** [index of the slide in view (0-based, whole deck), slide count]. */
+  function currentSlide() {
+    var deck = document.querySelector('.deck'), list = document.querySelectorAll('.sw');
+    var total = deck ? +deck.getAttribute('data-total') || list.length : list.length;
+    var line = Math.max(P.top, window.innerHeight * 0.35), cur = list.length ? list[0] : null;
+    for (var i = 0; i < list.length; i++) { if (list[i].getBoundingClientRect().top <= line) cur = list[i]; else break; }
+    var n = cur ? parseInt((cur.id || 's1').substring(1), 10) || 1 : 1;
+    return [n - 1, total];
+  }
+  var fadeTimer = 0;
+  function setPage(p, anim) {
+    p = Math.max(0, Math.min(F.pages - 1, p | 0));
+    var prev = F.page;
+    F.page = p;
+    var b = body(); if (!b) return;
+    var tf = 'translate3d(' + (-p * W()) + 'px,0,0)';
+    clearTimeout(fadeTimer);
+    if (anim && P.turn === 1 && prev !== p) {
+      b.style.transition = 'opacity 110ms ease-in';
+      b.style.opacity = '0';
+      fadeTimer = setTimeout(function () {
+        b.style.transition = 'none';
+        b.style.transform = tf;
+        void b.offsetWidth;
+        b.style.transition = 'opacity 170ms ease-out';
+        b.style.opacity = '1';
+      }, 110);
+    } else {
+      b.style.transition = anim && P.turn === 0 ? 'transform 270ms cubic-bezier(.22,.8,.24,1)' : 'none';
+      b.style.transform = tf;
+      b.style.opacity = '';
+    }
+    report();
+  }
+  function frac() {
+    if (F.paged) return F.pages <= 1 ? 0 : F.page / F.pages;
+    var m = maxScroll();
+    return m <= 0 ? 0 : scTop() / m;
+  }
+  function goFrac(f) {
+    if (F.paged) setPage(Math.floor(f * F.pages + 1e-4), false);
+    else { scTo(Math.round(f * maxScroll())); report(); }
+  }
+  function findAnchor(id) {
+    if (!id) return null;
+    return document.getElementById(id) || document.getElementsByName(id)[0] || null;
+  }
+  /** Bring a rectangle (viewport coords) into view: its page, or ~30% down the screen when scrolling. */
+  function showRect(rect) {
+    if (F.paged) setPage(Math.floor((rect.left + F.page * W() + 2) / W()), false);
+    else { window.scrollTo(window.scrollX, Math.max(0, rect.top + window.scrollY - window.innerHeight * 0.3)); report(); }
+  }
+  function showEl(el) {
+    if (SB) { el.scrollIntoView({ block: 'center', inline: 'center' }); report(); }
+    else showRect(el.getBoundingClientRect());
+  }
+
+  // ---- Obsidian-style folding (Markdown) ----
+  function sectionOf(h) { var s = h && h.parentNode; return s && s.classList && s.classList.contains('fold') ? s : null; }
+  function reveal(el) {
+    for (var n = el; n && n !== document.body; n = n.parentNode) {
+      if (n.classList && n.classList.contains('fold') && n.classList.contains('collapsed') && !(sectionOf(el) === n && el.classList && el.classList.contains('fh'))) n.classList.remove('collapsed');
+    }
+  }
+  function afterFold(keepEl) {
+    if (F.paged) {
+      measure();
+      if (keepEl) { var r = keepEl.getBoundingClientRect(); setPage(Math.floor((r.left + F.page * W() + 2) / W()), false); }
+      else setPage(Math.min(F.page, F.pages - 1), false);
+    } else report();
+  }
+  function toggleFold(h) {
+    var s = sectionOf(h);
+    if (!s) return;
+    var collapsed = s.classList.toggle('collapsed');
+    if (!collapsed) {
+      var b = s.querySelector(':scope > .fold-body');
+      if (b) { b.classList.remove('fold-in'); void b.offsetWidth; b.classList.add('fold-in'); }
+    }
+    Folio.onFold(h.id, collapsed);
+    afterFold(h);
+  }
+  F.foldAll = function (collapse) {
+    var list = document.querySelectorAll('section.fold');
+    var ids = [];
+    for (var i = 0; i < list.length; i++) {
+      list[i].classList.toggle('collapsed', collapse);
+      var h = list[i].querySelector(':scope > .fh');
+      if (collapse && h) ids.push(h.id);
+    }
+    Folio.setFolds(JSON.stringify(ids));
+    if (F.paged) { measure(); setPage(0, false); } else { window.scrollTo(0, 0); report(); }
+  };
+  function applyFolds(ids) {
+    if (!ids || !ids.length) return;
+    for (var i = 0; i < ids.length; i++) {
+      var s = sectionOf(document.getElementById(ids[i]));
+      if (s) s.classList.add('collapsed');
+    }
+  }
+
+  function goAnchor(id) {
+    var el = findAnchor(id);
+    if (!el) return false;
+    reveal(el);
+    if (F.paged) measure();
+    if (F.paged) {
+      var r = el.getBoundingClientRect();
+      setPage(Math.floor((r.left + F.page * W() + 2) / W()), false);
+    } else if (SB) {
+      el.scrollIntoView({ block: 'start' });
+      report();
+    } else {
+      window.scrollTo(window.scrollX, Math.max(0, el.getBoundingClientRect().top + window.scrollY - P.top));
+      report();
+    }
+    return true;
+  }
+  F.goAnchor = goAnchor;
+  F.goFrac = goFrac;
+
+  // ---- text index: the chapter's visible text with whitespace collapsed (must match the app's search) ----
+  var IDX = null;
+  var WS = /[\s\u00a0\ufeff]/;
+  function skipNode(n) {
+    for (var p = n.parentNode; p && p !== document.body; p = p.parentNode) {
+      var t = p.nodeName;
+      if (t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT' || t === 'TITLE') return true;
+      if (t === 'svg' && p.getAttribute('class') === 'noidx') return true;
+    }
+    return false;
+  }
+  function index() {
+    if (IDX) return IDX;
+    var chars = [], nodes = [], offs = [];
+    var lastSpace = true;
+    var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    var n;
+    while ((n = w.nextNode())) {
+      if (skipNode(n)) continue;
+      var d = n.data;
+      for (var i = 0; i < d.length; i++) {
+        var ch = d.charAt(i);
+        if (ch === '\u00ad') continue;
+        if (WS.test(ch)) { if (lastSpace) continue; ch = ' '; lastSpace = true; } else lastSpace = false;
+        chars.push(ch); nodes.push(n); offs.push(i);
+      }
+    }
+    var lower = new Array(chars.length);
+    for (var k = 0; k < chars.length; k++) { var l = chars[k].toLowerCase(); lower[k] = l.length === 1 ? l : chars[k]; }
+    IDX = { text: chars.join(''), lower: lower.join(''), nodes: nodes, offs: offs };
+    return IDX;
+  }
+  /** Normalized index of the first character at or after a DOM point. */
+  function pointIndex(container, offset) {
+    var I = index();
+    var r = document.createRange();
+    try { r.setStart(container, offset); } catch (x) { return 0; }
+    var lo = 0, hi = I.nodes.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1, c;
+      try { c = r.comparePoint(I.nodes[mid], I.offs[mid]); } catch (x) { c = 1; }
+      if (c < 0) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+  /** Wraps [start,end) of the index in elements made by make(); returns them in document order. */
+  function wrapRange(start, end, make) {
+    var I = index();
+    end = Math.min(end, I.text.length);
+    if (start >= end) return [];
+    var segs = [], i = start;
+    while (i < end) {
+      var node = I.nodes[i], j = i;
+      while (j + 1 < end && I.nodes[j + 1] === node) j++;
+      segs.push([node, I.offs[i], I.offs[j] + 1]);
+      i = j + 1;
+    }
+    var out = [];
+    for (var k = segs.length - 1; k >= 0; k--) {
+      var s = segs[k];
+      if (!s[0].parentNode) continue;
+      var r = document.createRange();
+      r.setStart(s[0], s[1]); r.setEnd(s[0], s[2]);
+      var m = make();
+      try { r.surroundContents(m); out.unshift(m); } catch (x) {}
+    }
+    IDX = null;
+    return out;
+  }
+  function unwrap(selector) {
+    var list = document.querySelectorAll(selector);
+    var parents = [];
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i], p = m.parentNode;
+      if (!p) continue;
+      while (m.firstChild) p.insertBefore(m.firstChild, m);
+      p.removeChild(m);
+      parents.push(p);
+    }
+    for (var k = 0; k < parents.length; k++) parents[k].normalize();
+    if (list.length) IDX = null;
+  }
+  function rectOfIndex(i) {
+    var I = index();
+    if (!I.nodes.length) return null;
+    i = Math.max(0, Math.min(I.nodes.length - 1, i));
+    var r = document.createRange();
+    r.setStart(I.nodes[i], I.offs[i]); r.setEnd(I.nodes[i], I.offs[i] + 1);
+    var rects = r.getClientRects();
+    return rects.length ? rects[0] : r.getBoundingClientRect();
+  }
+  F._text = function () { return index().text; };
+  F.goOffset = function (i) {
+    var I = index();
+    if (!I.nodes.length) return;
+    var n = I.nodes[Math.max(0, Math.min(I.nodes.length - 1, i))];
+    reveal(n.parentNode);
+    if (F.paged) measure();
+    if (SB) { showEl(n.parentNode); return; }
+    var rect = rectOfIndex(i);
+    if (rect) showRect(rect);
+  };
+
+  // ---- selection \u2192 highlights ----
+  F.selInfo = function () {
+    var s = window.getSelection();
+    if (!s || s.isCollapsed || !s.rangeCount) return null;
+    var r = s.getRangeAt(0);
+    var I = index();
+    var a = pointIndex(r.startContainer, r.startOffset), b = pointIndex(r.endContainer, r.endOffset);
+    while (a < b && I.text.charAt(a) === ' ') a++;
+    while (b > a && I.text.charAt(b - 1) === ' ') b--;
+    if (b <= a) return null;
+    return JSON.stringify({ start: a, end: b, text: I.text.substring(a, b) });
+  };
+  F.clearSel = function () { var s = window.getSelection(); if (s) s.removeAllRanges(); };
+  function hlClass(h) { return 'folio-hl c-' + (h.c || 'y') + (h.note ? ' has-note' : ''); }
+  F.addHl = function (h) {
+    wrapRange(h.start, h.end, function () {
+      var m = document.createElement('mark');
+      m.className = hlClass(h);
+      m.setAttribute('data-hl', h.id);
+      return m;
+    });
+    if (F.paged && F.ready) { var p = F.page; measure(); if (F.page >= F.pages) setPage(F.pages - 1, false); else F.page = p; }
+  };
+  F.updateHl = function (h) {
+    var list = document.querySelectorAll('mark[data-hl="' + h.id + '"]');
+    for (var i = 0; i < list.length; i++) list[i].className = hlClass(h);
+  };
+  F.removeHl = function (id) { unwrap('mark[data-hl="' + id + '"]'); };
+
+  // ---- search hit ----
+  F.find = function (start, len, q) {
+    unwrap('mark.folio-hit');
+    var I = index();
+    q = (q || '').toLowerCase();
+    if (I.lower.substr(start, len) !== q) {
+      // fall back to the occurrence nearest the expected spot
+      var best = -1, pos = I.lower.indexOf(q);
+      while (pos >= 0) { if (best < 0 || Math.abs(pos - start) < Math.abs(best - start)) best = pos; pos = I.lower.indexOf(q, pos + 1); }
+      if (best < 0) return false;
+      start = best;
+    }
+    var marks = wrapRange(start, start + len, function () { var m = document.createElement('mark'); m.className = 'folio-hit'; return m; });
+    if (!marks.length) return false;
+    reveal(marks[0]);
+    if (F.paged) measure();
+    showEl(marks[0]);
+    return true;
+  };
+  F.clearFind = function () { unwrap('mark.folio-hit'); };
+
+  F.next = function () {
+    closePop();
+    if (F.paged) {
+      if (F.page < F.pages - 1) setPage(F.page + 1, true); else Folio.next();
+    } else {
+      if (scTop() >= maxScroll() - 2) Folio.next();
+      else scBy(SB ? viewH() - 40 : window.innerHeight - P.top - P.bottom - 24);
+    }
+  };
+  F.prev = function () {
+    closePop();
+    if (F.paged) {
+      if (F.page > 0) setPage(F.page - 1, true); else Folio.prev();
+    } else {
+      if (scTop() <= 2) Folio.prev();
+      else scBy(-(SB ? viewH() - 40 : window.innerHeight - P.top - P.bottom - 24));
+    }
+  };
+  F.setCss = function (css, paged, top, bottom) {
+    var keep = frac();
+    P.top = top; P.bottom = bottom;
+    style.textContent = css;
+    F.paged = !!paged;
+    modeClass();
+    var b = body();
+    if (b && !F.paged) { b.style.transform = 'none'; b.style.transition = 'none'; b.style.opacity = ''; }
+    requestAnimationFrame(function () { measure(); freeze(); goFrac(keep); });
+  };
+  F.setOpts = function (tap, turn) { P.tap = tap | 0; P.turn = turn | 0; };
+  F.frac = frac;
+
+  function relayout() {
+    if (!F.ready) return;
+    var keep = frac();
+    measure();
+    freeze();
+    goFrac(keep);
+  }
+
+  // ---- spreadsheet frozen panes: sticky offsets for the frozen rows / columns ----
+  function freeze() {
+    if (!SB) return;
+    var t = SB.querySelector('table.xl');
+    if (!t) return;
+    var sl = SB.scrollLeft, stp = SB.scrollTop, i, k;
+    var stuck = t.querySelectorAll('[data-fc], tr.fz > *');
+    for (i = 0; i < stuck.length; i++) { stuck[i].style.left = ''; stuck[i].style.top = ''; }
+    SB.scrollLeft = 0; SB.scrollTop = 0;
+    var rows = t.querySelectorAll('tr.fz'), tops = [];
+    for (i = 0; i < rows.length; i++) tops.push(rows[i].offsetTop);
+    var heads = t.querySelectorAll('thead th[data-fc]'), lefts = [];
+    for (i = 0; i < heads.length; i++) lefts.push([heads[i].getAttribute('data-fc'), heads[i].offsetLeft]);
+    for (i = 0; i < rows.length; i++) { var cs = rows[i].children; for (k = 0; k < cs.length; k++) cs[k].style.top = tops[i] + 'px'; }
+    for (i = 0; i < lefts.length; i++) {
+      var cells = t.querySelectorAll('[data-fc="' + lefts[i][0] + '"]');
+      for (k = 0; k < cells.length; k++) cells[k].style.left = lefts[i][1] + 'px';
+    }
+    SB.scrollLeft = sl; SB.scrollTop = stp;
+  }
+
+  // ---- pinch to zoom (spreadsheets and slides) ----
+  var Z = +P.zoom > 0 ? +P.zoom : 1, pinch = null;
+  function zoomable() { return SHEET || DECK; }
+  function zMin() { return SHEET ? 0.4 : 1; }
+  function zMax() { return SHEET ? 3 : 4; }
+  function zTarget() { return SB ? SB.querySelector('.xlwrap') : document.querySelector('.deck'); }
+  function applyZoom() { Z = Math.max(zMin(), Math.min(zMax(), Z)); root.style.setProperty('--z', String(Z)); }
+  function tdist(t) { var dx = t[0].clientX - t[1].clientX, dy = t[0].clientY - t[1].clientY; return Math.sqrt(dx * dx + dy * dy) || 1; }
+
+  function start() {
+    if (F.ready) return;
+    F.ready = true;
+    initKind();
+    if (zoomable()) applyZoom();
+    freeze();
+    applyFolds(P.folds);
+    if (P.hls) for (var i = 0; i < P.hls.length; i++) F.addHl(P.hls[i]);
+    measure();
+    var placed = false;
+    if (P.find) placed = F.find(P.find.start, P.find.len, P.find.q);
+    if (!placed && P.offset >= 0 && P.offset !== undefined && P.offset !== null) { F.goOffset(P.offset); placed = true; }
+    if (!placed && !(P.anchor && goAnchor(P.anchor))) goFrac(P.frac || 0);
+    root.classList.remove('folio-wait');
+    Folio.ready();
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    setTimeout(start, 1200);
+    var imgs = document.images, pending = 0;
+    for (var i = 0; i < imgs.length; i++) if (!imgs[i].complete) pending++;
+    if (pending === 0) {
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { requestAnimationFrame(start); });
+      else start();
+    }
+  });
+  window.addEventListener('load', function () { if (F.ready) relayout(); else start(); });
+  window.addEventListener('resize', function () { setTimeout(relayout, 60); });
+
+  var scrollTimer = 0;
+  document.addEventListener('scroll', function () {
+    if (F.paged || !F.ready) return;
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(report, 120);
+  }, { passive: true, capture: true });
+
+  // ---- footnote popups ----
+  var pop = null;
+  function closePop() {
+    if (!pop) return;
+    var p = pop; pop = null;
+    p.classList.remove('open');
+    setTimeout(function () { if (p.parentNode) p.parentNode.removeChild(p); }, 220);
+  }
+  F.closePop = function () { var had = !!pop; closePop(); return had; };
+  function isNoteref(a) {
+    var t = (a.getAttribute('epub:type') || '') + ' ' + (a.getAttribute('role') || '') + ' ' + (a.getAttribute('type') || '');
+    if (/noteref/i.test(t)) return true;
+    var txt = (a.textContent || '').trim();
+    if (txt.length > 0 && txt.length <= 5 && /^[\[(]?([0-9]{1,3}|[a-z]|[ivx]{1,4}|[*\u2020\u2021\u00a7\u00b6]{1,3})[\])]?$/i.test(txt)) {
+      if (a.closest('sup') || a.querySelector('sup')) return true;
+      if (/(note|fn|footnote|endnote)/i.test((a.className || '') + ' ' + (a.id || '') + ' ' + (a.getAttribute('href') || ''))) return true;
+    }
+    return false;
+  }
+  function noteBlock(doc, id) {
+    var el = doc.getElementById(id) || doc.getElementsByName(id)[0];
+    if (!el) return null;
+    var block = /^(ASIDE|LI|DD|P|DIV|SECTION|TD|BLOCKQUOTE)$/.test(el.nodeName) ? el : el.closest('aside, li, dd, p, div, section, td, blockquote');
+    return block || el;
+  }
+  function popup(block, go, ref) {
+    closePop();
+    var wrap = document.createElement('div');
+    wrap.className = 'folio-pop';
+    var card = document.createElement('div');
+    card.className = 'folio-pop-card';
+    var b = document.createElement('div');
+    b.className = 'folio-pop-body';
+    b.innerHTML = block.innerHTML;
+    var ids = b.querySelectorAll('[id]');
+    for (var i = 0; i < ids.length; i++) ids[i].removeAttribute('id');
+    var links = b.querySelectorAll('a');
+    var refId = ref && ref.id ? ref.id : (ref && ref.parentNode && ref.parentNode.id ? ref.parentNode.id : '');
+    var refText = ref ? (ref.textContent || '').trim() : '';
+    for (var k = 0; k < links.length; k++) {
+      var L = links[k], txt = (L.textContent || '').trim(), h = L.getAttribute('href') || '';
+      var back = /^(\u21a9|\u2191|back|return|\^)/i.test(txt) || /backlink|noteref/i.test((L.getAttribute('epub:type') || '') + ' ' + (L.getAttribute('role') || ''))
+        || (refId && h.slice(-(refId.length + 1)) === '#' + refId) || (k === 0 && refText && txt === refText);
+      if (back) L.parentNode.removeChild(L);
+      else L.removeAttribute('href');
+    }
+    var first = b.firstElementChild || b;
+    if (first.firstChild && first.firstChild.nodeType === 3) first.firstChild.data = first.firstChild.data.replace(/^[\s.)\]]+/, '');
+    card.appendChild(b);
+    var g = document.createElement('div');
+    g.className = 'folio-pop-go';
+    g.textContent = 'Go to note \u203a';
+    g.addEventListener('click', function (e) { e.stopPropagation(); closePop(); go(); });
+    card.appendChild(g);
+    wrap.appendChild(card);
+    wrap.addEventListener('click', function (e) { if (e.target === wrap) closePop(); });
+    root.appendChild(wrap);
+    pop = wrap;
+    requestAnimationFrame(function () { requestAnimationFrame(function () { wrap.classList.add('open'); }); });
+  }
+  function tryFootnote(a) {
+    if (!isNoteref(a)) return false;
+    var href = a.getAttribute('href') || '';
+    var u;
+    try { u = new URL(href, location.href); } catch (x) { return false; }
+    if (!u.hash) return false;
+    var id = decodeURIComponent(u.hash.substring(1));
+    var block = null, go;
+    if (u.pathname === location.pathname) {
+      block = noteBlock(document, id);
+      go = function () { goAnchor(id); };
+    } else {
+      var html = Folio.footnote(decodeURIComponent(u.pathname.substring(1)));
+      if (html) {
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        block = noteBlock(doc, id);
+      }
+      go = function () { location.href = u.href; };
+    }
+    if (!block || !(block.textContent || '').trim()) return false;
+    popup(block, go, a);
+    return true;
+  }
+
+  // ---- touch: swipe / tap zones ----
+  var sx = 0, sy = 0, st = 0, dragging = false, multi = false, inPop = false, imgTap = null;
+  var swipeBlocked = false;
+  function hScrollable(el) {
+    for (var n = el; n && n !== document.body && n !== document; n = n.parentNode) {
+      if (n.nodeType === 1 && n.scrollWidth > n.clientWidth + 2) {
+        var o = getComputedStyle(n).overflowX;
+        if (o === 'auto' || o === 'scroll') return true;
+      }
+    }
+    return false;
+  }
+  function insidePop(el) { for (var n = el; n; n = n.parentNode) if (n.classList && n.classList.contains('folio-pop')) return true; return false; }
+  document.addEventListener('touchstart', function (e) {
+    multi = e.touches.length > 1;
+    if (e.touches.length === 2 && zoomable() && F.ready) {
+      var tg = zTarget();
+      if (tg) {
+        var r = tg.getBoundingClientRect();
+        var mx = (e.touches[0].clientX + e.touches[1].clientX) / 2, my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        pinch = { d: tdist(e.touches), s: 1, tg: tg, mx: mx, my: my, ox: mx - r.left, oy: my - r.top };
+        tg.style.transformOrigin = pinch.ox + 'px ' + pinch.oy + 'px';
+        tg.style.willChange = 'transform';
+      }
+    }
+    var t = e.touches[0];
+    sx = t.clientX; sy = t.clientY; st = Date.now(); dragging = false; swipeBlocked = false;
+    inPop = insidePop(e.target);
+  }, { passive: true });
+  document.addEventListener('touchmove', function (e) {
+    if (pinch && e.touches.length === 2) {
+      var nz = Math.max(zMin(), Math.min(zMax(), Z * tdist(e.touches) / pinch.d));
+      pinch.s = nz / Z;
+      pinch.tg.style.transform = 'scale(' + pinch.s + ')';
+      return;
+    }
+    if (multi || !F.ready || inPop) return;
+    if (!F.paged) {
+      // scroll layout: a horizontal swipe turns a screenful, like a page
+      if (SHEET || DECK || swipeBlocked) return;
+      var u = e.touches[0], ux = u.clientX - sx, uy = u.clientY - sy;
+      if (!dragging && Math.abs(ux) > 12 && Math.abs(ux) > Math.abs(uy) * 1.3 && !hasSelection()) {
+        if (hScrollable(e.target)) swipeBlocked = true; else dragging = true;
+      }
+      return;
+    }
+    var t = e.touches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    if (!dragging && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3 && !hasSelection()) { dragging = true; closePop(); }
+    if (dragging && P.turn === 0) {
+      var edge = (dx > 0 && F.page === 0) || (dx < 0 && F.page === F.pages - 1);
+      var b = body();
+      b.style.transition = 'none';
+      b.style.transform = 'translate3d(' + (-F.page * W() + (edge ? dx * 0.25 : dx)) + 'px,0,0)';
+    }
+  }, { passive: true });
+  document.addEventListener('touchend', function (e) {
+    if (pinch && e.touches.length < 2) {
+      var p = pinch;
+      pinch = null;
+      p.tg.style.transform = '';
+      p.tg.style.willChange = '';
+      var nz = Math.max(zMin(), Math.min(zMax(), Z * p.s));
+      if (Math.abs(nz - Z) > 0.005) {
+        var k = nz / Z;
+        Z = nz;
+        applyZoom();
+        freeze();
+        var r2 = p.tg.getBoundingClientRect();
+        var dx = r2.left + p.ox * k - p.mx, dy = r2.top + p.oy * k - p.my;
+        if (SB) { SB.scrollLeft += dx; SB.scrollTop += dy; } else window.scrollBy(dx, dy);
+        if (Folio.zoom) Folio.zoom(Z);
+        report();
+      }
+    }
+    if (multi) { if (e.touches.length === 0) multi = false; return; }
+    if (inPop) return;
+    var t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy, dt = Date.now() - st;
+    if (dragging) {
+      dragging = false;
+      var v = Math.abs(dx) / Math.max(1, dt);
+      if (!F.paged) { if (Math.abs(dx) > W() * 0.18 || v > 0.35) { if (dx < 0) F.next(); else F.prev(); } return; }
+      if (Math.abs(dx) > W() * 0.18 || v > 0.35) { if (dx < 0) F.next(); else F.prev(); }
+      else setPage(F.page, true);
+      return;
+    }
+    if (hasSelection()) return;
+    if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 380) {
+      if (pop) { closePop(); return; }
+      var x = t.clientX / W();
+      var center = x >= 0.27 && x <= 0.73;
+      var el = e.target;
+      while (el && el !== document) {
+        if (el.tagName) {
+          var tag = el.tagName.toLowerCase();
+          if (tag === 'a' && el.getAttribute('href')) return;
+          if (el.classList && el.classList.contains('fh')) { toggleFold(el); return; }
+          if (tag === 'mark' && el.classList.contains('folio-hl')) { Folio.hlTap(el.getAttribute('data-hl')); return; }
+          if (center && (tag === 'img' || tag === 'image')) {
+            // double-tap a picture to open it; a single tap still shows the menu
+            var src = tag === 'img' ? (el.currentSrc || el.src) : (el.getAttribute('href') || el.getAttribute('xlink:href'));
+            if (src) {
+              try { src = new URL(src, location.href).href; } catch (x) {}
+              if (imgTap && imgTap.src === src && Date.now() - imgTap.t < 320) { clearTimeout(imgTap.timer); imgTap = null; Folio.image(src); return; }
+              if (imgTap) clearTimeout(imgTap.timer);
+              imgTap = { src: src, t: Date.now(), timer: setTimeout(function () { imgTap = null; Folio.toggle(); }, 300) };
+              return;
+            }
+          }
+        }
+        el = el.parentNode;
+      }
+      if (SHEET) { Folio.toggle(); return; }
+      // tap zones: 0 = left back / right forward, 1 = both sides forward, 2 = left forward / right back
+      if (center) Folio.toggle();
+      else if (x < 0.27) { if (P.tap === 0) F.prev(); else F.next(); }
+      else { if (P.tap === 2) F.prev(); else F.next(); }
+    }
+  }, { passive: true });
+
+  function hasSelection() {
+    var s = window.getSelection && window.getSelection();
+    return !!(s && !s.isCollapsed && String(s).length > 0);
+  }
+
+  // links: footnotes pop up; in-document (#id) jumps are handled here so the paged layout isn't scrolled
+  document.addEventListener('click', function (e) {
+    var el = e.target;
+    while (el && el !== document && !(el.tagName && el.tagName.toLowerCase() === 'a')) el = el.parentNode;
+    if (!el || el === document || insidePop(el)) return;
+    var href = el.getAttribute('href') || '';
+    if (!href) return;
+    if (tryFootnote(el)) { e.preventDefault(); return; }
+    var u;
+    try { u = new URL(href, location.href); } catch (x) { return; }
+    if (u.origin === location.origin && u.pathname === location.pathname) {
+      e.preventDefault();
+      if (u.hash) goAnchor(decodeURIComponent(u.hash.substring(1)));
+    }
+  }, true);
+})();

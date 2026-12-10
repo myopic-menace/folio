@@ -1,0 +1,11 @@
+# Build output
+build/
+out/
+dist/
+# Signing material: never commit
+*.p12
+*.jks
+*.keystore
+*.pass
+pass.txt
+*-pass.txt

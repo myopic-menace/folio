@@ -1,0 +1,3218 @@
+package com.ev.folio;
+
+import android.app.Activity;
+import android.app.ActivityOptions;
+import android.content.Intent;
+import android.graphics.*;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.text.format.DateUtils;
+import android.view.*;
+import android.view.animation.*;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+
+public class LibraryActivity extends Activity implements Sync.Listener {
+    static final int REQ_IMPORT = 7, REQ_FOLDER = 8, REQ_COVER = 9, REQ_BACKUP_SAVE = 10, REQ_RESTORE = 11, REQ_BACKUP_DIR = 12, REQ_FOLDER_WRITE = 13;
+    static final String[] SORT_KEYS = {"recent", "title", "author", "series", "progress", "size", "added", "year"};
+    static final String[] SORT_NAMES = {"Recently read", "Title", "Author", "Series", "Progress", "File size", "Date added", "First published"};
+    static final String[] SORT_SHORT = {"Recent", "Title", "Author", "Series", "Progress", "Size", "Added", "Published"};
+
+    Store st;
+    FrameLayout root;
+    ListView list;
+    Adapter adapter;
+    String filterKey;
+    String query = "";
+    boolean searching;
+    EditText searchField;
+    int insetTop, insetBottom, insetLeft, insetRight;
+    final Handler h = new Handler(Looper.getMainLooper());
+    TextView busy, countText;
+    // resume pill
+    LinearLayout pill;
+    Store.Book pillBook;
+    boolean pillHidden;
+    // pending removal (undo)
+    final List<Store.Book> pendingRemove = new ArrayList<>();
+    View undoBar;
+    static boolean pruned;
+    final Runnable commitRemove = new Runnable() { public void run() { commitRemoval(); } };
+    Object searchBack, selectBack;
+    // multi-select
+    final LinkedHashSet<String> selected = new LinkedHashSet<>();
+    boolean selecting;
+    LinearLayout selTop, selBottom;
+    TextView selCount;
+    // pull to refresh
+    FrameLayout ptr;
+    boolean refreshing;
+    String coverTarget;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Ui.init(this);
+        Ui.edgeToEdge(this);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        st = Store.get(this);
+        filterKey = st.prefs.getString("filter_key", null);
+        if (b != null) coverTarget = b.getString("coverTarget");
+        root = new FrameLayout(this);
+        list = new PtrList();
+        list.setDivider(null);
+        list.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        list.setClipToPadding(false);
+        list.setClipChildren(false);
+        list.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        list.setVerticalScrollBarEnabled(false);
+        AnimationSet in = new AnimationSet(true);
+        in.addAnimation(new AlphaAnimation(0f, 1f));
+        in.addAnimation(new TranslateAnimation(0, 0, Ui.dp(26), 0));
+        in.setDuration(420);
+        in.setInterpolator(Ui.easeOut());
+        list.setLayoutAnimation(new LayoutAnimationController(in, 0.14f));
+        adapter = new Adapter();
+        list.setAdapter(adapter);
+        root.addView(list, new FrameLayout.LayoutParams(-1, -1));
+        buildPtr();
+        buildPill();
+        setContentView(root);
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                android.graphics.Insets s = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime = in.getInsets(WindowInsets.Type.ime());
+                insetTop = s.top; insetBottom = Math.max(s.bottom, ime.bottom); insetLeft = s.left; insetRight = s.right;
+                applyListPadding();
+                FrameLayout.LayoutParams pl = (FrameLayout.LayoutParams) pill.getLayoutParams();
+                pl.bottomMargin = s.bottom + Ui.dp(14);
+                pl.leftMargin = Ui.dp(16) + s.left; pl.rightMargin = Ui.dp(16) + s.right;
+                pill.setLayoutParams(pl);
+                FrameLayout.LayoutParams rl = (FrameLayout.LayoutParams) ptr.getLayoutParams();
+                rl.topMargin = s.top + Ui.dp(6);
+                ptr.setLayoutParams(rl);
+                return in;
+            }
+        });
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            int lastPos, lastTop;
+            public void onScrollStateChanged(AbsListView v, int state) {}
+            public void onScroll(AbsListView v, int first, int visible, int total) {
+                View c = v.getChildAt(0);
+                int top = c == null ? 0 : c.getTop();
+                int delta = first == lastPos ? top - lastTop : (first > lastPos ? -Ui.dp(40) : Ui.dp(40));
+                lastPos = first; lastTop = top;
+                View last = v.getChildAt(visible - 1);
+                boolean atEnd = first + visible >= total && last != null && last.getBottom() <= v.getHeight();
+                if (delta < -Ui.dp(6) && !atEnd) setPillHidden(true);
+                else if (delta > Ui.dp(6) || atEnd) setPillHidden(false);
+            }
+        });
+        handleIntent(getIntent());
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (coverTarget != null) out.putString("coverTarget", coverTarget);
+    }
+
+    void applyListPadding() {
+        int bottomSpace = selecting ? Ui.dp(84) : (pillBook != null && !searching ? Ui.dp(80) : 0);
+        list.setPadding(Ui.dp(18) + insetLeft, insetTop + Ui.dp(14), Ui.dp(18) + insetRight, insetBottom + Ui.dp(28) + bottomSpace);
+    }
+
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); handleIntent(i); }
+
+    @Override protected void onResume() {
+        super.onResume();
+        Sync.setListener(this);
+        refresh(true);
+        if (Sync.start(this, false)) updateCount();
+        if (!pruned) {
+            pruned = true;
+            final int keep = st.keepOriginals();
+            new Thread(new Runnable() { public void run() { BookEdit.prune(getApplicationContext(), keep); } }).start();
+        }
+        else if (Sync.isRunning() && busy == null) showBusy("Checking folders…");
+        Backup.maybeAuto(this);
+    }
+
+    @Override protected void onPause() { super.onPause(); if (Sync.listener == this) Sync.setListener(null); }
+
+    @Override protected void onStop() { super.onStop(); if (!pendingRemove.isEmpty()) { h.removeCallbacks(commitRemove); commitRemoval(); } }
+
+    void handleIntent(Intent i) {
+        if (i == null) return;
+        Uri u = null;
+        if (Intent.ACTION_VIEW.equals(i.getAction())) u = i.getData();
+        else if (Intent.ACTION_SEND.equals(i.getAction())) u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (u == null) {
+            if (Intent.ACTION_SEND.equals(i.getAction())) Ui.toast(this, "Share a file (EPUB, PDF, Markdown, text or Office) to add it");
+            return;
+        }
+        setIntent(new Intent(this, LibraryActivity.class));
+        importUris(Collections.singletonList(u), true);
+    }
+
+    // ---------------- sync callbacks ----------------
+    @Override public void onProgress(String message) { showBusy(message); }
+    @Override public void onChanged() { refresh(false); }
+    @Override public void onDone(Sync.Result r) {
+        hideBusy();
+        endRefresh();
+        refresh(false);
+        if (r.freed > 0) Ui.toast(this, "Replaced " + r.merged + (r.merged == 1 ? " copy" : " copies") + " with your folder's originals · freed " + sizeText(r.freed));
+        else if (r.optimized > 0) Ui.toast(this, "Added " + r.added + " · optimized " + r.optimized + (r.attention > 0 ? " · " + r.attention + " need attention" : "") + " — reports are in each book's menu");
+        else if (r.added > 2) Ui.toast(this, "Added " + r.added + " from your folders");
+        if (!r.lost.isEmpty()) Ui.toast(this, "Lost access to “" + r.lost.get(0) + "” — link it again in Settings");
+    }
+
+    // ---------------- shelves / filter chips ----------------
+    static final class Chip { String key, label; Chip(String k, String l) { key = k; label = l; } }
+
+    List<Chip> allChips() {
+        List<Chip> base = new ArrayList<>();
+        base.add(new Chip("all", "All"));
+        base.add(new Chip("books", "Books"));
+        base.add(new Chip("pdfs", "PDFs"));
+        base.add(new Chip("notes", "Notes"));
+        if (hasOffice()) base.add(new Chip("office", "Office"));
+        if (hasGenre(Genre.FICTION)) base.add(new Chip("fiction", "Fiction"));
+        if (hasGenre(Genre.NONFICTION)) base.add(new Chip("nonfiction", "Nonfiction"));
+        if (hasAttention()) base.add(new Chip("attention", "Needs attention"));
+        if (st.folderShelves()) for (String s : st.subfolders()) base.add(new Chip("dir:" + s, s));
+        for (Store.Collection c : st.collections()) base.add(new Chip("col:" + c.id, c.name));
+        List<String> order = st.strList("chips_order");
+        List<Chip> out = new ArrayList<>();
+        for (String k : order) for (Chip c : base) if (c.key.equalsIgnoreCase(k) && !out.contains(c)) out.add(c);
+        for (Chip c : base) if (!out.contains(c)) out.add(c);
+        return out;
+    }
+
+    List<Chip> visibleChips() {
+        List<String> hidden = st.strList("chips_hidden");
+        List<Chip> out = new ArrayList<>();
+        for (Chip c : allChips()) if (!containsIgnoreCase(hidden, c.key)) out.add(c);
+        return out;
+    }
+
+    static boolean containsIgnoreCase(List<String> l, String k) { for (String s : l) if (s.equalsIgnoreCase(k)) return true; return false; }
+
+    /** The chip actually in effect (falls back to your default, then the first visible chip). */
+    String activeKey() {
+        List<Chip> vis = visibleChips();
+        if (vis.isEmpty()) return null;
+        for (Chip c : vis) if (c.key.equalsIgnoreCase(filterKey == null ? "" : filterKey)) return c.key;
+        String def = st.prefs.getString("chip_default", "all");
+        for (Chip c : vis) if (c.key.equalsIgnoreCase(def)) return c.key;
+        return vis.get(0).key;
+    }
+
+    boolean hasAttention() {
+        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && b.attention != null) return true; }
+        return false;
+    }
+
+    boolean hasGenre(String g) {
+        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && g.equals(b.genre)) return true; }
+        return false;
+    }
+
+    boolean hasOffice() {
+        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && Office.is(b.fmt)) return true; }
+        return false;
+    }
+
+    static boolean matches(Store.Book b, String key) {
+        if (key == null || key.equals("all")) return true;
+        if (key.equals("books")) return b.fmt.equals("epub") || b.fmt.equals("txt");
+        if (key.equals("pdfs")) return b.fmt.equals("pdf");
+        if (key.equals("notes")) return b.fmt.equals("md");
+        if (key.equals("office")) return Office.is(b.fmt);
+        if (key.equals("attention")) return b.attention != null;
+        if (key.equals("fiction")) return Genre.FICTION.equals(b.genre);
+        if (key.equals("nonfiction")) return Genre.NONFICTION.equals(b.genre);
+        if (key.startsWith("dir:")) return b.sub != null && b.sub.equalsIgnoreCase(key.substring(4));
+        if (key.startsWith("col:")) return b.cols.contains(key.substring(4));
+        return true;
+    }
+
+    // ---------------- data ----------------
+    int sortIdx() {
+        String k = st.prefs.getString("sort2", null);
+        if (k == null) { int old = st.sort(); k = old == 1 ? "title" : old == 2 ? "author" : old == 3 ? "added" : "recent"; }
+        for (int i = 0; i < SORT_KEYS.length; i++) if (SORT_KEYS[i].equals(k)) return i;
+        return 0;
+    }
+
+    List<Store.Book> visible() {
+        List<Store.Book> out = new ArrayList<>();
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        String key = searching ? null : activeKey();
+        boolean hideFin = st.hideFinished();
+        synchronized (st) {
+            for (Store.Book b : st.books) {
+                if (pendingRemove.contains(b) || !b.shown()) continue;
+                if (!matches(b, key)) continue;
+                if (hideFin && b.finished && q.isEmpty()) continue;
+                if (!q.isEmpty() && !(b.title.toLowerCase(Locale.ROOT).contains(q)
+                        || (b.author != null && b.author.toLowerCase(Locale.ROOT).contains(q))
+                        || (b.series != null && b.series.toLowerCase(Locale.ROOT).contains(q))
+                        || has(b.publisher, q) || has(b.isbn, q) || (b.year > 0 && String.valueOf(b.year).equals(q)) || hasAny(b.subjects, q))) continue;
+                out.add(b);
+            }
+        }
+        final String sort = SORT_KEYS[sortIdx()];
+        Collections.sort(out, new Comparator<Store.Book>() {
+            public int compare(Store.Book a, Store.Book b) {
+                switch (sort) {
+                    case "title": return a.title.compareToIgnoreCase(b.title);
+                    case "author": {
+                        int c = sortAuthor(a).compareToIgnoreCase(sortAuthor(b));
+                        return c != 0 ? c : a.title.compareToIgnoreCase(b.title);
+                    }
+                    case "series": {
+                        boolean sa = a.series != null, sb = b.series != null;
+                        if (sa != sb) return sa ? -1 : 1;
+                        if (sa) {
+                            int c = a.series.compareToIgnoreCase(b.series);
+                            if (c != 0) return c;
+                            c = Float.compare(a.seriesIndex, b.seriesIndex);
+                            if (c != 0) return c;
+                        }
+                        return a.title.compareToIgnoreCase(b.title);
+                    }
+                    case "progress": {
+                        float pa = a.finished ? 2 : a.progress, pb = b.finished ? 2 : b.progress;
+                        int c = Float.compare(pb, pa);
+                        return c != 0 ? c : a.title.compareToIgnoreCase(b.title);
+                    }
+                    case "size": return Long.compare(b.size, a.size);
+                    case "year": {
+                        // oldest first; books without a year go last
+                        int ya = a.year > 0 ? a.year : Integer.MAX_VALUE, yb = b.year > 0 ? b.year : Integer.MAX_VALUE;
+                        return ya != yb ? Integer.compare(ya, yb) : a.title.compareToIgnoreCase(b.title);
+                    }
+                    case "added": return Long.compare(b.added, a.added);
+                    default: return Long.compare(Math.max(b.opened, b.added), Math.max(a.opened, a.added));
+                }
+            }
+        });
+        return out;
+    }
+
+    static boolean has(String s, String q) { return s != null && s.toLowerCase(Locale.ROOT).contains(q); }
+    static boolean hasAny(List<String> l, String q) { for (String s : l) if (s.toLowerCase(Locale.ROOT).contains(q)) return true; return false; }
+
+    static String sortAuthor(Store.Book b) {
+        if (b.authorSort != null && !b.authorSort.trim().isEmpty()) return b.authorSort.trim();
+        String a = b.author == null ? "" : b.author.trim();
+        if (a.isEmpty()) return "￿";
+        if (a.contains(",")) return a;
+        int sp = a.lastIndexOf(' ');
+        return sp > 0 ? a.substring(sp + 1) + " " + a.substring(0, sp) : a;
+    }
+
+    /** header=true rebuilds the header (chips, search box); false only refreshes the grid and counts. */
+    void refresh(boolean header) {
+        adapter.rebuild(header);
+        updatePill();
+    }
+
+    int shownCount() { return st.shownCount() - pendingRemove.size(); }
+
+    void updateCount() {
+        if (countText == null) return;
+        int n = shownCount();
+        String s = n == 0 ? "Nothing here yet" : n + (n == 1 ? " item" : " items");
+        if (Sync.isRunning()) s += "  ·  syncing";
+        countText.setText(s);
+    }
+
+    // ---------------- adapter ----------------
+    static final int T_HEADER = 0, T_BOOKS = 1, T_EMPTY = 2, T_SECTION = 3, T_SHELF = 4;
+
+    static final class Row {
+        int type; String label, sub; final List<Store.Book> books = new ArrayList<>();
+    }
+
+    class Adapter extends BaseAdapter {
+        List<Store.Book> items = new ArrayList<>();
+        final List<Row> rows = new ArrayList<>();
+        int cols = 3;
+        View header;
+        boolean headerHadBooks;
+
+        void rebuild(boolean rebuildHeader) {
+            items = visible();
+            int wdp = getResources().getConfiguration().screenWidthDp;
+            cols = Math.max(3, Math.min(8, (wdp - 36) / 125));
+            boolean has = shownCount() > 0;
+            if (header == null || rebuildHeader || has != headerHadBooks) { header = buildHeader(); headerHadBooks = has; }
+            buildRows();
+            updateCount();
+            notifyDataSetChanged();
+        }
+
+        void buildRows() {
+            rows.clear();
+            List<String> labels = new ArrayList<>();
+            List<List<Store.Book>> groups = new ArrayList<>();
+            String sort = SORT_KEYS[sortIdx()];
+            if (!searching && sort.equals("series")) {
+                LinkedHashMap<String, List<Store.Book>> m = new LinkedHashMap<>();
+                List<Store.Book> none = new ArrayList<>();
+                for (Store.Book b : items) {
+                    if (b.series == null) { none.add(b); continue; }
+                    String k = b.series.toLowerCase(Locale.ROOT);
+                    if (!m.containsKey(k)) { m.put(k, new ArrayList<Store.Book>()); }
+                    m.get(k).add(b);
+                }
+                // each series is a shelf you scroll sideways; books without one fall back to the grid
+                for (List<Store.Book> g : m.values()) {
+                    Row r = new Row(); r.type = T_SHELF; r.label = g.get(0).series; r.sub = shelfSub(g);
+                    r.books.addAll(g);
+                    rows.add(r);
+                }
+                if (!none.isEmpty()) { labels.add(m.isEmpty() ? null : "Not in a series"); groups.add(none); }
+            } else if (!searching && st.groupByStatus()) {
+                List<Store.Book> reading = new ArrayList<>(), unread = new ArrayList<>(), done = new ArrayList<>();
+                for (Store.Book b : items) (b.finished ? done : b.reading() ? reading : unread).add(b);
+                if (!reading.isEmpty()) { labels.add("Reading"); groups.add(reading); }
+                if (!unread.isEmpty()) { labels.add("Unread"); groups.add(unread); }
+                if (!done.isEmpty()) { labels.add("Finished"); groups.add(done); }
+            } else {
+                labels.add(null); groups.add(items);
+            }
+            for (int g = 0; g < groups.size(); g++) {
+                List<Store.Book> gb = groups.get(g);
+                if (labels.get(g) != null) {
+                    Row r = new Row(); r.type = T_SECTION; r.label = labels.get(g);
+                    r.sub = gb.size() + (gb.size() == 1 ? " book" : " books");
+                    rows.add(r);
+                }
+                for (int i = 0; i < gb.size(); i += cols) {
+                    Row r = new Row(); r.type = T_BOOKS;
+                    r.books.addAll(gb.subList(i, Math.min(gb.size(), i + cols)));
+                    rows.add(r);
+                }
+            }
+        }
+
+        @Override public int getCount() { return 1 + (items.isEmpty() ? 1 : rows.size()); }
+        @Override public Object getItem(int p) { return null; }
+        @Override public long getItemId(int p) { return p; }
+        @Override public int getViewTypeCount() { return 5; }
+        @Override public int getItemViewType(int p) { return p == 0 ? T_HEADER : items.isEmpty() ? T_EMPTY : rows.get(p - 1).type; }
+        @Override public boolean isEnabled(int p) { return false; }
+        @Override public boolean areAllItemsEnabled() { return false; }
+
+        @Override public View getView(int pos, View cv, ViewGroup parent) {
+            if (pos == 0) return header;
+            if (items.isEmpty()) return buildEmpty();
+            Row r = rows.get(pos - 1);
+            if (r.type == T_SHELF) return shelfView(cv, r);
+            if (r.type == T_SECTION) {
+                LinearLayout s = cv instanceof LinearLayout && "section".equals(cv.getTag()) ? (LinearLayout) cv : null;
+                if (s == null) {
+                    s = new LinearLayout(LibraryActivity.this);
+                    s.setTag("section");
+                    s.setGravity(Gravity.BOTTOM);
+                    s.setPadding(Ui.dp(2), Ui.dp(10), 0, Ui.dp(14));
+                    TextView l = Ui.text(LibraryActivity.this, "", 17, Ui.TEXT, Ui.MED);
+                    l.setSingleLine(true);
+                    l.setEllipsize(TextUtils.TruncateAt.END);
+                    s.addView(l, new LinearLayout.LayoutParams(0, -2, 1f));
+                    TextView c = Ui.text(LibraryActivity.this, "", 12.5f, Ui.TEXT3, Ui.REG);
+                    c.setPadding(Ui.dp(10), 0, 0, Ui.dp(1));
+                    s.addView(c);
+                }
+                ((TextView) s.getChildAt(0)).setText(r.label);
+                ((TextView) s.getChildAt(1)).setText(r.sub);
+                return s;
+            }
+            LinearLayout row = cv instanceof LinearLayout && ((LinearLayout) cv).getChildCount() == cols && ((LinearLayout) cv).getChildAt(0) instanceof Cell ? (LinearLayout) cv : null;
+            if (row == null) {
+                row = new LinearLayout(LibraryActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setClipChildren(false);
+                for (int i = 0; i < cols; i++) {
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                    lp.leftMargin = i == 0 ? 0 : Ui.dp(7);
+                    lp.rightMargin = i == cols - 1 ? 0 : Ui.dp(7);
+                    row.addView(new Cell(), lp);
+                }
+            }
+            row.setPadding(0, 0, 0, Ui.dp(st.showTitles() ? 20 : 14));
+            for (int i = 0; i < cols; i++) {
+                Cell c = (Cell) row.getChildAt(i);
+                if (i < r.books.size()) { c.setVisibility(View.VISIBLE); c.bind(r.books.get(i)); }
+                else c.setVisibility(View.INVISIBLE);
+            }
+            return row;
+        }
+    }
+
+    class Cell extends LinearLayout {
+        final CoverView cover;
+        final TextView title, sub;
+        Store.Book book;
+
+        Cell() {
+            super(LibraryActivity.this);
+            setOrientation(VERTICAL);
+            cover = new CoverView(getContext());
+            addView(cover, new LayoutParams(-1, -2));
+            title = Ui.text(getContext(), "", 13.5f, Ui.TEXT, Ui.MED);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            title.setLineSpacing(Ui.dp(2), 1f);
+            LayoutParams tl = new LayoutParams(-1, -2);
+            tl.topMargin = Ui.dp(9);
+            addView(title, tl);
+            sub = Ui.text(getContext(), "", 12, Ui.TEXT2, Ui.REG);
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            LayoutParams sl = new LayoutParams(-1, -2);
+            sl.topMargin = Ui.dp(4);
+            addView(sub, sl);
+            setOnClickListener(new OnClickListener() { public void onClick(View v) {
+                if (selecting) toggleSelect(book);
+                else open(book, cover);
+            } });
+            setOnLongClickListener(new OnLongClickListener() { public boolean onLongClick(View v) {
+                if (!selecting) startSelection(book); else toggleSelect(book);
+                return true;
+            } });
+            Ui.pressable(this);
+        }
+
+        void bind(Store.Book b) {
+            book = b;
+            cover.setBook(b);
+            cover.setSelection(selecting, selected.contains(b.id));
+            boolean titles = st.showTitles();
+            title.setVisibility(titles ? View.VISIBLE : View.GONE);
+            sub.setVisibility(titles ? View.VISIBLE : View.GONE);
+            title.setText(b.title);
+            sub.setText(subtitle(b, SORT_KEYS[sortIdx()].equals("series")));
+        }
+    }
+
+    // ---------------- series shelves ----------------
+    /** A series' subtitle: your own text if you set one, else the shared author, else "Various authors". */
+    String shelfSub(List<Store.Book> g) {
+        int done = 0;
+        for (Store.Book b : g) if (b.finished) done++;
+        String who = st.seriesSub(g.get(0).series);
+        if (who == null) who = seriesAuthor(g);
+        return (who != null ? who + " · " : "") + done + "/" + g.size() + " read";
+    }
+
+    static String seriesAuthor(List<Store.Book> g) {
+        String author = null;
+        for (Store.Book b : g) {
+            String a = b.author == null ? "" : b.author.trim();
+            if (a.isEmpty()) continue;
+            if (author == null) author = a;
+            else if (!author.equalsIgnoreCase(a)) return "Various authors";
+        }
+        return author;
+    }
+
+    /** Lets you type your own subtitle for a series (empty = automatic). */
+    void seriesSubSheet(final String series, final List<Store.Book> books) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));
+        TextView title = Ui.text(this, "Subtitle for “" + ellip(series, 30) + "”", 19, Ui.TEXT, Ui.MED);
+        title.setPadding(Ui.dp(2), Ui.dp(4), 0, Ui.dp(4));
+        c.addView(title);
+        String auto = seriesAuthor(books);
+        TextView hint = Ui.text(this, "Shown under the series name instead of the author. Leave empty for the automatic one" + (auto != null ? " (“" + auto + "”)." : "."), 13, Ui.TEXT3, Ui.REG);
+        hint.setPadding(Ui.dp(2), 0, 0, Ui.dp(12));
+        c.addView(hint);
+        final EditText et = field("e.g. Sacred texts", st.seriesSub(series));
+        c.addView(et);
+        TextView save = Ui.text(this, "Save", 15, Ui.ON_ACCENT, Ui.MED);
+        save.setGravity(Gravity.CENTER);
+        save.setBackground(Ui.ripple(Ui.glass(20, Ui.ACCENT, 0), 20));
+        save.setPadding(Ui.dp(24), Ui.dp(13), Ui.dp(24), Ui.dp(13));
+        save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            st.setSeriesSub(series, et.getText().toString());
+            hideKeyboard();
+            Sheet.dismissCurrent();
+            refresh(false);
+        } });
+        Ui.pressable(save);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        sl.topMargin = Ui.dp(16);
+        c.addView(save, sl);
+        Sheet.show(this, root, c, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } });
+    }
+
+    /** Cover width on a shelf: a little narrower than a grid cell so the next book peeks in. */
+    int shelfCellWidth() {
+        int wdp = getResources().getConfiguration().screenWidthDp;
+        int content = Ui.dp(wdp) - Ui.dp(36) - insetLeft - insetRight;
+        int cols = adapter != null ? adapter.cols : 3;
+        int grid = (content - (cols - 1) * Ui.dp(14)) / cols;
+        return Math.round(grid * 0.86f);
+    }
+
+    /** Lets the shelf scroll out to the screen edge instead of stopping at the list padding. */
+    class ShelfStrip extends HorizontalScrollView {
+        ShelfStrip() { super(LibraryActivity.this); setHorizontalScrollBarEnabled(false); setOverScrollMode(OVER_SCROLL_NEVER); setClipToPadding(false); }
+        @Override protected void onMeasure(int w, int h) {
+            int extra = Ui.dp(18) + insetRight;
+            super.onMeasure(MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w) + extra, MeasureSpec.EXACTLY), h);
+            setPadding(0, 0, extra, 0);
+        }
+    }
+
+    View shelfView(View cv, final Row r) {
+        LinearLayout s = cv instanceof LinearLayout && "shelf".equals(cv.getTag()) ? (LinearLayout) cv : null;
+        if (s == null) {
+            s = new LinearLayout(this);
+            s.setTag("shelf");
+            s.setOrientation(LinearLayout.VERTICAL);
+            s.setClipChildren(false);
+            s.setPadding(0, Ui.dp(4), 0, Ui.dp(st.showTitles() ? 16 : 20));
+            LinearLayout head = new LinearLayout(this);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.setPadding(Ui.dp(2), Ui.dp(6), 0, Ui.dp(10));
+            head.setBackground(Ui.ripple(null, 12));
+            LinearLayout txt = new LinearLayout(this);
+            txt.setOrientation(LinearLayout.VERTICAL);
+            TextView l = Ui.text(this, "", 17, Ui.TEXT, Ui.MED);
+            l.setSingleLine(true);
+            l.setEllipsize(TextUtils.TruncateAt.END);
+            txt.addView(l);
+            TextView sub = Ui.text(this, "", 12.5f, Ui.TEXT2, Ui.REG);
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            sub.setPadding(0, Ui.dp(3), 0, 0);
+            txt.addView(sub);
+            head.addView(txt, new LinearLayout.LayoutParams(0, -2, 1f));
+            ImageView chev = new ImageView(this);
+            chev.setImageDrawable(new Ic(Ic.CHEVRON, Ui.ACCENT));
+            head.addView(chev, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+            s.addView(head, new LinearLayout.LayoutParams(-1, -2));
+            ShelfStrip strip = new ShelfStrip();
+            LinearLayout inner = new LinearLayout(this);
+            inner.setClipChildren(false);
+            strip.addView(inner, new FrameLayout.LayoutParams(-2, -2));
+            s.addView(strip, new LinearLayout.LayoutParams(-1, -2));
+        }
+        LinearLayout head = (LinearLayout) s.getChildAt(0);
+        LinearLayout txt = (LinearLayout) head.getChildAt(0);
+        ((TextView) txt.getChildAt(0)).setText(r.label);
+        ((TextView) txt.getChildAt(1)).setText(r.sub);
+        head.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (!selecting) seriesSheet(r.label, r.sub, r.books); } });
+        ShelfStrip strip = (ShelfStrip) s.getChildAt(1);
+        LinearLayout inner = (LinearLayout) strip.getChildAt(0);
+        if (!r.label.equals(strip.getTag())) { strip.setTag(r.label); strip.scrollTo(0, 0); }
+        int w = shelfCellWidth();
+        while (inner.getChildCount() > r.books.size()) inner.removeViewAt(inner.getChildCount() - 1);
+        while (inner.getChildCount() < r.books.size()) inner.addView(new Cell());
+        for (int i = 0; i < r.books.size(); i++) {
+            Cell c = (Cell) inner.getChildAt(i);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) c.getLayoutParams();
+            if (lp.width != w || lp.rightMargin != Ui.dp(12)) { lp.width = w; lp.rightMargin = Ui.dp(12); c.setLayoutParams(lp); }
+            c.bind(r.books.get(i));
+        }
+        return s;
+    }
+
+    /** All books of one series, in order, as a grid in a sheet. */
+    void seriesSheet(final String name, String sub, final List<Store.Book> books) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        TextView t = Sheet.title(this, name);
+        t.setPadding(Ui.dp(22), Ui.dp(4), Ui.dp(22), Ui.dp(2));
+        c.addView(t);
+        LinearLayout subRow = new LinearLayout(this);
+        subRow.setGravity(Gravity.CENTER_VERTICAL);
+        subRow.setPadding(Ui.dp(22), 0, Ui.dp(14), Ui.dp(10));
+        TextView s = Ui.text(this, sub, 13, Ui.TEXT2, Ui.REG);
+        subRow.addView(s, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView es = Ui.text(this, "Edit subtitle", 13, Ui.ACCENT, Ui.MED);
+        es.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
+        es.setBackground(Ui.ripple(null, 14));
+        es.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { Sheet.dismissCurrent(); seriesSubSheet(name, books); } });
+        subRow.addView(es);
+        c.addView(subRow);
+        int cols = adapter != null ? adapter.cols : 3;
+        LinearLayout row = null;
+        for (int i = 0; i < books.size(); i++) {
+            if (i % cols == 0) {
+                row = new LinearLayout(this);
+                row.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(16));
+                c.addView(row);
+            }
+            final Store.Book b = books.get(i);
+            final Cell cell = new Cell();
+            cell.bind(b);
+            cell.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { Sheet.dismissCurrent(); open(b, cell.cover); } });
+            cell.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { Sheet.dismissCurrent(); bookActions(b); return true; } });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            lp.leftMargin = i % cols == 0 ? 0 : Ui.dp(7);
+            lp.rightMargin = i % cols == cols - 1 ? 0 : Ui.dp(7);
+            row.addView(cell, lp);
+        }
+        if (row != null) for (int k = books.size() % cols; k != 0 && k < cols; k++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, list);
+    }
+
+    static String subtitle(Store.Book b, boolean seriesSort) {
+        if (b.finished) return "Finished";
+        String who = b.author != null && !b.author.isEmpty() ? b.author : b.kindLabel();
+        if (seriesSort && b.series != null && b.seriesIndex > 0) {
+            String n = b.seriesIndex == (int) b.seriesIndex ? String.valueOf((int) b.seriesIndex) : String.valueOf(b.seriesIndex);
+            who = "#" + n + " · " + who;
+        }
+        if (b.opened == 0) return who;
+        return Math.round(b.progress * 100) + "% · " + who;
+    }
+
+    // ---------------- header ----------------
+    View buildHeader() {
+        // the old search box was pinned so typing keeps its focus; let it go before a new header is made
+        if (searchField != null) { searchField.setHasTransientState(false); searchField = null; }
+        LinearLayout hd = new LinearLayout(this);
+        hd.setOrientation(LinearLayout.VERTICAL);
+        hd.setPadding(0, 0, 0, Ui.dp(6));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        TextView t = Ui.text(this, "Library", 34, Ui.TEXT, Ui.LIGHT);
+        t.setLetterSpacing(-0.01f);
+        titles.addView(t);
+        countText = Ui.text(this, "", 13, Ui.TEXT2, Ui.REG);
+        countText.setPadding(Ui.dp(2), Ui.dp(6), 0, 0);
+        titles.addView(countText);
+        top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
+        int n = shownCount();
+        if (n > 0) {
+            View search = Ui.iconButton(this, Ic.SEARCH, Ui.TEXT, Ui.GLASS);
+            search.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleSearch(); } });
+            Ui.pressable(search);
+            top.addView(search);
+            top.addView(new View(this), new LinearLayout.LayoutParams(Ui.dp(10), 1));
+        }
+        View gear = Ui.iconButton(this, Ic.GEAR, Ui.TEXT, Ui.GLASS);
+        gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsSheet(); } });
+        Ui.pressable(gear);
+        top.addView(gear);
+        top.addView(new View(this), new LinearLayout.LayoutParams(Ui.dp(10), 1));
+        View add = Ui.iconButton(this, Ic.PLUS, Ui.ON_ACCENT, Ui.ACCENT);
+        add.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { addSheet(); } });
+        Ui.pressable(add);
+        top.addView(add);
+        hd.addView(top);
+
+        if (searching) {
+            final EditText et = field("Search titles, authors, series", query);
+            et.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                public void afterTextChanged(Editable s) {
+                    query = s.toString();
+                    adapter.items = visible();
+                    adapter.buildRows();
+                    adapter.notifyDataSetChanged();
+                    // the list re-lays out its rows on every change; make sure the box keeps the cursor
+                    list.post(new Runnable() { public void run() { if (searching && !et.hasFocus()) et.requestFocus(); } });
+                }
+            });
+            // tells the list to keep this exact row (and its focus) instead of recycling it when results change
+            et.setHasTransientState(true);
+            searchField = et;
+            LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
+            el.topMargin = Ui.dp(18);
+            hd.addView(et, el);
+            et.requestFocus();
+            et.setAlpha(0f);
+            et.setTranslationY(-Ui.dp(8));
+            et.animate().alpha(1f).translationY(0).setDuration(260).setInterpolator(Ui.easeOut()).start();
+            et.post(new Runnable() { public void run() {
+                ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
+            } });
+        }
+
+        if (n > 0) {
+            LinearLayout chips = new LinearLayout(this);
+            chips.setGravity(Gravity.CENTER_VERTICAL);
+            HorizontalScrollView hs = new HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            hs.setFadingEdgeLength(Ui.dp(18));
+            hs.setHorizontalFadingEdgeEnabled(true);
+            LinearLayout inner = new LinearLayout(this);
+            final String active = activeKey();
+            if (!searching) for (final Chip c : visibleChips()) {
+                TextView p = Ui.pill(this, c.label, c.key.equals(active));
+                if (c.key.startsWith("dir:") || c.key.startsWith("col:")) {
+                    Ic ic = new Ic(c.key.startsWith("dir:") ? Ic.FOLDER : Ic.LAYERS, c.key.equals(active) ? Ui.ACCENT : Ui.TEXT2);
+                    ic.setBounds(0, 0, Ui.dp(14), Ui.dp(14));
+                    p.setCompoundDrawables(ic, null, null, null);
+                    p.setCompoundDrawablePadding(Ui.dp(6));
+                }
+                p.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                    if (c.key.equals(active)) return;
+                    filterKey = c.key;
+                    st.put("filter_key", c.key);
+                    refresh(true);
+                    list.scheduleLayoutAnimation();
+                } });
+                p.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { shelvesSheet(); return true; } });
+                Ui.pressable(p);
+                LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-2, -2);
+                pl.rightMargin = Ui.dp(8);
+                inner.addView(p, pl);
+            }
+            hs.addView(inner);
+            chips.addView(hs, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView view = Ui.text(this, SORT_SHORT[Math.min(sortIdx(), SORT_SHORT.length - 1)], 13.5f, Ui.TEXT2, Ui.MED);
+            view.setCompoundDrawablePadding(Ui.dp(6));
+            Ic si = new Ic(Ic.SORT, Ui.TEXT2);
+            si.setBounds(0, 0, Ui.dp(16), Ui.dp(16));
+            view.setCompoundDrawables(si, null, null, null);
+            view.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(4), Ui.dp(8));
+            view.setBackground(Ui.ripple(null, 16));
+            view.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { viewSheet(); } });
+            chips.addView(view);
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
+            cl.topMargin = Ui.dp(22);
+            cl.bottomMargin = Ui.dp(18);
+            hd.addView(chips, cl);
+        }
+        return hd;
+    }
+
+    EditText field(String hint, String value) {
+        EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setHint(hint);
+        et.setHintTextColor(Ui.TEXT3);
+        et.setTextColor(Ui.TEXT);
+        et.setTextSize(15);
+        et.setText(value == null ? "" : value);
+        et.setSelection(et.getText().length());
+        et.setBackground(Ui.glass(18, Ui.GLASS, Ui.STROKE));
+        et.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+        et.setHighlightColor(Ui.alpha(Ui.ACCENT, 0x55));
+        return et;
+    }
+
+    View buildEmpty() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        boolean filtered = shownCount() > 0;
+        boolean syncing = !filtered && Sync.isRunning();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setBackground(Ui.glass(28, Ui.GLASS, Ui.STROKE));
+        card.setPadding(Ui.dp(26), Ui.dp(34), Ui.dp(26), Ui.dp(30));
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(new Ic(filtered ? Ic.SEARCH : syncing ? Ic.REFRESH : Ic.BOOK, Ui.ACCENT));
+        card.addView(iv, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+        String key = activeKey();
+        boolean emptyCollection = filtered && !searching && key != null && key.startsWith("col:");
+        TextView t = Ui.text(this, filtered ? (emptyCollection ? "This collection is empty" : "Nothing here") : syncing ? "Reading your folder…" : "Your shelf is empty", 20, Ui.TEXT, Ui.MED);
+        t.setPadding(0, Ui.dp(18), 0, Ui.dp(10));
+        t.setGravity(Gravity.CENTER);
+        card.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        TextView d = Ui.text(this, filtered ? (emptyCollection ? "Long-press books, then tap Collection to add them." : searching ? "Try a different search." : "Try another shelf, or turn off “Hide finished” in View options.")
+                : syncing ? "Books will appear here as they're found."
+                : "Link the folder where you keep your books. Folio reads them where they are — subfolders included — and picks up new ones automatically.", 14, Ui.TEXT2, Ui.REG);
+        d.setGravity(Gravity.CENTER);
+        d.setLineSpacing(Ui.dp(4), 1f);
+        card.addView(d, new LinearLayout.LayoutParams(-1, -2));
+        if (!filtered && !syncing) {
+            TextView btn = Ui.text(this, "Link a folder", 15, Ui.ON_ACCENT, Ui.MED);
+            btn.setBackground(Ui.ripple(Ui.glass(22, Ui.ACCENT, 0), 22));
+            btn.setPadding(Ui.dp(26), Ui.dp(13), Ui.dp(26), Ui.dp(13));
+            btn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickFolder(); } });
+            Ui.pressable(btn);
+            LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-2, -2);
+            bl.topMargin = Ui.dp(24);
+            card.addView(btn, bl);
+            TextView alt = Ui.text(this, "or add individual files", 13.5f, Ui.TEXT2, Ui.MED);
+            alt.setPadding(Ui.dp(16), Ui.dp(14), Ui.dp(16), Ui.dp(6));
+            alt.setBackground(Ui.ripple(null, 14));
+            alt.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickFiles(); } });
+            alt.setGravity(Gravity.CENTER);
+            card.addView(alt, new LinearLayout.LayoutParams(-2, -2));
+        }
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
+        cl.topMargin = Ui.dp(filtered ? 8 : 40);
+        box.addView(card, cl);
+        return box;
+    }
+
+    // ---------------- pull to refresh ----------------
+    void buildPtr() {
+        ptr = new FrameLayout(this);
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        g.setColor(0xF2141B27);
+        g.setStroke(Math.max(1, Ui.dp(0.8f)), Ui.alpha(Ui.ACCENT, 0x55));
+        ptr.setBackground(g);
+        ptr.setElevation(Ui.dp(6));
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(new Ic(Ic.REFRESH, Ui.ACCENT));
+        ptr.addView(iv, new FrameLayout.LayoutParams(Ui.dp(22), Ui.dp(22), Gravity.CENTER));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(42), Ui.dp(42), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        root.addView(ptr, lp);
+        ptr.setTranslationY(-Ui.dp(70));
+        ptr.setAlpha(0f);
+    }
+
+    /** ListView with pull-down-to-check-folders. Sees every touch (even ones that start on a book). */
+    class PtrList extends ListView {
+        float downX, downY;
+        boolean pulling, armed;
+        final int slop = ViewConfiguration.get(LibraryActivity.this).getScaledTouchSlop();
+        final float trigger = Ui.dp(84);
+        PtrList() { super(LibraryActivity.this); }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            if (refreshing || selecting || searching) return super.dispatchTouchEvent(e);
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getX(); downY = e.getY(); pulling = false; armed = !canScrollVertically(-1);
+                    break;
+                case MotionEvent.ACTION_MOVE: {
+                    float dy = e.getY() - downY, dx = e.getX() - downX;
+                    if (!pulling && armed && dy > slop * 1.5f && dy > Math.abs(dx) * 1.5f && !canScrollVertically(-1)) {
+                        pulling = true;
+                        downY = e.getY();
+                        MotionEvent cancel = MotionEvent.obtain(e);
+                        cancel.setAction(MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                    }
+                    if (pulling) {
+                        float d = Math.max(0, e.getY() - downY) * 0.5f;
+                        ptr.setTranslationY(-Ui.dp(70) + Math.min(d, trigger * 1.3f) + Ui.dp(10));
+                        ptr.setAlpha(Math.min(1f, d / (trigger * 0.6f)));
+                        ptr.setRotation(d * 2.2f);
+                        float sc = d >= trigger ? 1.1f : 1f;
+                        ptr.setScaleX(sc); ptr.setScaleY(sc);
+                        return true;
+                    }
+                    break;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (pulling) {
+                        pulling = false;
+                        float d = Math.max(0, e.getY() - downY) * 0.5f;
+                        if (d >= trigger && e.getActionMasked() == MotionEvent.ACTION_UP) startRefresh();
+                        else resetPtr();
+                        return true;
+                    }
+                    break;
+            }
+            return super.dispatchTouchEvent(e);
+        }
+    }
+
+    void startRefresh() {
+        refreshing = true;
+        list.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+        ptr.animate().translationY(Ui.dp(4)).scaleX(1f).scaleY(1f).alpha(1f).setDuration(200).start();
+        final Runnable spin = new Runnable() { public void run() {
+            if (!refreshing) return;
+            ptr.animate().rotationBy(360).setDuration(700).setInterpolator(new LinearInterpolator()).withEndAction(this).start();
+        } };
+        spin.run();
+        if (!Sync.start(this, true)) {
+            h.postDelayed(new Runnable() { public void run() { endRefresh(); refresh(true); } }, 650);
+        }
+    }
+
+    void endRefresh() {
+        if (!refreshing) return;
+        refreshing = false;
+        resetPtr();
+    }
+
+    void resetPtr() {
+        ptr.animate().cancel();
+        ptr.animate().translationY(-Ui.dp(70)).alpha(0f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(Ui.easeIn()).start();
+    }
+
+    // ---------------- resume pill ----------------
+    void buildPill() {
+        pill = new LinearLayout(this);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xF2141B27, 0xF20F141D});
+        g.setCornerRadius(Ui.dp(24));
+        g.setStroke(Math.max(1, Ui.dp(0.8f)), Ui.alpha(Ui.ACCENT, 0x40));
+        pill.setBackground(Ui.ripple(g, 24));
+        pill.setElevation(Ui.dp(10));
+        pill.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(12), Ui.dp(9));
+        pill.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(pillBook, pill); } });
+        pill.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { bookActions(pillBook); return true; } });
+        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        pill.setOnTouchListener(new View.OnTouchListener() {
+            float downX;
+            boolean swiping;
+            VelocityTracker vt;
+            public boolean onTouch(View v, MotionEvent e) {
+                if (vt == null) vt = VelocityTracker.obtain();
+                vt.addMovement(e);
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = e.getRawX(); swiping = false;
+                        v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(110).start();
+                        return false;
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = e.getRawX() - downX;
+                        if (!swiping && Math.abs(dx) > slop * 1.5f) {
+                            swiping = true;
+                            v.cancelLongPress();
+                            v.setPressed(false);
+                            v.getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                        if (swiping) {
+                            v.setTranslationX(dx);
+                            v.setAlpha(1f - Math.min(0.8f, Math.abs(dx) / v.getWidth()));
+                            return true;
+                        }
+                        return false;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL: {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(220).start();
+                        if (!swiping) { vt.recycle(); vt = null; return false; }
+                        swiping = false;
+                        vt.computeCurrentVelocity(1000);
+                        float vx = vt.getXVelocity();
+                        vt.recycle(); vt = null;
+                        float dx = v.getTranslationX();
+                        if (Math.abs(dx) > v.getWidth() * 0.32f || Math.abs(vx) > Ui.dp(800)) dismissPill(dx > 0 || vx > 0);
+                        else v.animate().translationX(0).alpha(1f).setDuration(260).setInterpolator(new OvershootInterpolator(1.2f)).start();
+                        return true;
+                    }
+                }
+                return false;
+            }
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        root.addView(pill, lp);
+        pill.setVisibility(View.GONE);
+    }
+
+    void dismissPill(boolean right) {
+        final Store.Book b = pillBook;
+        if (b != null) st.put("pill_dismissed", b.id + ":" + b.opened);
+        pill.animate().translationX((right ? 1 : -1) * pill.getWidth() * 1.2f).alpha(0f).setDuration(220).setInterpolator(Ui.easeIn())
+                .withEndAction(new Runnable() { public void run() {
+                    pill.setVisibility(View.GONE);
+                    pill.setTranslationX(0);
+                    pillBook = null;
+                    applyListPadding();
+                } }).start();
+        Ui.toast(this, "Hidden until you next open a book");
+    }
+
+    void updatePill() {
+        Store.Book b = searching || selecting || !st.showPill() ? null : st.lastOpened();
+        if (b != null && pendingRemove.contains(b)) b = null;
+        if (b != null && (b.id + ":" + b.opened).equals(st.prefs.getString("pill_dismissed", ""))) b = null;
+        boolean had = pillBook != null;
+        pillBook = b;
+        applyListPadding();
+        if (b == null) {
+            if (had) {
+                pill.animate().alpha(0).translationY(Ui.dp(40)).setDuration(200).withEndAction(new Runnable() {
+                    public void run() { if (pillBook == null) pill.setVisibility(View.GONE); } }).start();
+            } else pill.setVisibility(View.GONE);
+            return;
+        }
+        pill.removeAllViews();
+        CoverView cv = new CoverView(this);
+        cv.setRadius(6);
+        cv.setShowProgress(false);
+        cv.setBook(b);
+        pill.addView(cv, new LinearLayout.LayoutParams(Ui.dp(34), Ui.dp(50)));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(12), 0, Ui.dp(10), 0);
+        TextView lab = Ui.text(this, "CONTINUE", 10, Ui.ACCENT, Ui.MED);
+        lab.setLetterSpacing(0.16f);
+        col.addView(lab);
+        TextView t = Ui.text(this, b.title, 15, Ui.TEXT, Ui.MED);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setPadding(0, Ui.dp(4), 0, 0);
+        col.addView(t);
+        String where = b.where != null && !b.where.isEmpty() && !b.where.equals(b.title) ? b.where : (b.author != null && !b.author.isEmpty() ? b.author : b.kindLabel());
+        TextView s = Ui.text(this, where, 12.5f, Ui.TEXT2, Ui.REG);
+        s.setSingleLine(true);
+        s.setEllipsize(TextUtils.TruncateAt.END);
+        s.setPadding(0, Ui.dp(3), 0, 0);
+        col.addView(s);
+        pill.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        pill.addView(new Ring(b.progress), new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+        if (!had || pill.getVisibility() != View.VISIBLE) {
+            pill.setVisibility(View.VISIBLE);
+            pill.setAlpha(0f);
+            pill.setTranslationX(0);
+            pill.setTranslationY(Ui.dp(60));
+            pill.animate().alpha(1f).translationY(0).setStartDelay(180).setDuration(460).setInterpolator(Ui.easeOut()).start();
+            pillHidden = false;
+        }
+    }
+
+    void setPillHidden(boolean hide) {
+        if (pillBook == null || hide == pillHidden) return;
+        pillHidden = hide;
+        pill.animate().cancel();
+        pill.animate().translationY(hide ? pill.getHeight() + Ui.dp(40) : 0).alpha(hide ? 0.6f : 1f).setStartDelay(0)
+                .setDuration(hide ? 220 : 320).setInterpolator(hide ? Ui.easeIn() : Ui.easeOut()).start();
+    }
+
+    /** Progress ring with the percentage inside. */
+    class Ring extends View {
+        final float v;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final RectF rf = new RectF();
+        Ring(float v) { super(LibraryActivity.this); this.v = v; }
+        @Override protected void onDraw(Canvas c) {
+            float sw = Ui.dp(3);
+            rf.set(sw, sw, getWidth() - sw, getHeight() - sw);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(sw);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(0x26FFFFFF);
+            c.drawOval(rf, p);
+            p.setColor(Ui.ACCENT);
+            c.drawArc(rf, -90, Math.max(4, 360 * v), false, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Ui.TEXT);
+            p.setTextSize(Ui.dp(11));
+            p.setTypeface(Ui.MED);
+            p.setTextAlign(Paint.Align.CENTER);
+            Paint.FontMetrics fm = p.getFontMetrics();
+            c.drawText(Math.round(v * 100) + "", getWidth() / 2f, getHeight() / 2f - (fm.ascent + fm.descent) / 2, p);
+        }
+    }
+
+    // ---------------- multi-select ----------------
+    void startSelection(Store.Book first) {
+        if (first == null) return;
+        selecting = true;
+        selected.clear();
+        selected.add(first.id);
+        list.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        if (android.os.Build.VERSION.SDK_INT >= 33 && selectBack == null) {
+            android.window.OnBackInvokedCallback cb = new android.window.OnBackInvokedCallback() { public void onBackInvoked() { endSelection(); } };
+            selectBack = cb;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+        }
+        buildSelectionBars();
+        refreshSelection();
+        updatePill();
+    }
+
+    void toggleSelect(Store.Book b) {
+        if (b == null) return;
+        if (!selected.remove(b.id)) selected.add(b.id);
+        if (selected.isEmpty()) { endSelection(); return; }
+        refreshSelection();
+    }
+
+    void endSelection() {
+        if (!selecting) return;
+        selecting = false;
+        selected.clear();
+        if (android.os.Build.VERSION.SDK_INT >= 33 && selectBack != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback) selectBack);
+            selectBack = null;
+        }
+        final View t = selTop, bt = selBottom;
+        selTop = null; selBottom = null;
+        if (t != null) t.animate().translationY(-t.getHeight() - Ui.dp(20)).alpha(0).setDuration(200).setInterpolator(Ui.easeIn())
+                .withEndAction(new Runnable() { public void run() { root.removeView(t); } }).start();
+        if (bt != null) bt.animate().translationY(bt.getHeight() + Ui.dp(30)).alpha(0).setDuration(200).setInterpolator(Ui.easeIn())
+                .withEndAction(new Runnable() { public void run() { root.removeView(bt); } }).start();
+        refresh(false);
+    }
+
+    List<Store.Book> selectedBooks() {
+        List<Store.Book> out = new ArrayList<>();
+        for (String id : selected) { Store.Book b = st.byId(id); if (b != null) out.add(b); }
+        return out;
+    }
+
+    void refreshSelection() {
+        if (selCount != null) selCount.setText(selected.size() + " selected");
+        for (int i = 0; i < list.getChildCount(); i++) markCells(list.getChildAt(i));
+        if (selBottom != null) buildSelectionActions();
+        applyListPadding();
+    }
+
+    /** Updates selection ticks on every cell under v (grid rows and series shelves). */
+    void markCells(View v) {
+        if (v instanceof Cell) { Cell c = (Cell) v; if (c.book != null) c.cover.setSelection(selecting, selected.contains(c.book.id)); return; }
+        if (v instanceof ViewGroup) { ViewGroup g = (ViewGroup) v; for (int i = 0; i < g.getChildCount(); i++) markCells(g.getChildAt(i)); }
+    }
+
+    void buildSelectionBars() {
+        selTop = new LinearLayout(this);
+        selTop.setGravity(Gravity.CENTER_VERTICAL);
+        selTop.setBackground(Ui.glass(24, 0xF2121925, Ui.alpha(Ui.ACCENT, 0x40)));
+        selTop.setElevation(Ui.dp(14));
+        selTop.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), Ui.dp(4));
+        View x = Ui.barButton(this, Ic.CLOSE, Ui.TEXT);
+        x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { endSelection(); } });
+        selTop.addView(x);
+        selCount = Ui.text(this, "", 16, Ui.TEXT, Ui.MED);
+        selCount.setPadding(Ui.dp(4), 0, 0, 0);
+        selTop.addView(selCount, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView all = Ui.text(this, "Select all", 14, Ui.ACCENT, Ui.MED);
+        all.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
+        all.setBackground(Ui.ripple(null, 16));
+        all.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            for (Store.Book b : adapter.items) selected.add(b.id);
+            refreshSelection();
+        } });
+        selTop.addView(all);
+        FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+        tl.topMargin = insetTop + Ui.dp(8);
+        tl.leftMargin = Ui.dp(12) + insetLeft; tl.rightMargin = Ui.dp(12) + insetRight;
+        root.addView(selTop, tl);
+        selTop.setTranslationY(-Ui.dp(80));
+        selTop.animate().translationY(0).setDuration(320).setInterpolator(Ui.easeOut()).start();
+
+        selBottom = new LinearLayout(this);
+        selBottom.setGravity(Gravity.CENTER_VERTICAL);
+        selBottom.setBackground(Ui.glass(26, 0xF2121925, Ui.alpha(Ui.ACCENT, 0x40)));
+        selBottom.setElevation(Ui.dp(14));
+        selBottom.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        bl.bottomMargin = insetBottom + Ui.dp(14);
+        bl.leftMargin = Ui.dp(12) + insetLeft; bl.rightMargin = Ui.dp(12) + insetRight;
+        root.addView(selBottom, bl);
+        buildSelectionActions();
+        selBottom.setTranslationY(Ui.dp(120));
+        selBottom.animate().translationY(0).setDuration(360).setInterpolator(Ui.easeOut()).start();
+    }
+
+    void buildSelectionActions() {
+        selBottom.removeAllViews();
+        final List<Store.Book> books = selectedBooks();
+        boolean allFinished = !books.isEmpty();
+        boolean anyLinked = false, anyImported = false;
+        for (Store.Book b : books) { if (!b.finished) allFinished = false; if (b.linked()) anyLinked = true; else anyImported = true; }
+        final boolean markUnread = allFinished;
+        selBottom.addView(action(markUnread ? Ic.UNDO : Ic.CHECK, markUnread ? "Unread" : "Finished", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
+            for (Store.Book b : books) {
+                b.finished = !markUnread;
+                if (markUnread) { b.progress = 0; b.pos = ""; b.where = ""; b.opened = 0; }
+                else b.progress = 1f;
+            }
+            st.save();
+            endSelection();
+        } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        selBottom.addView(action(Ic.LAYERS, "Collection", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) { collectionSheet(books); } }),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        if (books.size() == 1) {
+            selBottom.addView(action(Ic.EDIT, "Edit", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
+                Store.Book b = books.get(0);
+                endSelection();
+                editSheet(b);
+            } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        String rm = anyLinked && anyImported ? "Hide/remove" : anyLinked ? "Hide" : "Remove";
+        boolean anyEpub = false;
+        for (Store.Book b : books) if ("epub".equals(b.fmt)) anyEpub = true;
+        if (anyEpub) {
+            selBottom.addView(action(Ic.SPARK, "Optimize", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
+                optimizeBooks(new ArrayList<>(books), true);
+            } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        if (anyLinked) {
+            selBottom.addView(action(Ic.TRASH, "Delete file", Ui.DANGER, new View.OnClickListener() { public void onClick(View v) {
+                confirmDeleteFiles(books);
+            } }), new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        selBottom.addView(action(anyLinked ? Ic.EYE_OFF : Ic.TRASH, rm, anyLinked ? Ui.TEXT : Ui.DANGER, new View.OnClickListener() { public void onClick(View v) {
+            endSelection();
+            removeWithUndo(books);
+        } }), new LinearLayout.LayoutParams(0, -2, 1f));
+    }
+
+    View action(int icon, String label, int color, View.OnClickListener l) {
+        LinearLayout a = new LinearLayout(this);
+        a.setOrientation(LinearLayout.VERTICAL);
+        a.setGravity(Gravity.CENTER_HORIZONTAL);
+        a.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+        a.setBackground(Ui.ripple(null, 18));
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(new Ic(icon, color));
+        a.addView(iv, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+        TextView t = Ui.text(this, label, 11.5f, color == Ui.TEXT ? Ui.TEXT2 : color, Ui.MED);
+        t.setPadding(0, Ui.dp(6), 0, 0);
+        t.setGravity(Gravity.CENTER_HORIZONTAL);
+        a.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        a.setOnClickListener(l);
+        Ui.pressable(a);
+        return a;
+    }
+
+    // ---------------- search ----------------
+    void toggleSearch() {
+        searching = !searching;
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            if (searching && searchBack == null) {
+                android.window.OnBackInvokedCallback cb = new android.window.OnBackInvokedCallback() {
+                    public void onBackInvoked() { if (searching) toggleSearch(); }
+                };
+                searchBack = cb;
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+            } else if (!searching && searchBack != null) {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback) searchBack);
+                searchBack = null;
+            }
+        }
+        if (!searching) {
+            query = "";
+            hideKeyboard();
+        }
+        refresh(true);
+    }
+
+    void hideKeyboard() {
+        View f = getCurrentFocus();
+        if (f != null) ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(f.getWindowToken(), 0);
+    }
+
+    @Override public void onBackPressed() {
+        if (Sheet.dismissCurrent()) return;
+        if (selecting) { endSelection(); return; }
+        if (searching) { toggleSearch(); return; }
+        super.onBackPressed();
+    }
+
+    // ---------------- actions ----------------
+    void open(Store.Book b, View from) {
+        if (b == null) return;
+        if (b.fresh) { b.fresh = false; st.save(); }
+        Intent i = new Intent(this, b.fmt.equals("pdf") ? PdfActivity.class : ReaderActivity.class);
+        i.putExtra("id", b.id);
+        if (from != null && from.getWidth() > 0) {
+            startActivity(i, ActivityOptions.makeScaleUpAnimation(from, 0, 0, from.getWidth(), from.getHeight()).toBundle());
+        } else {
+            startActivity(i);
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        }
+    }
+
+    void addSheet() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, "Add to library"));
+        c.addView(Sheet.row(this, Ic.FOLDER, "Link a folder", "Reads books in place, subfolders included. New books appear automatically.", Ui.ACCENT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); pickFolder(); }
+        }));
+        c.addView(Sheet.row(this, Ic.PLUS, "Add files", "Copies individual files into Folio", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); pickFiles(); }
+        }));
+        c.addView(Sheet.row(this, Ic.LAYERS, "New collection", "Your own shelf, like To Read or Reference", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); newCollectionSheet(null); }
+        }));
+        Sheet.show(this, root, c, list);
+    }
+
+    /** Sort + display options. */
+    void viewSheet() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, "View"));
+        c.addView(Sheet.label(this, "Sort by"));
+        int cur = sortIdx();
+        for (int i = 0; i < SORT_NAMES.length; i++) {
+            final int k = i;
+            boolean on = cur == i;
+            View r = Sheet.row(this, on ? Ic.CHECK : 0, SORT_NAMES[i], i == 3 ? "Groups books by series, in order" : null, on ? Ui.ACCENT : Ui.TEXT, new View.OnClickListener() {
+                public void onClick(View v) { st.put("sort2", SORT_KEYS[k]); Sheet.dismissCurrent(); refresh(true); list.scheduleLayoutAnimation(); }
+            });
+            if (!on) r.setPadding(Ui.dp(60), 0, Ui.dp(22), 0);
+            c.addView(r);
+        }
+        c.addView(Sheet.label(this, "Show"));
+        c.addView(Sheet.toggleRow(this, "Group by reading status", "Reading, Unread, Finished", st.groupByStatus(), new Sheet.OnToggle() {
+            public void toggled(boolean on) { st.put("group", on); refresh(false); } }));
+        c.addView(Sheet.toggleRow(this, "Hide finished books", null, st.hideFinished(), new Sheet.OnToggle() {
+            public void toggled(boolean on) { st.put("hide_finished", on); refresh(false); } }));
+        c.addView(Sheet.toggleRow(this, "Titles under covers", null, st.showTitles(), new Sheet.OnToggle() {
+            public void toggled(boolean on) { st.put("titles", on); refresh(false); } }));
+        c.addView(Sheet.label(this, "Cover fit"));
+        c.addView(coverFitControls());
+        c.addView(Sheet.row(this, Ic.LIST, "Filters & shelves…", "Choose, order and hide the chips", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); shelvesSheet(); }
+        }));
+        c.addView(Sheet.row(this, Ic.REFRESH, "Re-read all books", "Pick up new covers and details from every file", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); rereadAll(); }
+        }));
+        c.addView(Sheet.row(this, Ic.SPARK, "Optimize whole library", "Clean up every EPUB, with backups and a report", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); confirmOptimizeAll(); }
+        }));
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, list);
+    }
+
+    /** How long the pre-change originals are kept, how much room they take, and a way to clear them. */
+    View keepOriginalsControls() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Ui.dp(22), Ui.dp(4), Ui.dp(22), Ui.dp(6));
+        TextView l = Ui.text(this, "Keep originals (for Undo)", 15, Ui.TEXT, Ui.REG);
+        l.setPadding(0, 0, 0, Ui.dp(9));
+        box.addView(l);
+        final LinearLayout seg = new LinearLayout(this);
+        final int[] days = {7, 30, 0};
+        final String[] names = {"7 days", "30 days", "Until I clear"};
+        final Runnable paint = new Runnable() { public void run() {
+            for (int i = 0; i < seg.getChildCount(); i++) {
+                TextView t = (TextView) seg.getChildAt(i);
+                boolean on = days[i] == st.keepOriginals();
+                t.setTextColor(on ? Ui.ON_ACCENT : Ui.TEXT2);
+                t.setBackground(Ui.ripple(on ? Ui.glass(18, Ui.ACCENT, 0) : Ui.glass(18, Ui.GLASS, Ui.STROKE), 18));
+            }
+        } };
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView t = Ui.text(this, names[i], 13, Ui.TEXT2, Ui.MED);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setPadding(Ui.dp(4), Ui.dp(10), Ui.dp(4), Ui.dp(10));
+            t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { st.put("keep_originals", days[idx]); paint.run(); } });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            if (i > 0) lp.leftMargin = Ui.dp(6);
+            seg.addView(t, lp);
+        }
+        paint.run();
+        box.addView(seg);
+        final long bytes = BookEdit.backupBytes(this);
+        final TextView used = Ui.text(this, bytes == 0 ? "No originals kept right now" : "Originals kept: " + sizeText(bytes) + " · tap to clear", 13, bytes == 0 ? Ui.TEXT3 : Ui.ACCENT, Ui.REG);
+        used.setPadding(Ui.dp(2), Ui.dp(10), 0, Ui.dp(6));
+        if (bytes > 0) used.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            BookEdit.prune(LibraryActivity.this, -1);
+            used.setText("Originals cleared — Undo is no longer possible for earlier changes");
+            used.setTextColor(Ui.TEXT3);
+            used.setOnClickListener(null);
+        } });
+        box.addView(used);
+        return box;
+    }
+
+    static final String[] FIT_NAMES = {"Fill", "Fit + blur", "Stretch", "Smart"};
+    static final String[] FIT_HINTS = {
+        "Zooms to fill the frame; trims the edges",
+        "Shows the whole cover over a blurred copy of it",
+        "Stretches slightly to fill, then trims the rest",
+        "Stretches close shapes slightly; blurs the backdrop for odd ones"};
+
+    View coverFitControls() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(6));
+        final LinearLayout seg = new LinearLayout(this);
+        final TextView hint = Ui.text(this, "", 12.5f, Ui.TEXT3, Ui.REG);
+        hint.setPadding(Ui.dp(2), Ui.dp(9), 0, Ui.dp(4));
+        final LinearLayout sliderRow = new LinearLayout(this);
+        sliderRow.setGravity(Gravity.CENTER_VERTICAL);
+        final TextView val = Ui.text(this, st.maxStretch() + "%", 13, Ui.TEXT2, Ui.MED);
+        final Runnable paint = new Runnable() { public void run() {
+            int cur = st.coverFit();
+            for (int i = 0; i < seg.getChildCount(); i++) {
+                TextView t = (TextView) seg.getChildAt(i);
+                boolean on = i == cur;
+                t.setTextColor(on ? Ui.ON_ACCENT : Ui.TEXT2);
+                t.setBackground(Ui.ripple(on ? Ui.glass(18, Ui.ACCENT, 0) : Ui.glass(18, Ui.GLASS, Ui.STROKE), 18));
+            }
+            hint.setText(FIT_HINTS[cur]);
+            sliderRow.setVisibility(cur == 2 || cur == 3 ? View.VISIBLE : View.GONE);
+        } };
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            TextView t = Ui.text(this, FIT_NAMES[i], 13, Ui.TEXT2, Ui.MED);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setPadding(Ui.dp(4), Ui.dp(10), Ui.dp(4), Ui.dp(10));
+            t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                st.put("cover_fit", idx); st.applyCoverFit(); paint.run(); invalidateCovers();
+            } });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, i == 1 ? 1.25f : 1f);
+            if (i > 0) lp.leftMargin = Ui.dp(6);
+            seg.addView(t, lp);
+        }
+        box.addView(seg);
+        box.addView(hint);
+        TextView sl = Ui.text(this, "Max stretch", 13, Ui.TEXT2, Ui.REG);
+        sliderRow.addView(sl);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(15);
+        sb.setProgress(st.maxStretch());
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
+        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x40FFFFFF));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (!user) return;
+                st.put("max_stretch", v); st.applyCoverFit(); val.setText(v + "%"); invalidateCovers();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        sliderRow.addView(sb, new LinearLayout.LayoutParams(0, -2, 1f));
+        sliderRow.addView(val, new LinearLayout.LayoutParams(Ui.dp(40), -2));
+        val.setGravity(Gravity.END);
+        box.addView(sliderRow);
+        paint.run();
+        return box;
+    }
+
+    /** Redraws every cover on screen (after a cover-fit change). */
+    void invalidateCovers() { invalidateAll(root); }
+    static void invalidateAll(View v) {
+        if (v instanceof CoverView) v.invalidate();
+        if (v instanceof ViewGroup) { ViewGroup g = (ViewGroup) v; for (int i = 0; i < g.getChildCount(); i++) invalidateAll(g.getChildAt(i)); }
+    }
+
+    /** Manage chips: visibility, order, default; rename/delete collections. */
+    void shelvesSheet() {
+        final LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, "Filters & shelves"));
+        TextView hint = Ui.text(this, "Show or hide each chip, change the order, and star the one Folio opens on.", 13, Ui.TEXT2, Ui.REG);
+        hint.setPadding(Ui.dp(24), 0, Ui.dp(24), Ui.dp(8));
+        hint.setLineSpacing(Ui.dp(3), 1f);
+        c.addView(hint);
+        final LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        c.addView(rows);
+        fillShelfRows(rows);
+        c.addView(Sheet.toggleRow(this, "Subfolder shelves", "A chip for each folder inside your linked folders", st.folderShelves(), new Sheet.OnToggle() {
+            public void toggled(boolean on) { st.put("dir_shelves", on); fillShelfRows(rows); refresh(true); } }));
+        c.addView(Sheet.row(this, Ic.PLUS, "New collection", Ui.ACCENT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); newCollectionSheet(null); }
+        }));
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, list);
+    }
+
+    void fillShelfRows(final LinearLayout rows) {
+        rows.removeAllViews();
+        final List<Chip> chips = allChips();
+        final List<String> hidden = st.strList("chips_hidden");
+        final String def = st.prefs.getString("chip_default", "all");
+        for (int i = 0; i < chips.size(); i++) {
+            final Chip ch = chips.get(i);
+            final int idx = i;
+            final boolean vis = !containsIgnoreCase(hidden, ch.key);
+            LinearLayout r = new LinearLayout(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(Ui.dp(10), 0, Ui.dp(8), 0);
+            View eye = Ui.barButton(this, vis ? Ic.EYE : Ic.EYE_OFF, vis ? Ui.TEXT : Ui.TEXT3);
+            eye.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                List<String> hd = st.strList("chips_hidden");
+                if (vis) hd.add(ch.key); else { Iterator<String> it = hd.iterator(); while (it.hasNext()) if (it.next().equalsIgnoreCase(ch.key)) it.remove(); }
+                st.putList("chips_hidden", hd);
+                fillShelfRows(rows); refresh(true);
+            } });
+            r.addView(eye);
+            int ic = ch.key.startsWith("dir:") ? Ic.FOLDER : ch.key.startsWith("col:") ? Ic.LAYERS : 0;
+            TextView name = Ui.text(this, ch.label, 15.5f, vis ? Ui.TEXT : Ui.TEXT3, Ui.REG);
+            if (ic != 0) {
+                Ic d = new Ic(ic, vis ? Ui.TEXT2 : Ui.TEXT3);
+                d.setBounds(0, 0, Ui.dp(16), Ui.dp(16));
+                name.setCompoundDrawables(d, null, null, null);
+                name.setCompoundDrawablePadding(Ui.dp(8));
+            }
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setPadding(Ui.dp(4), Ui.dp(14), Ui.dp(4), Ui.dp(14));
+            if (ch.key.startsWith("col:")) {
+                name.setBackground(Ui.ripple(null, 12));
+                name.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { Sheet.dismissCurrent(); newCollectionSheet(ch.key.substring(4)); } });
+            }
+            r.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
+            final boolean isDef = ch.key.equalsIgnoreCase(def);
+            View star = Ui.barButton(this, isDef ? Ic.STAR_ON : Ic.STAR, isDef ? Ui.ACCENT : Ui.TEXT3);
+            star.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                st.put("chip_default", ch.key);
+                filterKey = ch.key; st.put("filter_key", ch.key);
+                fillShelfRows(rows); refresh(true);
+            } });
+            r.addView(star);
+            View up = Ui.barButton(this, Ic.UP, idx == 0 ? 0x22FFFFFF : Ui.TEXT2);
+            up.setEnabled(idx > 0);
+            up.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { moveChip(chips, idx, -1); fillShelfRows(rows); refresh(true); } });
+            r.addView(up);
+            View down = Ui.barButton(this, Ic.DOWN, idx == chips.size() - 1 ? 0x22FFFFFF : Ui.TEXT2);
+            down.setEnabled(idx < chips.size() - 1);
+            down.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { moveChip(chips, idx, 1); fillShelfRows(rows); refresh(true); } });
+            r.addView(down);
+            rows.addView(r);
+        }
+    }
+
+    void moveChip(List<Chip> chips, int idx, int dir) {
+        int j = idx + dir;
+        if (j < 0 || j >= chips.size()) return;
+        Collections.swap(chips, idx, j);
+        List<String> order = new ArrayList<>();
+        for (Chip c : chips) order.add(c.key);
+        st.putList("chips_order", order);
+    }
+
+    /** Create (id == null) or rename/delete a collection. */
+    void newCollectionSheet(final String id) {
+        String name = null;
+        if (id != null) for (Store.Collection col : st.collections()) if (col.id.equals(id)) name = col.name;
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(0, 0, 0, Ui.dp(6));
+        c.addView(Sheet.title(this, id == null ? "New collection" : "Collection"));
+        final EditText et = field("Name, e.g. To Read", name);
+        et.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
+        el.leftMargin = el.rightMargin = Ui.dp(20);
+        c.addView(et, el);
+        final Runnable save = new Runnable() { public void run() {
+            String n = et.getText().toString().trim();
+            if (n.isEmpty()) return;
+            if (id == null) {
+                Store.Collection col = st.addCollection(n);
+                Ui.toast(LibraryActivity.this, "Created “" + n + "”. Long-press books to add them.");
+                filterKey = "col:" + col.id; st.put("filter_key", filterKey);
+            } else st.renameCollection(id, n);
+            hideKeyboard();
+            Sheet.dismissCurrent();
+            refresh(true);
+        } };
+        et.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int a, KeyEvent e) { save.run(); return true; }
+        });
+        LinearLayout btns = new LinearLayout(this);
+        btns.setGravity(Gravity.CENTER_VERTICAL);
+        btns.setPadding(Ui.dp(20), Ui.dp(16), Ui.dp(20), 0);
+        if (id != null) {
+            TextView del = Ui.text(this, "Delete", 15, Ui.DANGER, Ui.MED);
+            del.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
+            del.setBackground(Ui.ripple(null, 18));
+            del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                st.deleteCollection(id);
+                hideKeyboard();
+                Sheet.dismissCurrent();
+                refresh(true);
+                Ui.toast(LibraryActivity.this, "Collection deleted (the books are still in your library)");
+            } });
+            btns.addView(del);
+        }
+        btns.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView ok = Ui.text(this, id == null ? "Create" : "Save", 15, Ui.ON_ACCENT, Ui.MED);
+        ok.setBackground(Ui.ripple(Ui.glass(20, Ui.ACCENT, 0), 20));
+        ok.setPadding(Ui.dp(24), Ui.dp(12), Ui.dp(24), Ui.dp(12));
+        ok.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { save.run(); } });
+        Ui.pressable(ok);
+        btns.addView(ok);
+        c.addView(btns);
+        Sheet.show(this, root, c, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } });
+        et.requestFocus();
+        et.postDelayed(new Runnable() { public void run() {
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
+        } }, 250);
+    }
+
+    /** Add/remove the given books to/from collections. */
+    void collectionSheet(final List<Store.Book> books) {
+        final LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, books.size() == 1 ? "Collections" : "Collections · " + books.size() + " books"));
+        final List<Store.Collection> cols = st.collections();
+        if (cols.isEmpty()) {
+            TextView none = Ui.text(this, "No collections yet.", 14, Ui.TEXT2, Ui.REG);
+            none.setPadding(Ui.dp(24), 0, Ui.dp(24), Ui.dp(8));
+            c.addView(none);
+        }
+        for (final Store.Collection col : cols) {
+            final LinearLayout r = new LinearLayout(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(Ui.dp(22), 0, Ui.dp(22), 0);
+            r.setMinimumHeight(Ui.dp(54));
+            r.setBackground(Ui.ripple(null, 0));
+            final ImageView box = new ImageView(this);
+            r.addView(box, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+            TextView t = Ui.text(this, col.name, 16, Ui.TEXT, Ui.REG);
+            t.setPadding(Ui.dp(16), 0, 0, 0);
+            r.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+            final Runnable paint = new Runnable() { public void run() {
+                int in = 0;
+                for (Store.Book b : books) if (b.cols.contains(col.id)) in++;
+                box.setImageDrawable(new Ic(in == books.size() ? Ic.CHECK : in > 0 ? Ic.UNDO : 0, Ui.ACCENT));
+                box.setBackground(Ui.glass(6, in == books.size() ? Ui.ACCENT_DIM : 0, in > 0 ? Ui.ACCENT : 0x55FFFFFF));
+                if (in > 0 && in < books.size()) box.setImageDrawable(new Ic(Ic.LIST, Ui.ACCENT));
+            } };
+            paint.run();
+            r.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                boolean all = true;
+                for (Store.Book b : books) if (!b.cols.contains(col.id)) all = false;
+                for (Store.Book b : books) { if (all) b.cols.remove(col.id); else if (!b.cols.contains(col.id)) b.cols.add(col.id); }
+                st.save();
+                paint.run();
+            } });
+            c.addView(r);
+        }
+        c.addView(Sheet.row(this, Ic.PLUS, "New collection", Ui.ACCENT, new View.OnClickListener() {
+            public void onClick(View v) {
+                Sheet.dismissCurrent();
+                newCollectionWith(books);
+            }
+        }));
+        Sheet.show(this, root, c, list).onDismiss(new Runnable() { public void run() { endSelection(); refresh(true); } });
+    }
+
+    /** New collection that immediately contains the given books. */
+    void newCollectionWith(final List<Store.Book> books) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, "New collection"));
+        final EditText et = field("Name, e.g. To Read", null);
+        et.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
+        el.leftMargin = el.rightMargin = Ui.dp(20);
+        c.addView(et, el);
+        final Runnable save = new Runnable() { public void run() {
+            String n = et.getText().toString().trim();
+            if (n.isEmpty()) return;
+            Store.Collection col = st.addCollection(n);
+            for (Store.Book b : books) if (!b.cols.contains(col.id)) b.cols.add(col.id);
+            st.save();
+            hideKeyboard();
+            Sheet.dismissCurrent();
+            Ui.toast(LibraryActivity.this, "Added to “" + n + "”");
+            refresh(true);
+        } };
+        et.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int a, KeyEvent e) { save.run(); return true; }
+        });
+        TextView ok = Ui.text(this, "Create", 15, Ui.ON_ACCENT, Ui.MED);
+        ok.setBackground(Ui.ripple(Ui.glass(20, Ui.ACCENT, 0), 20));
+        ok.setPadding(Ui.dp(24), Ui.dp(12), Ui.dp(24), Ui.dp(12));
+        ok.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { save.run(); } });
+        LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(-2, -2);
+        ol.gravity = Gravity.END;
+        ol.rightMargin = Ui.dp(20); ol.topMargin = Ui.dp(16);
+        c.addView(ok, ol);
+        Sheet.show(this, root, c, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); endSelection(); } });
+        et.requestFocus();
+        et.postDelayed(new Runnable() { public void run() {
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
+        } }, 250);
+    }
+
+    /** Long-press on the resume pill. */
+    void bookActions(final Store.Book b) {
+        if (b == null) return;
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(bookHead(b));
+        c.addView(Sheet.row(this, Ic.BOOK, "Open", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); open(b, null); }
+        }));
+        c.addView(Sheet.row(this, Ic.EDIT, "Edit details", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); editSheet(b); }
+        }));
+        c.addView(Sheet.row(this, Ic.LAYERS, "Collections", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); collectionSheet(Collections.singletonList(b)); }
+        }));
+        c.addView(Sheet.row(this, Ic.REFRESH, "Reload from file", "Pick up a new cover or details from the file", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); reloadFromFile(b); }
+        }));
+        if ("epub".equals(b.fmt)) {
+            String osub = b.attention != null ? "Needs attention: " + b.attention : "Junk pages, contents, images, details";
+            c.addView(Sheet.row(this, Ic.SPARK, "Optimize", osub, b.attention != null ? 0xFFFFC46B : Ui.TEXT, new View.OnClickListener() {
+                public void onClick(View v) { Sheet.dismissCurrent(); optimizeBooks(Collections.singletonList(b), true); }
+            }));
+            if (b.optReport != null) c.addView(Sheet.row(this, Ic.LIST, "Optimize report", "What the last run changed", Ui.TEXT, new View.OnClickListener() {
+                public void onClick(View v) { Sheet.dismissCurrent(); reportSheet(Collections.singletonList(b), null); }
+            }));
+            if (b.problem != null) c.addView(Sheet.row(this, Ic.NOTE, "Last file problem", "Why a change stayed in Folio only", 0xFFFFC46B, new View.OnClickListener() {
+                public void onClick(View v) {
+                    Sheet.dismissCurrent();
+                    String[] parts = b.problem.split("\n", 2);
+                    showProblem(b, "Last file problem", parts[0], "Try the change again; if it keeps happening, copy the details and send them with the file to Claude.", parts.length > 1 ? parts[1] : null);
+                }
+            }));
+            if (BookEdit.canUndo(this, b)) c.addView(Sheet.row(this, Ic.UNDO, "Undo last file change", "Puts the file back as it was before", Ui.TEXT, new View.OnClickListener() {
+                public void onClick(View v) { Sheet.dismissCurrent(); undoFileChange(b); }
+            }));
+            if (BookEdit.hasOriginal(this, b) && BookEdit.previous(this, b).exists()) c.addView(Sheet.row(this, Ic.BACKUP, "Restore original file", "As it was before Folio changed anything", Ui.TEXT, new View.OnClickListener() {
+                public void onClick(View v) { Sheet.dismissCurrent(); restoreOriginal(b); }
+            }));
+        }
+        c.addView(Sheet.row(this, b.finished ? Ic.UNDO : Ic.CHECK, b.finished ? "Mark as unread" : "Mark as finished", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) {
+                b.finished = !b.finished;
+                if (!b.finished) { b.progress = 0; b.pos = ""; b.where = ""; b.opened = 0; } else b.progress = 1f;
+                st.save();
+                Sheet.dismissCurrent();
+                refresh(false);
+            }
+        }));
+        c.addView(Sheet.row(this, b.linked() ? Ic.EYE_OFF : Ic.TRASH, b.linked() ? "Hide from library" : "Remove from library",
+                b.linked() ? "The file stays in your folder" : "Deletes Folio's copy", b.linked() ? Ui.TEXT : Ui.DANGER, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); removeWithUndo(Collections.singletonList(b)); }
+        }));
+        if (b.linked()) c.addView(Sheet.row(this, Ic.TRASH, "Delete file from folder", "Permanently deletes it from your device", Ui.DANGER, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); confirmDeleteFiles(Collections.singletonList(b)); }
+        }));
+        Sheet.show(this, root, c, list);
+    }
+
+    View bookHead(Store.Book b) {
+        LinearLayout head = new LinearLayout(this);
+        head.setPadding(Ui.dp(22), Ui.dp(4), Ui.dp(22), Ui.dp(16));
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        CoverView cv = new CoverView(this);
+        cv.setRadius(6);
+        cv.setShowProgress(false);
+        cv.setBook(b);
+        head.addView(cv, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(66)));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(14), 0, 0, 0);
+        TextView t = Ui.text(this, b.title, 17, Ui.TEXT, Ui.MED);
+        t.setMaxLines(2);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(t);
+        String series = b.seriesLabel();
+        String meta = (b.author != null && !b.author.isEmpty() ? b.author + " · " : "") + (series != null ? series + " · " : "") + b.kindLabel() + " · " + sizeText(b.size);
+        TextView m = Ui.text(this, meta, 13, Ui.TEXT2, Ui.REG);
+        m.setPadding(0, Ui.dp(5), 0, 0);
+        col.addView(m);
+        String origin = b.linked() ? "In " + folderName(b.folder) + (b.srcName != null ? " · " + b.srcName : "") : "Imported copy";
+        TextView o = Ui.text(this, origin, 12, Ui.TEXT3, Ui.REG);
+        o.setSingleLine(true);
+        o.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        o.setPadding(0, Ui.dp(4), 0, 0);
+        col.addView(o);
+        head.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        return head;
+    }
+
+    /** Edit title / author / series / cover. */
+    /** Opens the details editor. EPUB details are read straight from the file so the edit starts from what is really in it. */
+    void editSheet(final Store.Book b) { editSheet(b, false); }
+
+    void editSheet(final Store.Book b, boolean asked) {
+        if (!"epub".equals(b.fmt)) { showEditor(b, b.details(), b.details()); return; }
+        final Store.Folder ro = asked ? null : folderOf(b);
+        if (ro != null && !canWrite(ro.uri)) {
+            // without it the edit would only live in Folio
+            askWrite(ro, new Runnable() { public void run() { editSheet(b, true); } }, new Runnable() { public void run() { editSheet(b, true); } });
+            return;
+        }
+        new Thread(new Runnable() { public void run() {
+            OpfMeta m = null;
+            try (Docs.Handle hd = Docs.file(LibraryActivity.this, b); java.util.zip.ZipFile z = new java.util.zip.ZipFile(hd.file)) {
+                m = OpfMeta.read(Xh.decode(EpubWriter.bytes(z, z.getEntry(EpubWriter.opfPath(z))))[0]);
+            } catch (Throwable ignored) {}
+            // what is in the file is the baseline; edits that only made it into Folio are shown and saved again
+            final OpfMeta inFile = m != null ? m : b.details();
+            final OpfMeta shown = b.edited ? b.details() : inFile;
+            h.post(new Runnable() { public void run() { showEditor(b, shown, inFile); } });
+        } }).start();
+    }
+
+    static String numText(float f) { return f > 0 ? (f == (int) f ? String.valueOf((int) f) : String.valueOf(f)) : ""; }
+
+    /** One author line in the editor: name, sort name, remove. */
+    View authorRow(final LinearLayout box, String name, String sort) {
+        final LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        final EditText n = field("Name", name);
+        final EditText s = field("Sort name", sort);
+        s.setTextSize(14);
+        n.setOnFocusChangeListener(new View.OnFocusChangeListener() { public void onFocusChange(View v, boolean has) {
+            if (!has && s.getText().toString().trim().isEmpty() && !n.getText().toString().trim().isEmpty()) s.setText(OpfMeta.sortName(n.getText().toString()));
+        } });
+        row.addView(n, new LinearLayout.LayoutParams(0, -2, 1.15f));
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, -2, 1f);
+        sl.leftMargin = Ui.dp(8);
+        row.addView(s, sl);
+        ImageView x = new ImageView(this);
+        x.setImageDrawable(new Ic(Ic.CLOSE, Ui.TEXT3));
+        x.setPadding(Ui.dp(9), Ui.dp(9), Ui.dp(9), Ui.dp(9));
+        x.setBackground(Ui.ripple(null, 18));
+        x.setContentDescription("Remove author");
+        x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { box.removeView(row); } });
+        row.addView(x, new LinearLayout.LayoutParams(Ui.dp(38), Ui.dp(38)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = Ui.dp(8);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    TextView sectionLabel(String s) {
+        TextView t = Ui.text(this, s.toUpperCase(Locale.ROOT), 10.5f, Ui.TEXT3, Ui.MED);
+        t.setLetterSpacing(0.12f);
+        t.setPadding(Ui.dp(4), Ui.dp(14), 0, Ui.dp(6));
+        return t;
+    }
+
+    /** old = the values to start from; inFile = what the book's file holds now (what a save is compared against). */
+    void showEditor(final Store.Book b, final OpfMeta old, final OpfMeta inFile) {
+        final boolean epub = "epub".equals(b.fmt);
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));
+        TextView title = Ui.text(this, "Edit details", 19, Ui.TEXT, Ui.MED);
+        title.setPadding(Ui.dp(2), Ui.dp(4), 0, Ui.dp(4));
+        c.addView(title);
+        TextView where = Ui.text(this, epub ? "Saved into the EPUB file. You can undo it afterwards." : "Saved in Folio (this file type has no editable details).", 12.5f, Ui.TEXT3, Ui.REG);
+        where.setPadding(Ui.dp(2), 0, 0, Ui.dp(12));
+        c.addView(where);
+        LinearLayout coverRow = new LinearLayout(this);
+        coverRow.setGravity(Gravity.CENTER_VERTICAL);
+        CoverView cv = new CoverView(this);
+        cv.setRadius(8);
+        cv.setShowProgress(false);
+        cv.setBook(b);
+        coverRow.addView(cv, new LinearLayout.LayoutParams(Ui.dp(58), Ui.dp(87)));
+        LinearLayout cbtn = new LinearLayout(this);
+        cbtn.setOrientation(LinearLayout.VERTICAL);
+        cbtn.setPadding(Ui.dp(16), 0, 0, 0);
+        TextView change = Ui.text(this, "Change cover", 15, Ui.ACCENT, Ui.MED);
+        change.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+        change.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            coverTarget = b.id;
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
+            Sheet.dismissCurrent();
+            try { startActivityForResult(i, REQ_COVER); } catch (Exception e) { Ui.toast(LibraryActivity.this, "No image picker available"); }
+        } });
+        cbtn.addView(change);
+        if (b.customCover) {
+            TextView reset = Ui.text(this, "Use the book's own cover", 14, Ui.TEXT2, Ui.MED);
+            reset.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
+            reset.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                Sheet.dismissCurrent();
+                resetCover(b);
+            } });
+            cbtn.addView(reset);
+        }
+        coverRow.addView(cbtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        c.addView(coverRow);
+
+        final EditText ti = field("Title", old.title);
+        c.addView(labelled("Title", ti));
+        c.addView(sectionLabel("Authors · name and sort name"));
+        final LinearLayout authors = new LinearLayout(this);
+        authors.setOrientation(LinearLayout.VERTICAL);
+        for (String[] a : old.authors) authors.addView(authorRow(authors, a[0], a[1] == null || a[1].isEmpty() ? OpfMeta.sortName(a[0]) : a[1]));
+        if (old.authors.isEmpty()) authors.addView(authorRow(authors, "", ""));
+        c.addView(authors);
+        TextView add = Ui.text(this, "+ Add author", 14, Ui.ACCENT, Ui.MED);
+        add.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(12), Ui.dp(6));
+        add.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { authors.addView(authorRow(authors, "", "")); } });
+        c.addView(add, new LinearLayout.LayoutParams(-2, -2));
+
+        final EditText se = field("Series", old.series);
+        final EditText nu = field("#", numText(old.seriesIndex));
+        nu.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        LinearLayout sr = new LinearLayout(this);
+        sr.addView(labelled("Series", se), new LinearLayout.LayoutParams(0, -2, 1f));
+        sr.addView(new View(this), new LinearLayout.LayoutParams(Ui.dp(10), 1));
+        sr.addView(labelled("Number", nu), new LinearLayout.LayoutParams(Ui.dp(84), -2));
+        c.addView(sr);
+
+        final EditText yr = field("e.g. 1818", old.year);
+        yr.setInputType(InputType.TYPE_CLASS_NUMBER);
+        final EditText la = field("e.g. en", old.language);
+        LinearLayout yl = new LinearLayout(this);
+        yl.addView(labelled("First published", yr), new LinearLayout.LayoutParams(0, -2, 1f));
+        yl.addView(new View(this), new LinearLayout.LayoutParams(Ui.dp(10), 1));
+        yl.addView(labelled("Language", la), new LinearLayout.LayoutParams(0, -2, 1f));
+        c.addView(yl);
+
+        final EditText pu = field("Publisher", old.publisher);
+        c.addView(labelled("Publisher", pu));
+        final EditText is = field("ISBN", old.isbn);
+        is.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        c.addView(labelled("ISBN", is));
+        StringBuilder sj = new StringBuilder();
+        for (String s : old.subjects) { if (sj.length() > 0) sj.append(", "); sj.append(s); }
+        final EditText su = field("Fantasy, Adventure…", sj.toString());
+        su.setSingleLine(false);
+        su.setMaxLines(4);
+        c.addView(labelled("Subjects / tags · separate with commas", su));
+        final EditText de = field("Description", old.description);
+        de.setSingleLine(false);
+        de.setMinLines(3);
+        de.setMaxLines(8);
+        de.setGravity(Gravity.TOP | Gravity.START);
+        de.setTextSize(14);
+        c.addView(labelled("Description", de));
+
+        // genre: Auto (from the subjects) / Fiction / Nonfiction
+        final String[] genre = { b.genreUser ? (b.genre == null ? "auto" : b.genre) : "auto" };
+        c.addView(sectionLabel("Fiction or nonfiction"));
+        final LinearLayout seg = new LinearLayout(this);
+        final String[] gk = {"auto", Genre.FICTION, Genre.NONFICTION};
+        String autoLabel = !b.genreUser && b.genre != null ? "Auto · " + Genre.label(b.genre) : "Auto";
+        final String[] gn = {autoLabel, "Fiction", "Nonfiction"};
+        final Runnable paint = new Runnable() { public void run() {
+            for (int i = 0; i < seg.getChildCount(); i++) {
+                TextView t = (TextView) seg.getChildAt(i);
+                boolean on = gk[i].equals(genre[0]);
+                t.setTextColor(on ? Ui.ON_ACCENT : Ui.TEXT2);
+                t.setBackground(Ui.ripple(on ? Ui.glass(18, Ui.ACCENT, 0) : Ui.glass(18, Ui.GLASS, Ui.STROKE), 18));
+            }
+        } };
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView t = Ui.text(this, gn[i], 13.5f, Ui.TEXT2, Ui.MED);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+            t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { genre[0] = gk[idx]; paint.run(); } });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, i == 0 ? 1.3f : 1f);
+            if (i > 0) lp.leftMargin = Ui.dp(8);
+            seg.addView(t, lp);
+        }
+        paint.run();
+        c.addView(seg);
+
+        TextView save = Ui.text(this, "Save", 15, Ui.ON_ACCENT, Ui.MED);
+        save.setGravity(Gravity.CENTER);
+        save.setBackground(Ui.ripple(Ui.glass(20, Ui.ACCENT, 0), 20));
+        save.setPadding(Ui.dp(24), Ui.dp(13), Ui.dp(24), Ui.dp(13));
+        save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            final OpfMeta now = old.copy();
+            String t = ti.getText().toString().trim();
+            if (!t.isEmpty()) now.title = t;
+            now.authors.clear();
+            for (int i = 0; i < authors.getChildCount(); i++) {
+                LinearLayout row = (LinearLayout) authors.getChildAt(i);
+                String n = ((EditText) row.getChildAt(0)).getText().toString().trim();
+                String s = ((EditText) row.getChildAt(1)).getText().toString().trim();
+                if (!n.isEmpty()) now.authors.add(new String[]{n, s.isEmpty() ? OpfMeta.sortName(n) : s});
+            }
+            now.series = se.getText().toString().trim();
+            try { now.seriesIndex = now.series.isEmpty() || nu.getText().toString().trim().isEmpty() ? 0 : Float.parseFloat(nu.getText().toString().trim()); } catch (NumberFormatException ignored) {}
+            String y = yr.getText().toString().trim();
+            now.year = y.matches("\\d{4}") ? y : y.isEmpty() ? "" : old.year;
+            now.language = la.getText().toString().trim();
+            now.publisher = pu.getText().toString().trim();
+            now.isbn = is.getText().toString().replaceAll("[\\s-]", "").toUpperCase(Locale.ROOT);
+            now.description = de.getText().toString().trim();
+            now.subjects.clear();
+            for (String s : su.getText().toString().split("[,;\\n]")) if (!s.trim().isEmpty() && !now.subjects.contains(s.trim())) now.subjects.add(s.trim());
+            if ("auto".equals(genre[0])) {
+                b.genreUser = false;
+            } else {
+                // the choice is also written as a subject, so it travels with the file
+                b.genre = genre[0]; b.genreUser = true;
+                String want = Genre.FICTION.equals(genre[0]) ? "Fiction" : "Nonfiction";
+                for (int i = now.subjects.size() - 1; i >= 0; i--) if (now.subjects.get(i).matches("(?i)fiction|nonfiction|non-fiction")) now.subjects.remove(i);
+                now.subjects.add(0, want);
+            }
+            if (!b.genreUser) b.genre = Genre.classify(now.subjects);
+            hideKeyboard();
+            Sheet.dismissCurrent();
+            boolean changed = !sameDetails(inFile, now);
+            b.setDetails(now);
+            if (epub && changed) {
+                saveDetailsToFile(b, inFile, now);
+            } else {
+                if (changed) b.edited = true;
+                st.save();
+                refresh(true);
+            }
+        } });
+        Ui.pressable(save);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        sl.topMargin = Ui.dp(18);
+        c.addView(save, sl);
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } });
+    }
+
+    static boolean sameDetails(OpfMeta a, OpfMeta b) {
+        return a.title.equals(b.title) && OpfMeta.sameAuthors(a.authors, b.authors) && a.series.equals(b.series) && a.seriesIndex == b.seriesIndex
+                && a.year.equals(b.year) && a.isbn.equals(b.isbn) && a.publisher.equals(b.publisher) && a.language.equals(b.language)
+                && a.description.equals(b.description) && a.subjects.equals(b.subjects);
+    }
+
+    View labelled(String label, EditText et) {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        TextView t = Ui.text(this, label.toUpperCase(Locale.ROOT), 10.5f, Ui.TEXT3, Ui.MED);
+        t.setLetterSpacing(0.12f);
+        t.setPadding(Ui.dp(4), Ui.dp(14), 0, Ui.dp(6));
+        l.addView(t);
+        l.addView(et, new LinearLayout.LayoutParams(-1, -2));
+        return l;
+    }
+
+    static String nz(String s) { return s == null ? "" : s; }
+
+    /** Writes edited details into the EPUB in the background; on success the file is the source of truth again. */
+    void saveDetailsToFile(final Store.Book b, final OpfMeta old, final OpfMeta now) {
+        showBusy("Saving to the book file…");
+        refresh(true);
+        new Thread(new Runnable() { public void run() {
+            final String err = BookEdit.saveDetails(LibraryActivity.this, b, old, now);
+            if (err == null) {
+                b.edited = false; b.problem = null;
+                try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
+            } else b.edited = true;
+            st.save();
+            h.post(new Runnable() { public void run() {
+                hideBusy();
+                refresh(true);
+                if (err == null) undoToast(b, "Saved to the book file");
+                else fileProblem(b, "your changes", err);
+            } });
+        } }).start();
+    }
+
+    /** Explains, in a sheet that stays up, why something was kept in Folio instead of written into the book file. */
+    void fileProblem(final Store.Book b, String what, String err) {
+        String tip;
+        if (err.contains("isn't allowed") || err.contains("didn't allow")) tip = "Folio only has permission to read this folder. Open Settings → Linked folders and tap “Allow changes” under the folder, then try once more.";
+        else if (err.contains("image couldn't be read")) tip = "Folio couldn't open that picture. Try a JPEG or PNG version of it.";
+        else if (err.contains("open")) tip = "Close the book, then try again from the library.";
+        else if (err.contains("only EPUB")) tip = "Only EPUB files can be changed. For this file type Folio keeps the change itself.";
+        else if (err.contains("writing failed")) tip = "The folder refused the new file partway. Check free space, then try again. If the book looks wrong, use “Undo last file change” in its menu.";
+        else tip = "Something in how this EPUB is built stopped Folio from rebuilding it. Try Optimize on it (it may be flagged “Needs attention”), or send the file to Claude along with the details below.";
+        final String detail = BookEdit.lastDetail;
+        b.problem = "Couldn't write " + what + " into the file: " + err + "." + (detail != null ? "\n" + detail : "");
+        st.save();
+        showProblem(b, "Saved in Folio only", "Folio couldn't write " + what + " into “" + ellip(b.title, 40) + "”: " + err + ". It is kept in Folio, so you see it here, but other apps won't.", tip, detail);
+    }
+
+    void showProblem(final Store.Book b, String title, String msg, String tip, final String detail) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, title));
+        TextView m = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);
+        m.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
+        c.addView(m);
+        if (tip != null) {
+            TextView t = Ui.text(this, tip, 13.5f, Ui.TEXT2, Ui.REG);
+            t.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
+            c.addView(t);
+        }
+        if (detail != null) {
+            TextView d = Ui.text(this, detail, 12, Ui.TEXT3, Ui.REG);
+            d.setTextIsSelectable(true);
+            d.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(8));
+            c.addView(d);
+            c.addView(Sheet.row(this, Ic.NOTE, "Copy details", "To paste to Claude", Ui.TEXT, new View.OnClickListener() {
+                public void onClick(View v) {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("Folio", "Folio " + b.title + " — " + detail));
+                    Ui.toast(LibraryActivity.this, "Copied");
+                }
+            }));
+        }
+        c.addView(Sheet.row(this, Ic.CHECK, "OK", Ui.ACCENT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); }
+        }));
+        Sheet.show(this, root, c, list);
+    }
+
+    /** A toast-like bar with an Undo button for the change just made to a book's file. */
+    void undoToast(final Store.Book b, String msg) {
+        showUndoBar(msg, new Runnable() { public void run() { undoFileChange(b); } });
+    }
+
+    void undoFileChange(final Store.Book b) {
+        showBusy("Putting the earlier file back…");
+        new Thread(new Runnable() { public void run() {
+            final String err = BookEdit.undo(LibraryActivity.this, b);
+            if (err == null) {
+                b.edited = false; b.customCover = false;
+                b.optReport = "Undone: the earlier file is back";
+                b.opt = EpubOptimizer.VERSION;       // don't optimize it again by itself
+                try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
+            }
+            st.save();
+            h.post(new Runnable() { public void run() {
+                hideBusy();
+                refresh(true);
+                Ui.toast(LibraryActivity.this, err == null ? "Undone" : "Couldn't undo — " + err);
+            } });
+        } }).start();
+    }
+
+    void restoreOriginal(final Store.Book b) {
+        showBusy("Restoring the original…");
+        new Thread(new Runnable() { public void run() {
+            final String err = BookEdit.restoreOriginal(LibraryActivity.this, b);
+            if (err == null) {
+                b.edited = false; b.customCover = false;
+                b.optReport = "Restored to the original file";
+                b.opt = EpubOptimizer.VERSION;
+                try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
+            }
+            st.save();
+            h.post(new Runnable() { public void run() {
+                hideBusy();
+                refresh(true);
+                Ui.toast(LibraryActivity.this, err == null ? "Original restored" : "Couldn't restore — " + err);
+            } });
+        } }).start();
+    }
+
+    // ---------------- optimize ----------------
+    /** Optimizes the given books in the background, then shows what changed. */
+    void optimizeBooks(List<Store.Book> books, final boolean force) {
+        final List<Store.Book> todo = new ArrayList<>();
+        for (Store.Book b : books) if ("epub".equals(b.fmt) && !b.missing) todo.add(b);
+        if (todo.isEmpty()) { Ui.toast(this, "Optimize works on EPUB books"); return; }
+        final Store.Folder ro = readOnlyFolder(todo);
+        if (ro != null) {
+            final List<Store.Book> again = new ArrayList<>(todo);
+            askWrite(ro, new Runnable() { public void run() { optimizeBooks(again, force); } }, null);
+            return;
+        }
+        endSelection();
+        showBusy(todo.size() == 1 ? "Optimizing…" : "Optimizing 1 of " + todo.size() + "…");
+        new Thread(new Runnable() { public void run() {
+            final Set<String> changed = new HashSet<>();
+            for (int i = 0; i < todo.size(); i++) {
+                final int k = i;
+                if (todo.size() > 1) h.post(new Runnable() { public void run() { showBusy("Optimizing " + (k + 1) + " of " + todo.size() + "…"); } });
+                Store.Book b = todo.get(i);
+                EpubOptimizer.Report r = BookEdit.optimize(LibraryActivity.this, b, force);
+                if (r.changed) {
+                    changed.add(b.id);
+                    b.edited = false;
+                    try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
+                }
+                if (i % 5 == 4) st.save();
+            }
+            st.save();
+            h.post(new Runnable() { public void run() {
+                hideBusy();
+                refresh(true);
+                reportSheet(todo, changed);
+            } });
+        } }).start();
+    }
+
+    /** What Optimize did to each book, with Undo. changed = ids changed in the run just finished (null when viewing later). */
+    void reportSheet(final List<Store.Book> books, final Set<String> changed) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, "Optimize report"));
+        int nChanged = 0, nAttn = 0, nKept = 0;
+        for (Store.Book b : books) {
+            if (changed != null && changed.contains(b.id)) nChanged++;
+            else if (b.attention != null) nAttn++;
+            else if (b.optReport != null && b.optReport.startsWith("Kept the original")) nKept++;
+        }
+        if (books.size() > 1) {
+            String sum = nChanged + " changed · " + (books.size() - nChanged - nAttn - nKept) + " already fine" + (nAttn > 0 ? " · " + nAttn + " need attention" : "") + (nKept > 0 ? " · " + nKept + " left as they were" : "");
+            TextView st2 = Ui.text(this, sum, 13, Ui.TEXT2, Ui.REG);
+            st2.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(8));
+            c.addView(st2);
+        }
+        final List<Store.Book> undoable = new ArrayList<>();
+        for (final Store.Book b : books) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(Ui.glass(18, Ui.GLASS, Ui.STROKE));
+            card.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+            LinearLayout head = new LinearLayout(this);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView tt = Ui.text(this, b.title, 15, Ui.TEXT, Ui.MED);
+            tt.setSingleLine(true);
+            tt.setEllipsize(TextUtils.TruncateAt.END);
+            head.addView(tt, new LinearLayout.LayoutParams(0, -2, 1f));
+            boolean justChanged = changed != null && changed.contains(b.id);
+            boolean canUndo = (changed == null || justChanged) && BookEdit.canUndo(this, b);
+            if (canUndo) {
+                undoable.add(b);
+                TextView u = Ui.text(this, "Undo", 13.5f, Ui.ACCENT, Ui.MED);
+                u.setPadding(Ui.dp(14), Ui.dp(6), Ui.dp(14), Ui.dp(6));
+                u.setBackground(Ui.ripple(Ui.glass(16, Ui.alpha(Ui.ACCENT, 0x22), Ui.alpha(Ui.ACCENT, 0x66)), 16));
+                u.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { Sheet.dismissCurrent(); undoFileChange(b); } });
+                head.addView(u);
+            }
+            card.addView(head);
+            String rep = b.optReport == null ? "Not optimized yet" : b.optReport;
+            for (String line : rep.split("\n")) {
+                boolean warn = line.startsWith("Needs attention") || line.startsWith("Kept the original");
+                TextView l = Ui.text(this, (warn ? "" : "•  ") + line, 13, warn ? 0xFFFFC46B : Ui.TEXT2, Ui.REG);
+                l.setPadding(0, Ui.dp(5), 0, 0);
+                card.addView(l);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(Ui.dp(18), Ui.dp(6), Ui.dp(18), Ui.dp(6));
+            c.addView(card, lp);
+        }
+        if (undoable.size() > 1 && changed != null) {
+            c.addView(Sheet.row(this, Ic.UNDO, "Undo all " + undoable.size(), "Put every changed book back as it was", Ui.TEXT, new View.OnClickListener() {
+                public void onClick(View v) { Sheet.dismissCurrent(); undoAll(undoable); }
+            }));
+        }
+        TextView note = Ui.text(this, "Originals are kept " + (st.keepOriginals() == 0 ? "until you clear them" : "for " + st.keepOriginals() + " days") + " (Settings → Optimize).", 12, Ui.TEXT3, Ui.REG);
+        note.setPadding(Ui.dp(22), Ui.dp(8), Ui.dp(22), Ui.dp(10));
+        c.addView(note);
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, list);
+    }
+
+    void undoAll(final List<Store.Book> books) {
+        showBusy("Undoing…");
+        new Thread(new Runnable() { public void run() {
+            int ok = 0;
+            for (Store.Book b : books) {
+                if (BookEdit.undo(LibraryActivity.this, b) != null) continue;
+                ok++;
+                b.edited = false; b.customCover = false;
+                b.optReport = "Undone: the earlier file is back";
+                b.opt = EpubOptimizer.VERSION;
+                try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
+            }
+            st.save();
+            final int n = ok;
+            h.post(new Runnable() { public void run() { hideBusy(); refresh(true); Ui.toast(LibraryActivity.this, n + (n == 1 ? " book" : " books") + " put back"); } });
+        } }).start();
+    }
+
+    /** Asks before optimizing every EPUB that hasn't been through it yet. */
+    void confirmOptimizeAll() {
+        final List<Store.Book> all = new ArrayList<>();
+        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && "epub".equals(b.fmt) && b.attention == null) all.add(b); }
+        if (all.isEmpty()) { Ui.toast(this, "No EPUB books to optimize"); return; }
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, "Optimize " + all.size() + (all.size() == 1 ? " book?" : " books?")));
+        TextView msg = Ui.text(this, "Removes junk pages, fixes the contents list, shrinks oversized images and tidies details in every EPUB. Each original is backed up first, and you get a report with Undo. Books already optimized are skipped. This can take a while.", 14, Ui.TEXT2, Ui.REG);
+        msg.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
+        c.addView(msg);
+        c.addView(Sheet.row(this, Ic.SPARK, "Optimize", Ui.ACCENT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); optimizeBooks(all, false); }
+        }));
+        c.addView(Sheet.row(this, Ic.CLOSE, "Cancel", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); }
+        }));
+        Sheet.show(this, root, c, list);
+    }
+
+    /** Re-reads a book's details and cover from its file, dropping Folio-only edits. */
+    void reloadFromFile(final Store.Book b) {
+        new Thread(new Runnable() { public void run() {
+            String oldCustom = b.customCover ? b.cover : null;
+            b.edited = false; b.customCover = false; b.cover = null;
+            boolean ok = true;
+            try { Importer.describe(LibraryActivity.this, b); } catch (Throwable t) { ok = false; }
+            if (oldCustom != null && !oldCustom.equals(b.cover)) new File(oldCustom).delete();
+            st.save();
+            final boolean fok = ok;
+            h.post(new Runnable() { public void run() { refresh(false); Ui.toast(LibraryActivity.this, fok ? "Reloaded from the file" : "Couldn't read the file"); } });
+        } }).start();
+    }
+
+    /** Re-reads every book's details and cover (keeps your Folio-only edits). */
+    void rereadAll() {
+        final List<Store.Book> all = new ArrayList<>();
+        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && !b.missing) all.add(b); }
+        showBusy("Re-reading books…");
+        new Thread(new Runnable() { public void run() {
+            for (int i = 0; i < all.size(); i++) {
+                Store.Book b = all.get(i);
+                try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
+                if (i % 8 == 7) {
+                    final String m = "Re-reading " + (i + 1) + " of " + all.size() + "…";
+                    h.post(new Runnable() { public void run() { showBusy(m); refresh(false); } });
+                }
+            }
+            st.save();
+            h.post(new Runnable() { public void run() { hideBusy(); refresh(false); Ui.toast(LibraryActivity.this, "All books re-read"); } });
+        } }).start();
+    }
+
+    void resetCover(final Store.Book b) {
+        new Thread(new Runnable() { public void run() {
+            String old = b.cover;
+            b.customCover = false;
+            b.cover = null;
+            try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
+            if (old != null && !old.equals(b.cover)) new File(old).delete();
+            st.save();
+            h.post(new Runnable() { public void run() { refresh(false); } });
+        } }).start();
+    }
+
+    void setCover(final String id, final Uri image) {
+        new Thread(new Runnable() { public void run() {
+            final Store.Book b = st.byId(id);
+            if (b == null) return;
+            try (InputStream in = getContentResolver().openInputStream(image)) {
+                byte[] data = Store.readAll(in);
+                if ("epub".equals(b.fmt)) {
+                    // the new cover replaces the old one inside the EPUB
+                    final String err = BookEdit.saveCover(LibraryActivity.this, b, data);
+                    if (err == null) {
+                        String oldCustom = b.customCover ? b.cover : null;
+                        b.customCover = false; b.cover = null; b.problem = null;
+                        try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
+                        if (oldCustom != null && !oldCustom.equals(b.cover)) new File(oldCustom).delete();
+                        st.save();
+                        h.post(new Runnable() { public void run() { refresh(false); undoToast(b, "Cover saved to the book file"); } });
+                        return;
+                    }
+                    h.post(new Runnable() { public void run() { fileProblem(b, "the cover", err); } });
+                }
+                File f = new File(st.coversDir(), b.id + "-c" + Long.toString(System.currentTimeMillis(), 36) + ".jpg");
+                if (!Importer.saveCover(data, f)) throw new IOException("bad image");
+                String old = b.cover;
+                b.cover = f.getPath();
+                b.customCover = true;
+                st.save();
+                if (old != null && !old.equals(b.cover)) new File(old).delete();
+                h.post(new Runnable() { public void run() { refresh(false); Ui.toast(LibraryActivity.this, "Cover updated"); } });
+            } catch (Exception e) {
+                h.post(new Runnable() { public void run() { Ui.toast(LibraryActivity.this, "Couldn't use that image"); } });
+            }
+        } }).start();
+    }
+
+    String folderName(String uri) {
+        if (uri == null) return "a linked folder";
+        for (Store.Folder f : st.folders()) if (f.uri.equals(uri)) return f.name;
+        return "a linked folder";
+    }
+
+    // ---------------- settings ----------------
+    void settingsSheet() {
+        final LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, "Settings"));
+
+        c.addView(Sheet.label(this, "Accent"));
+        LinearLayout sw = new LinearLayout(this);
+        sw.setPadding(Ui.dp(14), 0, Ui.dp(14), Ui.dp(4));
+        for (int i = 0; i < Ui.ACCENTS.length; i++) {
+            final String key = Ui.ACCENTS[i];
+            final boolean on = key.equals(Ui.accentKey);
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+            FrameLayout wrap = new FrameLayout(this);
+            FrameLayout dot = new FrameLayout(this);
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            g.setColor(Ui.accentColor(this, key));
+            dot.setBackground(g);
+            if (on) {
+                FrameLayout ring = new FrameLayout(this);
+                android.graphics.drawable.GradientDrawable rg = new android.graphics.drawable.GradientDrawable();
+                rg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                rg.setStroke(Ui.dp(2), Ui.accentColor(this, key));
+                ring.setBackground(rg);
+                ImageView ck = new ImageView(this);
+                ck.setImageDrawable(new Ic(Ic.CHECK, Ui.onColor(Ui.accentColor(this, key))));
+                dot.addView(ck, new FrameLayout.LayoutParams(Ui.dp(18), Ui.dp(18), Gravity.CENTER));
+                wrap.addView(ring, new FrameLayout.LayoutParams(Ui.dp(46), Ui.dp(46), Gravity.CENTER));
+                wrap.addView(dot, new FrameLayout.LayoutParams(Ui.dp(38), Ui.dp(38), Gravity.CENTER));
+            } else {
+                wrap.addView(dot, new FrameLayout.LayoutParams(Ui.dp(36), Ui.dp(36), Gravity.CENTER));
+            }
+            cell.addView(wrap, new LinearLayout.LayoutParams(Ui.dp(46), Ui.dp(46)));
+            TextView lab = Ui.text(this, Ui.ACCENT_NAMES[i], 11.5f, on ? Ui.TEXT : Ui.TEXT2, Ui.MED);
+            lab.setPadding(0, Ui.dp(6), 0, 0);
+            lab.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.addView(lab, new LinearLayout.LayoutParams(-2, -2));
+            cell.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                if (on) return;
+                st.put("accent", key);
+                v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(120).start();
+                h.postDelayed(new Runnable() { public void run() { applyAccent(); } }, 140);
+            } });
+            Ui.pressable(cell);
+            sw.addView(cell, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        // custom colour
+        final boolean customOn = "custom".equals(Ui.accentKey);
+        LinearLayout cc = new LinearLayout(this);
+        cc.setOrientation(LinearLayout.VERTICAL);
+        cc.setGravity(Gravity.CENTER_HORIZONTAL);
+        cc.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+        FrameLayout cw = new FrameLayout(this);
+        View rainbow = new View(this);
+        rainbow.setBackground(new ColorPicker.RainbowDot(st.prefs.contains("accent_custom") ? (0xFF000000 | st.prefs.getInt("accent_custom", 0)) : 0));
+        cw.addView(rainbow, new FrameLayout.LayoutParams(Ui.dp(customOn ? 42 : 36), Ui.dp(customOn ? 42 : 36), Gravity.CENTER));
+        if (customOn) {
+            ImageView ck = new ImageView(this);
+            ck.setImageDrawable(new Ic(Ic.CHECK, Ui.ON_ACCENT));
+            cw.addView(ck, new FrameLayout.LayoutParams(Ui.dp(16), Ui.dp(16), Gravity.CENTER));
+        }
+        cc.addView(cw, new LinearLayout.LayoutParams(Ui.dp(46), Ui.dp(46)));
+        TextView clab = Ui.text(this, "Custom", 11.5f, customOn ? Ui.TEXT : Ui.TEXT2, Ui.MED);
+        clab.setPadding(0, Ui.dp(6), 0, 0);
+        clab.setGravity(Gravity.CENTER_HORIZONTAL);
+        cc.addView(clab, new LinearLayout.LayoutParams(-2, -2));
+        cc.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { Sheet.dismissCurrent(); h.postDelayed(new Runnable() { public void run() { colorSheet(); } }, 260); } });
+        Ui.pressable(cc);
+        sw.addView(cc, new LinearLayout.LayoutParams(0, -2, 1f));
+        c.addView(sw);
+
+        c.addView(Sheet.label(this, "Library"));
+        c.addView(Sheet.toggleRow(this, "Resume bar", "The “Continue” bar at the bottom", st.showPill(), new Sheet.OnToggle() {
+            public void toggled(boolean on) { st.put("pill", on); if (on) st.put("pill_dismissed", ""); updatePill(); } }));
+        c.addView(Sheet.row(this, Ic.LIST, "Filters & shelves…", "Choose, order and hide the chips", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); shelvesSheet(); }
+        }));
+        int hidden = st.hiddenCount();
+        if (hidden > 0) {
+            c.addView(Sheet.row(this, Ic.EYE, "Show " + hidden + " hidden " + (hidden == 1 ? "book" : "books"), Ui.TEXT, new View.OnClickListener() {
+                public void onClick(View v) { st.unhideAll(); Sheet.dismissCurrent(); refresh(true); }
+            }));
+        }
+
+        c.addView(Sheet.label(this, "Optimize"));
+        c.addView(Sheet.toggleRow(this, "Optimize new books", "Clean up EPUBs as they are added or found in a linked folder", st.autoOptimize(), new Sheet.OnToggle() {
+            public void toggled(boolean on) { st.put("auto_optimize", on); } }));
+        c.addView(keepOriginalsControls());
+
+        c.addView(Sheet.label(this, "Linked folders"));
+        final List<Store.Folder> folders = st.folders();
+        if (folders.isEmpty()) {
+            TextView none = Ui.text(this, "None yet. Linking reads books where they are, so nothing is copied.", 13.5f, Ui.TEXT2, Ui.REG);
+            none.setPadding(Ui.dp(24), 0, Ui.dp(24), Ui.dp(6));
+            none.setLineSpacing(Ui.dp(3), 1f);
+            c.addView(none);
+        }
+        for (final Store.Folder f : folders) c.addView(folderRow(f));
+        c.addView(Sheet.row(this, Ic.PLUS, "Link a folder", Ui.ACCENT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); pickFolder(); }
+        }));
+        if (!folders.isEmpty()) {
+            long last = Sync.lastRun();
+            String sub = Sync.isRunning() ? "Scanning now…" : last == 0 ? "Also: pull down on the library"
+                    : "Last checked " + DateUtils.getRelativeTimeSpanString(last, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) + " · or pull down on the library";
+            c.addView(Sheet.row(this, Ic.REFRESH, "Check for new books", sub, Ui.TEXT, new View.OnClickListener() {
+                public void onClick(View v) {
+                    Sheet.dismissCurrent();
+                    if (Sync.start(LibraryActivity.this, true)) { showBusy("Checking folders…"); updateCount(); }
+                }
+            }));
+        }
+
+        c.addView(Sheet.label(this, "Backup"));
+        final String bdir = st.prefs.getString("backup_dir", null);
+        long lastB = st.prefs.getLong("last_backup", 0);
+        String bsub = bdir == null ? "Saves progress, bookmarks, highlights, collections and settings"
+                : "Daily to “" + st.prefs.getString("backup_dir_name", "folder") + "”" + (lastB > 0 ? " · last " + DateUtils.getRelativeTimeSpanString(lastB, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) : "");
+        c.addView(Sheet.row(this, Ic.BACKUP, "Back up now", bsub, Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); backupNow(); }
+        }));
+        c.addView(Sheet.toggleRow(this, "Daily auto-backup", bdir == null ? "Pick a folder; keeps the last 14" : "Keeps the last 14 in that folder", bdir != null, new Sheet.OnToggle() {
+            public void toggled(boolean on) {
+                if (on) {
+                    Sheet.dismissCurrent();
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    try { startActivityForResult(i, REQ_BACKUP_DIR); } catch (Exception e) { Ui.toast(LibraryActivity.this, "No folder picker available"); }
+                } else {
+                    String d = st.prefs.getString("backup_dir", null);
+                    if (d != null) {
+                        try { getContentResolver().releasePersistableUriPermission(Uri.parse(d), Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); } catch (Exception ignored) {}
+                    }
+                    st.prefs.edit().remove("backup_dir").remove("backup_dir_name").apply();
+                }
+            }
+        }));
+        c.addView(Sheet.row(this, Ic.UNDO, "Restore from a backup…", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) {
+                Sheet.dismissCurrent();
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain", "application/octet-stream"});
+                try { startActivityForResult(i, REQ_RESTORE); } catch (Exception e) { Ui.toast(LibraryActivity.this, "No file picker available"); }
+            }
+        }));
+
+        int imported = st.importedCount();
+        if (imported > 0) {
+            TextView info = Ui.text(this, imported + (imported == 1 ? " imported copy" : " imported copies") + " · " + sizeText(st.importedBytes())
+                    + ". Copies of books that are also in a linked folder are swapped for the originals automatically.", 12.5f, Ui.TEXT3, Ui.REG);
+            info.setLineSpacing(Ui.dp(3), 1f);
+            info.setPadding(Ui.dp(24), Ui.dp(14), Ui.dp(24), 0);
+            c.addView(info);
+        }
+        TextView ver = Ui.text(this, "Folio " + versionName(), 11.5f, Ui.TEXT3, Ui.REG);
+        ver.setPadding(Ui.dp(24), Ui.dp(14), Ui.dp(24), Ui.dp(4));
+        c.addView(ver);
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, list);
+    }
+
+    View folderRow(final Store.Folder f) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(Ui.dp(22), Ui.dp(8), Ui.dp(10), Ui.dp(8));
+        ImageView iv = new ImageView(this);
+        iv.setImageDrawable(new Ic(Ic.FOLDER, Ui.ACCENT));
+        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22));
+        il.rightMargin = Ui.dp(16);
+        r.addView(iv, il);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(Ui.text(this, f.name, 16, Ui.TEXT, Ui.REG));
+        int n = st.countIn(f.uri);
+        TextView sub = Ui.text(this, n + (n == 1 ? " item" : " items") + " · " + prettyPath(f.uri), 12.5f, Ui.TEXT2, Ui.REG);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        sub.setPadding(0, Ui.dp(4), 0, 0);
+        col.addView(sub);
+        if (!canWrite(f.uri)) {
+            TextView ro = Ui.text(this, "Read only · Allow changes", 13, Ui.ACCENT, Ui.MED);
+            ro.setPadding(0, Ui.dp(6), Ui.dp(8), Ui.dp(4));
+            ro.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { Sheet.dismissCurrent(); askWrite(f, null, null); } });
+            col.addView(ro);
+        }
+        r.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        final TextView unlink = Ui.text(this, "", 13.5f, Ui.DANGER, Ui.MED);
+        Ic x = new Ic(Ic.CLOSE, Ui.TEXT3);
+        x.setBounds(0, 0, Ui.dp(18), Ui.dp(18));
+        unlink.setCompoundDrawables(x, null, null, null);
+        unlink.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
+        unlink.setBackground(Ui.ripple(null, 18));
+        final boolean[] armed = {false};
+        unlink.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            if (!armed[0]) {
+                armed[0] = true;
+                unlink.setCompoundDrawables(null, null, null, null);
+                unlink.setText("Unlink");
+                unlink.setBackground(Ui.ripple(Ui.glass(16, Ui.alpha(Ui.DANGER, 0x22), Ui.alpha(Ui.DANGER, 0x55)), 16));
+                unlink.setAlpha(0f);
+                unlink.animate().alpha(1f).setDuration(160).start();
+                return;
+            }
+            unlinkFolder(f);
+            Sheet.dismissCurrent();
+        } });
+        r.addView(unlink);
+        return r;
+    }
+
+    static String prettyPath(String uri) {
+        String id = Sync.treeId(uri);
+        if (id.startsWith("primary:")) id = "Internal storage/" + id.substring(8);
+        return id.replace(':', '/');
+    }
+
+    String versionName() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
+    }
+
+    /** Pick any accent colour: saturation/brightness pad, hue strip, hex code, a few quick picks. */
+    void colorSheet() {
+        final int start = st.prefs.contains("accent_custom") ? (0xFF000000 | st.prefs.getInt("accent_custom", 0)) : Ui.ACCENT;
+        final LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));
+        TextView title = Ui.text(this, "Custom accent", 19, Ui.TEXT, Ui.MED);
+        title.setPadding(Ui.dp(2), Ui.dp(4), 0, Ui.dp(14));
+        c.addView(title);
+        final View preview = new View(this);
+        final EditText hex = field("#RRGGBB", Ui.hex(start));
+        hex.setTypeface(Typeface.MONOSPACE);
+        hex.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(7)});
+        hex.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        final TextView use = Ui.text(this, "Use this colour", 15, Ui.onColor(start), Ui.MED);
+        final TextView warn = Ui.text(this, "", 12.5f, Ui.TEXT3, Ui.REG);
+        final boolean[] typing = {false};
+        final ColorPicker picker = new ColorPicker(this, start, new ColorPicker.Listener() {
+            public void changed(int col, boolean fromUser) {
+                android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+                g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                g.setColor(col);
+                g.setStroke(Math.max(1, Ui.dp(1)), 0x40FFFFFF);
+                preview.setBackground(g);
+                use.setBackground(Ui.ripple(Ui.glass(20, col, 0), 20));
+                use.setTextColor(Ui.onColor(col));
+                warn.setText(Ui.luminance(col) < 0.08f ? "Very dark accents are hard to see on the dark background." : "");
+                if (fromUser && !typing[0]) { typing[0] = true; hex.setText(Ui.hex(col)); hex.setSelection(hex.getText().length()); typing[0] = false; }
+            }
+        });
+        c.addView(picker);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(16), 0, 0);
+        row.addView(preview, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(0, -2, 1f);
+        hl.leftMargin = Ui.dp(12);
+        row.addView(hex, hl);
+        c.addView(row);
+        hex.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence x, int a, int b, int d) {}
+            public void onTextChanged(CharSequence x, int a, int b, int d) {}
+            public void afterTextChanged(Editable e) {
+                if (typing[0]) return;
+                String v = e.toString().trim();
+                if (!v.startsWith("#")) v = "#" + v;
+                if (v.length() != 7) return;
+                try {
+                    int col = Color.parseColor(v);
+                    typing[0] = true;
+                    picker.set(col);
+                    typing[0] = false;
+                } catch (IllegalArgumentException ignored) {}
+            }
+        });
+        // quick picks
+        LinearLayout quick = new LinearLayout(this);
+        quick.setPadding(0, Ui.dp(16), 0, 0);
+        int[] picks = {0xFFFFC857, 0xFFFF8A3D, 0xFFFF5D73, 0xFFE879F9, 0xFF818CF8, 0xFF38BDF8, 0xFF2DD4BF, 0xFFA3E635};
+        for (final int col : picks) {
+            View d = new View(this);
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            g.setColor(col);
+            d.setBackground(g);
+            d.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { picker.set(col); hex.setText(Ui.hex(col)); } });
+            Ui.pressable(d);
+            FrameLayout fw = new FrameLayout(this);
+            fw.addView(d, new FrameLayout.LayoutParams(Ui.dp(28), Ui.dp(28), Gravity.CENTER));
+            quick.addView(fw, new LinearLayout.LayoutParams(0, Ui.dp(36), 1f));
+        }
+        c.addView(quick);
+        warn.setPadding(Ui.dp(2), Ui.dp(10), 0, 0);
+        c.addView(warn);
+        use.setGravity(Gravity.CENTER);
+        use.setPadding(Ui.dp(24), Ui.dp(13), Ui.dp(24), Ui.dp(13));
+        use.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            st.put("accent_custom", picker.color());
+            st.put("accent", "custom");
+            hideKeyboard();
+            applyAccent();
+        } });
+        Ui.pressable(use);
+        LinearLayout.LayoutParams ul = new LinearLayout.LayoutParams(-1, -2);
+        ul.topMargin = Ui.dp(14);
+        c.addView(use, ul);
+        picker.set(start);
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } });
+    }
+
+    void applyAccent() {
+        Sheet.dismissCurrent();
+        root.animate().alpha(0f).setDuration(160).withEndAction(new Runnable() { public void run() {
+            Ui.init(LibraryActivity.this);
+            recreate();
+        } }).start();
+    }
+
+    // ---------------- backup ----------------
+    void backupNow() {
+        final String dir = st.prefs.getString("backup_dir", null);
+        if (dir != null) {
+            showBusy("Backing up…");
+            new Thread(new Runnable() { public void run() {
+                String msg;
+                try { Backup.writeToFolder(LibraryActivity.this, Uri.parse(dir)); msg = "Backed up to “" + st.prefs.getString("backup_dir_name", "folder") + "”"; }
+                catch (Exception e) { msg = "Backup failed — pick the folder again in Settings"; }
+                final String m = msg;
+                h.post(new Runnable() { public void run() { hideBusy(); Ui.toast(LibraryActivity.this, m); } });
+            } }).start();
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, Backup.fileName());
+        try { startActivityForResult(i, REQ_BACKUP_SAVE); } catch (Exception e) { Ui.toast(this, "No file picker available"); }
+    }
+
+    // ---------------- folders ----------------
+    void pickFolder() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { startActivityForResult(i, REQ_FOLDER); } catch (Exception e) { Ui.toast(this, "No folder picker available"); }
+    }
+
+    /** True when Folio holds permission to change (not just read) files in this linked folder. */
+    boolean canWrite(String folderUri) {
+        return Sync.writable(this, folderUri);
+    }
+
+    Store.Folder folderOf(Store.Book b) {
+        if (!b.linked() || b.folder == null) return null;
+        for (Store.Folder f : st.folders()) if (f.uri.equals(b.folder)) return f;
+        return null;
+    }
+
+    /** The first linked folder among these books that Folio may only read, or null when all can be changed. */
+    Store.Folder readOnlyFolder(List<Store.Book> books) {
+        for (Store.Book b : books) {
+            Store.Folder f = folderOf(b);
+            if (f != null && !canWrite(f.uri)) return f;
+        }
+        return null;
+    }
+
+    String writeTarget;     // uri of the folder we are asking write access for
+    Runnable afterWrite;    // what to carry on with once it is granted
+
+    /** Explains why, then opens Android's folder picker on that folder so you can allow changes. */
+    void askWrite(final Store.Folder f, final Runnable then, final Runnable notNow) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, "Allow changes in “" + ellip(f.name, 28) + "”?"));
+        TextView m = Ui.text(this, "Folio was only given permission to read this folder, so it can't optimize, edit or delete the books in it. Android will show the folder: tap “Use this folder”, then “Allow”. You only do this once per folder.", 14, Ui.TEXT2, Ui.REG);
+        m.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
+        m.setLineSpacing(Ui.dp(3), 1f);
+        c.addView(m);
+        c.addView(Sheet.row(this, Ic.CHECK, "Allow changes", Ui.ACCENT, new View.OnClickListener() {
+            public void onClick(View v) {
+                Sheet.dismissCurrent();
+                writeTarget = f.uri;
+                afterWrite = then;
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                try {
+                    Uri tree = Uri.parse(f.uri);
+                    i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                            android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree)));
+                } catch (Exception ignored) {}
+                try { startActivityForResult(i, REQ_FOLDER_WRITE); } catch (Exception e) { Ui.toast(LibraryActivity.this, "No folder picker available"); }
+            }
+        }));
+        c.addView(Sheet.row(this, Ic.CLOSE, "Not now", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); if (notNow != null) notNow.run(); }
+        }));
+        Sheet.show(this, root, c, list);
+    }
+
+    void writeGranted(Uri tree) {
+        String want = writeTarget;
+        Runnable then = afterWrite;
+        writeTarget = null; afterWrite = null;
+        if (want == null) return;
+        String got = Sync.treeId(tree.toString()), need = Sync.treeId(want);
+        // the grant has to be for this very folder: Android ties each book's address to the folder it was linked through
+        if (got == null || !got.equals(need)) {
+            Ui.toast(this, "That's a different folder. Pick the same one to allow changes.");
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (SecurityException e) {
+            Ui.toast(this, "Android didn't grant permission to change that folder");
+            return;
+        }
+        if (!canWrite(want)) { Ui.toast(this, "Android didn't grant permission to change that folder"); return; }
+        Ui.toast(this, "Folio can now change files in that folder");
+        if (then != null) then.run();
+    }
+
+    void linkFolder(Uri tree) {
+        try {
+            getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (SecurityException e) {
+            try {
+                getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException e2) {
+                Ui.toast(this, "Couldn't get access to that folder");
+                return;
+            }
+        }
+        String newId = Sync.treeId(tree.toString());
+        List<Store.Folder> fs = st.folders();
+        for (Store.Folder f : fs) {
+            if (Sync.contains(Sync.treeId(f.uri), newId)) {
+                Ui.toast(this, "Already included in “" + f.name + "”");
+                if (!f.uri.equals(tree.toString())) releaseQuietly(tree);
+                return;
+            }
+        }
+        boolean replacedChild = false;
+        Iterator<Store.Folder> it = fs.iterator();
+        while (it.hasNext()) {
+            Store.Folder f = it.next();
+            if (Sync.contains(newId, Sync.treeId(f.uri))) {
+                markFolderMoved(f.uri);
+                releaseQuietly(Uri.parse(f.uri));
+                it.remove();
+                replacedChild = true;
+            }
+        }
+        Store.Folder nf = new Store.Folder();
+        nf.uri = tree.toString();
+        nf.name = Sync.folderName(this, tree);
+        nf.scanned = replacedChild;   // re-found books from a sub-folder aren't "new"
+        fs.add(nf);
+        st.saveFolders(fs);
+        showBusy("Reading “" + nf.name + "”…");
+        Sync.start(this, true);
+        refresh(true);
+    }
+
+    /** Books from a folder that's being replaced by its parent: mark missing so the scan re-attaches them with progress intact. */
+    void markFolderMoved(String uri) {
+        synchronized (st) { for (Store.Book b : st.books) if (uri.equals(b.folder)) b.missing = true; }
+        st.save();
+    }
+
+    void unlinkFolder(Store.Folder f) {
+        List<Store.Folder> fs = st.folders();
+        Iterator<Store.Folder> it = fs.iterator();
+        while (it.hasNext()) if (it.next().uri.equals(f.uri)) it.remove();
+        st.saveFolders(fs);
+        st.removeFolderBooks(f.uri);
+        releaseQuietly(Uri.parse(f.uri));
+        Ui.toast(this, "Unlinked “" + f.name + "”. Your files weren't touched.");
+        refresh(true);
+    }
+
+    void releaseQuietly(Uri u) {
+        try { getContentResolver().releasePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {}
+    }
+
+    // ---------------- removal with undo ----------------
+    static String sizeText(long s) {
+        if (s < 1024) return s + " B";
+        if (s < 1024 * 1024) return (s / 1024) + " KB";
+        return String.format(Locale.US, "%.1f MB", s / 1048576.0);
+    }
+
+    void removeWithUndo(List<Store.Book> books) {
+        if (books.isEmpty()) return;
+        if (!pendingRemove.isEmpty()) { h.removeCallbacks(commitRemove); commitRemoval(); }
+        pendingRemove.addAll(books);
+        refresh(false);
+        boolean linked = books.get(0).linked();
+        String what = books.size() == 1 ? "“" + ellip(books.get(0).title, 28) + "”" : books.size() + " books";
+        showUndo((linked ? "Hid " : "Removed ") + what);
+        h.postDelayed(commitRemove, 4500);
+    }
+
+    /** Asks, then deletes the files of linked books from their folder for good. */
+    void confirmDeleteFiles(List<Store.Book> books) {
+        final List<Store.Book> files = new ArrayList<>();
+        for (Store.Book b : books) if (b.linked()) files.add(b);
+        if (files.isEmpty()) return;
+        final Store.Folder ro = readOnlyFolder(files);
+        if (ro != null) {
+            askWrite(ro, new Runnable() { public void run() { confirmDeleteFiles(files); } }, null);
+            return;
+        }
+        endSelection();
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        String what = files.size() == 1 ? "“" + ellip(files.get(0).title, 40) + "”" : files.size() + " books";
+        c.addView(Sheet.title(this, "Delete " + what + "?"));
+        TextView msg = Ui.text(this, "The file" + (files.size() == 1 ? " is" : "s are") + " removed from your folder, not just from Folio. This can't be undone.", 14, Ui.TEXT2, Ui.REG);
+        msg.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
+        c.addView(msg);
+        c.addView(Sheet.row(this, Ic.TRASH, "Delete " + (files.size() == 1 ? "file" : files.size() + " files"), Ui.DANGER, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); deleteFiles(files); }
+        }));
+        c.addView(Sheet.row(this, Ic.UNDO, "Cancel", Ui.TEXT, new View.OnClickListener() {
+            public void onClick(View v) { Sheet.dismissCurrent(); }
+        }));
+        Sheet.show(this, root, c, list);
+    }
+
+    void deleteFiles(final List<Store.Book> files) {
+        showBusy("Deleting…");
+        new Thread(new Runnable() { public void run() {
+            int ok = 0, fail = 0;
+            for (Store.Book b : files) {
+                boolean done = false;
+                try { done = android.provider.DocumentsContract.deleteDocument(getContentResolver(), Uri.parse(b.uri)); }
+                catch (FileNotFoundException e) { done = true; }
+                catch (Exception e) { done = false; }
+                if (done) { BookEdit.forget(LibraryActivity.this, b); st.forget(b); ok++; } else fail++;
+            }
+            final String m = fail == 0 ? (ok == 1 ? "File deleted" : ok + " files deleted")
+                    : ok + " deleted, " + fail + " couldn't be deleted — check the folder allows changes";
+            runOnUiThread(new Runnable() { public void run() {
+                hideBusy();
+                Toast.makeText(LibraryActivity.this, m, Toast.LENGTH_LONG).show();
+                refresh(false);
+            } });
+        } }).start();
+    }
+
+    static String ellip(String s, int n) { return s.length() > n ? s.substring(0, n - 1) + "…" : s; }
+
+    void commitRemoval() {
+        for (Store.Book b : pendingRemove) st.remove(b);
+        pendingRemove.clear();
+        hideUndo();
+        refresh(false);
+    }
+
+    void showUndo(String msg) {
+        hideUndo();
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(Ui.glass(22, 0xF2182030, Ui.STROKE));
+        bar.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        bar.setElevation(Ui.dp(12));
+        TextView t = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView u = Ui.text(this, "Undo", 14, Ui.ACCENT, Ui.MED);
+        u.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+        u.setBackground(Ui.ripple(null, 18));
+        u.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            h.removeCallbacks(commitRemove);
+            pendingRemove.clear();
+            hideUndo();
+            refresh(false);
+        } });
+        bar.addView(u);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        lp.leftMargin = lp.rightMargin = Ui.dp(16);
+        lp.bottomMargin = insetBottom + Ui.dp(16) + (pillBook != null ? Ui.dp(76) : 0);
+        root.addView(bar, lp);
+        bar.setAlpha(0);
+        bar.setTranslationY(Ui.dp(30));
+        bar.animate().alpha(1).translationY(0).setDuration(320).setInterpolator(Ui.easeOut()).start();
+        undoBar = bar;
+    }
+
+    View fileUndoBar;
+    final Runnable hideFileUndo = new Runnable() { public void run() {
+        if (fileUndoBar == null) return;
+        final View b = fileUndoBar;
+        fileUndoBar = null;
+        b.animate().alpha(0).translationY(Ui.dp(20)).setDuration(180).withEndAction(new Runnable() { public void run() { root.removeView(b); } }).start();
+    } };
+
+    /** A message bar with an Undo button that goes away by itself after a few seconds. */
+    void showUndoBar(String msg, final Runnable onUndo) {
+        h.removeCallbacks(hideFileUndo);
+        hideFileUndo.run();
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(Ui.glass(22, 0xF2182030, Ui.STROKE));
+        bar.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+        bar.setElevation(Ui.dp(12));
+        TextView t = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView u = Ui.text(this, "Undo", 14, Ui.ACCENT, Ui.MED);
+        u.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+        u.setBackground(Ui.ripple(null, 18));
+        u.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            h.removeCallbacks(hideFileUndo);
+            hideFileUndo.run();
+            onUndo.run();
+        } });
+        bar.addView(u);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        lp.leftMargin = lp.rightMargin = Ui.dp(16);
+        lp.bottomMargin = insetBottom + Ui.dp(16) + (pillBook != null ? Ui.dp(76) : 0);
+        root.addView(bar, lp);
+        bar.setAlpha(0);
+        bar.setTranslationY(Ui.dp(30));
+        bar.animate().alpha(1).translationY(0).setDuration(320).setInterpolator(Ui.easeOut()).start();
+        fileUndoBar = bar;
+        h.postDelayed(hideFileUndo, 8000);
+    }
+
+    void hideUndo() {
+        if (undoBar != null) {
+            final View b = undoBar;
+            undoBar = null;
+            b.animate().alpha(0).translationY(Ui.dp(20)).setDuration(180).withEndAction(new Runnable() {
+                public void run() { root.removeView(b); } }).start();
+        }
+    }
+
+    // ---------------- import ----------------
+    void pickFiles() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/epub+zip", "application/pdf", "text/markdown",
+                "text/x-markdown", "text/plain", "application/octet-stream",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                "application/vnd.ms-word.document.macroEnabled.12", "application/vnd.ms-excel.sheet.macroEnabled.12",
+                "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
+                "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+                "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint"});
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try { startActivityForResult(i, REQ_IMPORT); } catch (Exception e) { Ui.toast(this, "No file picker available"); }
+    }
+
+    @Override protected void onActivityResult(int req, int res, final Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null && data.getClipData() == null) return;
+        switch (req) {
+            case REQ_FOLDER: linkFolder(data.getData()); return;
+            case REQ_FOLDER_WRITE: writeGranted(data.getData()); return;
+            case REQ_COVER: if (coverTarget != null) setCover(coverTarget, data.getData()); coverTarget = null; return;
+            case REQ_BACKUP_DIR: {
+                Uri tree = data.getData();
+                try {
+                    getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (SecurityException e) { Ui.toast(this, "Couldn't get write access to that folder"); return; }
+                st.prefs.edit().putString("backup_dir", tree.toString()).putString("backup_dir_name", Sync.folderName(this, tree)).putLong("last_backup", 0).apply();
+                backupNow();
+                return;
+            }
+            case REQ_BACKUP_SAVE: {
+                final Uri u = data.getData();
+                new Thread(new Runnable() { public void run() {
+                    String msg = "Backup saved";
+                    try (OutputStream out = getContentResolver().openOutputStream(u, "wt")) { Backup.write(LibraryActivity.this, out); }
+                    catch (Exception e) { msg = "Couldn't save the backup"; }
+                    final String m = msg;
+                    h.post(new Runnable() { public void run() { Ui.toast(LibraryActivity.this, m); } });
+                } }).start();
+                return;
+            }
+            case REQ_RESTORE: {
+                final Uri u = data.getData();
+                new Thread(new Runnable() { public void run() {
+                    String msg;
+                    boolean ok = false;
+                    try (InputStream in = getContentResolver().openInputStream(u)) {
+                        org.json.JSONObject o = new org.json.JSONObject(Store.readText(in));
+                        int total = o.optJSONArray("books") == null ? 0 : o.optJSONArray("books").length();
+                        int n = Backup.restore(LibraryActivity.this, o);
+                        msg = "Restored " + n + (n == 1 ? " book" : " books") + (total > n ? " · " + (total - n) + " more will restore when their files appear" : "");
+                        ok = true;
+                    } catch (Exception e) { msg = "That isn't a Folio backup"; }
+                    final String m = msg;
+                    final boolean done = ok;
+                    h.post(new Runnable() { public void run() {
+                        Ui.toast(LibraryActivity.this, m);
+                        if (done) { Ui.init(LibraryActivity.this); recreate(); }
+                    } });
+                } }).start();
+                return;
+            }
+            case REQ_IMPORT: {
+                List<Uri> uris = new ArrayList<>();
+                if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
+                else if (data.getData() != null) uris.add(data.getData());
+                importUris(uris, false);
+            }
+        }
+    }
+
+    void importUris(final List<Uri> uris, final boolean openAfter) {
+        if (uris.isEmpty()) return;
+        showBusy(uris.size() == 1 ? "Adding…" : "Adding 1 of " + uris.size() + "…");
+        new Thread(new Runnable() {
+            public void run() {
+                final List<String> errors = new ArrayList<>();
+                Store.Book last = null;
+                int added = 0, dup = 0, optimized = 0;
+                for (int i = 0; i < uris.size(); i++) {
+                    final int k = i;
+                    if (uris.size() > 1) h.post(new Runnable() { public void run() { showBusy("Adding " + (k + 1) + " of " + uris.size() + "…"); } });
+                    Importer.Result r = Importer.importUri(LibraryActivity.this, uris.get(i));
+                    if (r.error != null) errors.add(r.error);
+                    else {
+                        last = r.book;
+                        if (r.existed) dup++; else added++;
+                        if (!r.existed && st.autoOptimize() && "epub".equals(r.book.fmt) && r.book.opt < EpubOptimizer.VERSION) {
+                            h.post(new Runnable() { public void run() { showBusy("Optimizing…"); } });
+                            EpubOptimizer.Report rep = BookEdit.optimize(LibraryActivity.this, r.book, false);
+                            if (rep.changed) { try { Importer.describe(LibraryActivity.this, r.book); } catch (Throwable ignored) {} optimized++; }
+                            st.save();
+                        }
+                    }
+                }
+                final Store.Book open = last;
+                final int fa = added, fd = dup, fo = optimized;
+                h.post(new Runnable() {
+                    public void run() {
+                        hideBusy();
+                        if (open != null && open.hidden) { open.hidden = false; st.save(); }
+                        refresh(true);
+                        if (!errors.isEmpty()) Ui.toast(LibraryActivity.this, errors.get(0));
+                        else if (!openAfter && fd > 0 && fa == 0) Ui.toast(LibraryActivity.this, "Already in your library");
+                        else if (fo > 0 && !openAfter) Ui.toast(LibraryActivity.this, "Optimized " + fo + (fo == 1 ? " new book" : " new books") + " — see its Optimize report to undo");
+                        if (openAfter && open != null) open(open, null);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    void showBusy(String s) {
+        if (busy == null) {
+            busy = Ui.text(this, s, 14, Ui.TEXT, Ui.MED);
+            busy.setBackground(Ui.glass(20, 0xF2182030, Ui.alpha(Ui.ACCENT, 0x55)));
+            busy.setPadding(Ui.dp(20), Ui.dp(12), Ui.dp(20), Ui.dp(12));
+            busy.setElevation(Ui.dp(12));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            lp.bottomMargin = insetBottom + Ui.dp(18) + (pillBook != null ? Ui.dp(76) : 0);
+            root.addView(busy, lp);
+            busy.setAlpha(0f);
+            busy.setTranslationY(Ui.dp(16));
+            busy.animate().alpha(1f).translationY(0).setDuration(280).setInterpolator(Ui.easeOut()).start();
+        }
+        busy.setText(s);
+    }
+
+    void hideBusy() {
+        if (busy != null) {
+            final View b = busy;
+            busy = null;
+            b.animate().alpha(0f).translationY(Ui.dp(12)).setDuration(200).withEndAction(new Runnable() {
+                public void run() { root.removeView(b); } }).start();
+        }
+        updateCount();
+    }
+}

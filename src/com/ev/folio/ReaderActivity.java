@@ -1,0 +1,1946 @@
+package com.ev.folio;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.*;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.regex.*;
+import org.json.JSONObject;
+
+/** Reader for EPUB, Markdown, plain text and Office files, rendered in a paginated WebView. */
+public class ReaderActivity extends Activity {
+    static final String HOST = "folio.local";
+    static final String BASE = "https://" + HOST + "/";
+
+    // theme: bg, text, secondary, link, rule, codebg
+    static final String[][] THEMES = {
+            {"#0B0F16", "#D5DEE8", "#7D8A9C", "#3DDCFF", "rgba(213,222,232,.14)", "rgba(255,255,255,.06)", "#161C27"},
+            {"#000000", "#C4CCD6", "#6F7A88", "#3DDCFF", "rgba(196,204,214,.14)", "rgba(255,255,255,.07)", "#121417"},
+            {"#F4ECDD", "#43341F", "#86745C", "#0E7C99", "rgba(67,52,31,.16)", "rgba(67,52,31,.07)", "#FBF5EA"},
+            {"#FBFBF8", "#1F242B", "#6B7480", "#0A7EA4", "rgba(31,36,43,.13)", "rgba(31,36,43,.05)", "#FFFFFF"},
+    };
+    static final String[] THEME_NAMES = {"Glass", "Black", "Sepia", "Paper"};
+    static final String[] FONTS = {
+            "\"Noto Serif\", \"Source Serif 4\", Georgia, serif",
+            "\"Google Sans Text\", \"Google Sans\", Roboto, \"Noto Sans\", sans-serif",
+            null};
+    static final String[] FONT_NAMES = {"Serif", "Sans", "Original"};
+    static final int[] MARGINS = {16, 24, 36};
+    static final int[] LINE = {14, 16, 19};
+
+    static final class Section { String path; String html; long size; String title; String cls; }
+
+    /** Current theme colours with the warm tint applied (bg, text, secondary, link, rule, codebg, popup). */
+    String[] theme() {
+        String[] t = THEMES[st.theme()].clone();
+        float w = st.prefs.getInt("warm", 0) / 100f;
+        if (w > 0) for (int i : new int[]{0, 1, 2, 6}) t[i] = Ui.hex(warm(Color.parseColor(t[i]), w));
+        return t;
+    }
+
+    /** Pull blue (and a little green) out of a colour: the "night light" look, keeping blacks black. */
+    static int warm(int c, float w) {
+        int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+        g = (int) (g * (1 - 0.10f * w));
+        b = (int) (b * (1 - 0.42f * w));
+        r = Math.min(255, (int) (r + (255 - r) * 0.04f * w));
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    Store st;
+    Store.Book book;
+    Epub epub;
+    Docs.Handle epubFile;
+    final List<Section> sections = new ArrayList<>();
+    final List<Epub.Toc> toc = new ArrayList<>();
+    long[] cum;
+    long total = 1;
+    boolean isDoc;      // generated html (md / txt / office)
+    boolean note;       // "document" settings group: markdown and office files
+    boolean md;         // markdown (folding headings)
+    boolean office, sheet, deck;
+    Docs.Handle offFile;
+    java.util.zip.ZipFile offZip;
+    View loading;
+
+    int section = 0;
+    float secFrac = 0, secEnd = 0;
+    int page, pages;
+    volatile String paramsJson = "{}";
+    String cssTemplate, js;
+
+    FrameLayout root;
+    WebView web;
+    LinearLayout topBar, bottomBar;
+    TextView footLeft, footRight, barTitle, barChapter, barPct;
+    Slider slider;
+    View bookmarkBtn;
+    boolean barsShown;
+    int cutTop, cutLeft, cutRight, sysTop, sysBottom;
+    final Handler h = new Handler(Looper.getMainLooper());
+    final Runnable saveLater = new Runnable() { public void run() { savePos(); } };
+    // search
+    String lastQuery = "";
+    final List<TextIndex.Hit> hits = new ArrayList<>();
+    int hitIdx = -1, searchSeq;
+    final Map<Integer, String[]> textCache = new HashMap<>();
+    LinearLayout hitPill;
+    TextView hitText;
+    // jump targets consumed by the next openSection
+    JSONObject pendingFind;
+    int pendingOffset = -1;
+    // clock / battery in the footer
+    android.content.BroadcastReceiver tick;
+    Object imageBack;
+    FrameLayout imageOverlay;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Ui.init(this);
+        Ui.edgeToEdge(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        st = Store.get(this);
+        applyRotation(this, st);
+        book = st.byId(getIntent().getStringExtra("id"));
+        if (book != null) OPEN_ID = book.id;
+        if (book == null) { finish(); return; }
+        md = book.isNote();
+        office = Office.is(book.fmt);
+        sheet = "xlsx".equals(book.fmt);
+        deck = "pptx".equals(book.fmt);
+        note = md || office;
+        try {
+            cssTemplate = asset("reader.css");
+            js = asset("folio.js");
+            if (!office) loadBook();
+        } catch (Throwable e) {
+            e.printStackTrace();
+            Ui.toast(this, book.linked() ? "Couldn't open this file — it may have been moved or deleted" : "Couldn't open this file");
+            if (epub != null) epub.close();
+            if (epubFile != null) epubFile.close();
+            finish();
+            return;
+        }
+        buildUi();
+        book.opened = System.currentTimeMillis();
+        st.save();
+        if (office) loadOffice();
+        else restorePosition();
+    }
+
+    /** Word / Excel / PowerPoint are converted off the main thread; a spinner shows meanwhile. */
+    void loadOffice() {
+        ProgressBar pb = new ProgressBar(this);
+        pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        loading = pb;
+        root.addView(pb, new FrameLayout.LayoutParams(Ui.dp(40), Ui.dp(40), Gravity.CENTER));
+        final Store.Book b = book;
+        new Thread(new Runnable() { public void run() {
+            Docs.Handle hd = null;
+            java.util.zip.ZipFile zf = null;
+            try {
+                hd = Docs.file(ReaderActivity.this, b);
+                zf = new java.util.zip.ZipFile(hd.file);
+                final Office.Doc d = Office.convert(zf, b.fmt);
+                final Docs.Handle fh = hd;
+                final java.util.zip.ZipFile fz = zf;
+                h.post(new Runnable() { public void run() {
+                    if (isFinishing() || isDestroyed()) { closeQuietly(fz, fh); return; }
+                    offFile = fh;
+                    offZip = fz;
+                    applyOffice(d);
+                    if (loading != null) { root.removeView(loading); loading = null; }
+                    restorePosition();
+                } });
+            } catch (final Throwable e) {
+                e.printStackTrace();
+                closeQuietly(zf, hd);
+                h.post(new Runnable() { public void run() {
+                    if (isFinishing() || isDestroyed()) return;
+                    Ui.toast(ReaderActivity.this, e instanceof java.util.zip.ZipException || e instanceof java.io.FileNotFoundException
+                            ? "Couldn't open this file — it may be damaged or password-protected" : "Couldn't open this file");
+                    finish();
+                } });
+            }
+        } }).start();
+    }
+
+    static void closeQuietly(java.util.zip.ZipFile z, Docs.Handle hd) {
+        try { if (z != null) z.close(); } catch (Exception ignored) {}
+        if (hd != null) hd.close();
+    }
+
+    void applyOffice(Office.Doc d) {
+        isDoc = true;
+        for (int i = 0; i < d.sections.size(); i++) {
+            Office.Section os = d.sections.get(i);
+            Section s = new Section();
+            s.html = os.html;
+            s.size = os.size;
+            s.cls = os.cls;
+            s.path = "__doc/" + i + ".html";
+            sections.add(s);
+        }
+        for (Office.Toc ot : d.toc) {
+            Epub.Toc t = new Epub.Toc();
+            t.title = ot.title; t.frag = ot.frag; t.depth = ot.depth; t.spine = ot.sec;
+            t.path = "__doc/" + ot.sec + ".html";
+            toc.add(t);
+        }
+        indexSections();
+    }
+
+    String asset(String n) throws IOException {
+        try (InputStream in = getAssets().open(n)) { return new String(Store.readAll(in), StandardCharsets.UTF_8); }
+    }
+
+    // ---------------- content ----------------
+    void loadBook() throws Exception {
+        if (book.fmt.equals("epub")) {
+            epubFile = Docs.file(this, book);
+            epub = new Epub(epubFile.file);
+            for (Epub.Chapter c : epub.spine) {
+                Section s = new Section(); s.path = c.path; s.size = c.size;
+                sections.add(s);
+            }
+            toc.addAll(epub.toc);
+        } else {
+            isDoc = true;
+            String text;
+            try (InputStream in = Docs.stream(this, book)) { text = Store.readText(in); }
+            if (book.fmt.equals("md")) {
+                List<String> out = new ArrayList<>();
+                Md m = Md.parse(text, out);
+                Section s = new Section();
+                s.html = out.get(0);
+                s.size = Math.max(1, text.length());
+                s.path = "__doc/0.html";
+                sections.add(s);
+                for (Md.Heading hd : m.headings) {
+                    if (hd.level > 3) continue;
+                    Epub.Toc t = new Epub.Toc();
+                    t.title = hd.text; t.frag = hd.id; t.depth = hd.level - 1; t.spine = 0; t.path = s.path;
+                    toc.add(t);
+                }
+                int minDepth = 9;
+                for (Epub.Toc t : toc) minDepth = Math.min(minDepth, t.depth);
+                for (Epub.Toc t : toc) t.depth -= minDepth;
+            } else {
+                splitText(text);
+            }
+        }
+        if (sections.isEmpty()) throw new IOException("empty");
+        indexSections();
+    }
+
+    /** Running sizes for progress, and a title for every section. */
+    void indexSections() {
+        cum = new long[sections.size() + 1];
+        for (int i = 0; i < sections.size(); i++) cum[i + 1] = cum[i] + sections.get(i).size;
+        total = Math.max(1, cum[sections.size()]);
+        // title per section from TOC (first entry pointing into it)
+        for (Epub.Toc t : toc) if (t.spine >= 0 && t.spine < sections.size() && sections.get(t.spine).title == null) sections.get(t.spine).title = t.title;
+        String last = null;
+        for (Section s : sections) { if (s.title == null) s.title = last; else last = s.title; }
+    }
+
+    static final Pattern TXT_HEAD = Pattern.compile("^\\s*((chapter|book|part|letter|section)\\s+([0-9]+|[ivxlcdm]+|[a-z]+)\\b.{0,60}|[ivxlcdm]{1,7}\\.?|prologue|epilogue|preface|introduction)\\s*$", Pattern.CASE_INSENSITIVE);
+
+    void splitText(String text) {
+        text = text.replace("\r\n", "\n").replace('\r', '\n');
+        String[] paras = text.split("\n\\s*\n");
+        // decide whether to unwrap hard-wrapped lines
+        int lines = 0, len = 0;
+        for (String l : text.split("\n", 400)) { if (!l.trim().isEmpty()) { lines++; len += l.length(); } }
+        boolean hardWrapped = lines > 20 && len / Math.max(1, lines) > 45 && len / Math.max(1, lines) < 82;
+        StringBuilder cur = new StringBuilder();
+        int idCount = 0;
+        for (String p : paras) {
+            String t = p.trim();
+            if (t.isEmpty()) continue;
+            if (TXT_HEAD.matcher(t).matches() && t.length() < 80) {
+                if (cur.length() > 60000) flushText(cur);
+                String id = "c" + (idCount++);
+                cur.append("<h2 id=\"").append(id).append("\">").append(Md.esc(t)).append("</h2>\n");
+                Epub.Toc tc = new Epub.Toc();
+                tc.title = t.length() > 50 ? t.substring(0, 50) : t; tc.frag = id; tc.spine = sections.size();
+                tc.path = "__doc/" + sections.size() + ".html";
+                toc.add(tc);
+                continue;
+            }
+            String body = Md.esc(t);
+            body = hardWrapped ? body.replaceAll("\\s*\n\\s*", " ") : body.replace("\n", "<br>");
+            cur.append("<p>").append(body).append("</p>\n");
+            if (cur.length() > 120000) flushText(cur);
+        }
+        if (cur.length() > 0 || sections.isEmpty()) flushText(cur);
+    }
+
+    void flushText(StringBuilder cur) {
+        Section s = new Section();
+        s.html = cur.toString();
+        s.size = Math.max(1, cur.length());
+        s.path = "__doc/" + sections.size() + ".html";
+        sections.add(s);
+        cur.setLength(0);
+    }
+
+    String docHtml(Section s) {
+        String cls = s.cls != null ? s.cls : md ? "folio-doc" : "folio-doc folio-txt";
+        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,user-scalable=no\">"
+                + "<script src=\"" + BASE + "__folio.js\"></script></head><body class=\"" + cls + "\">" + s.html + "</body></html>";
+    }
+
+    static final Pattern SELF_CLOSE = Pattern.compile("<(a|div|span|p|title|script|iframe|td|th|i|b|u|s|em|strong|h[1-6]|section|article|li|ul|ol|style|textarea|video|audio|object|canvas|table|tr|tbody|thead|sup|sub|small|label|aside|nav|header|footer|figure|figcaption|blockquote|pre|code|dt|dd|dl|cite|q|abbr)(\\s[^<>]*?)?\\s*/>", Pattern.CASE_INSENSITIVE);
+    static final Pattern HEAD_END = Pattern.compile("</head\\s*>", Pattern.CASE_INSENSITIVE);
+    static final Pattern HTML_START = Pattern.compile("<html[^>]*>", Pattern.CASE_INSENSITIVE);
+
+    String chapterHtml(String path) throws IOException {
+        String s;
+        try (InputStream in = epub.entry(path)) { s = Store.readText(in); }
+        s = s.replaceFirst("^\\s*<\\?xml[^>]*\\?>", "");
+        s = SELF_CLOSE.matcher(s).replaceAll("<$1$2></$1>");
+        String inject = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,user-scalable=no\"><script src=\"" + BASE + "__folio.js\"></script>";
+        Matcher m = HEAD_END.matcher(s);
+        if (m.find()) return s.substring(0, m.start()) + inject + s.substring(m.start());
+        m = HTML_START.matcher(s);
+        if (m.find()) return s.substring(0, m.end()) + "<head>" + inject + "</head>" + s.substring(m.end());
+        return "<head>" + inject + "</head>" + s;
+    }
+
+    static String mime(String path) {
+        String p = path.toLowerCase(Locale.ROOT);
+        if (p.endsWith(".css")) return "text/css";
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+        if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".gif")) return "image/gif";
+        if (p.endsWith(".webp")) return "image/webp";
+        if (p.endsWith(".svg")) return "image/svg+xml";
+        if (p.endsWith(".ttf")) return "font/ttf";
+        if (p.endsWith(".otf")) return "font/otf";
+        if (p.endsWith(".woff")) return "font/woff";
+        if (p.endsWith(".woff2")) return "font/woff2";
+        if (p.endsWith(".js")) return "application/javascript";
+        if (p.endsWith(".xhtml") || p.endsWith(".html") || p.endsWith(".htm") || p.endsWith(".xml")) return "text/html";
+        return "application/octet-stream";
+    }
+
+    WebResourceResponse serve(String path, boolean mainFrame) {
+        try {
+            if (path.equals("__folio.js")) return resp("application/javascript", js.getBytes(StandardCharsets.UTF_8));
+            if (path.startsWith("__doc/")) {
+                int i = Integer.parseInt(path.substring(6, path.indexOf('.')));
+                return resp("text/html", docHtml(sections.get(i)).getBytes(StandardCharsets.UTF_8));
+            }
+            if (path.startsWith("__z/")) return offZip == null ? resp("text/plain", new byte[0], 404) : resp(mime(path), Ooxml.bytes(offZip, path.substring(4)));
+            if (epub == null) return resp("text/plain", new byte[0], 404);
+            String m = mime(path);
+            if (mainFrame || (m.equals("text/html") && epub.spineIndexOf(path) >= 0))
+                return resp("text/html", chapterHtml(path).getBytes(StandardCharsets.UTF_8));
+            try (InputStream in = epub.entry(path)) { return resp(m, Store.readAll(in)); }
+        } catch (Exception e) {
+            return resp("text/plain", new byte[0], 404);
+        }
+    }
+
+    static WebResourceResponse resp(String mime, byte[] data) { return resp(mime, data, 200); }
+
+    static WebResourceResponse resp(String mime, byte[] data, int code) {
+        Map<String, String> hd = new HashMap<>();
+        hd.put("Cache-Control", "no-store");
+        hd.put("Access-Control-Allow-Origin", "*");
+        return new WebResourceResponse(mime, "utf-8", code, code == 200 ? "OK" : "Not Found", hd, new ByteArrayInputStream(data));
+    }
+
+    // ---------------- css ----------------
+    int fontIdx() { return deck ? 2 : st.prefs.getInt(note ? "font_note" : "font_book", note ? 1 : 0); }
+    boolean paged() { return !sheet && !deck && st.paged(note); }
+    int topPad() { return Math.round(Math.max(cutTop, sysTop) / Ui.density) + 30; }
+    int bottomPad() { return 48; }
+
+    String css() {
+        String[] t = theme();
+        String link = st.theme() >= 2 ? Ui.hex(Ui.luminance(Ui.ACCENT) < 0.2f ? Ui.ACCENT : Ui.darken(Ui.ACCENT, 0.55f)) : Ui.hex(Ui.readableOnDark(Ui.ACCENT));
+        int m = MARGINS[st.margin()] + Math.round(Math.max(cutLeft, cutRight) / Ui.density);
+        String family = FONTS[fontIdx()];
+        String fontRule = family == null ? "" : "font-family: " + family + " !important;";
+        String lh = String.valueOf(LINE[Math.min(2, Math.max(0, lineIdx()))] / 10f);
+        return cssTemplate
+                .replace("{BG}", t[0]).replace("{TEXT}", t[1]).replace("{TEXT2}", t[2]).replace("{LINK}", link).replace("{ACC}", Ui.rgb(Ui.ACCENT))
+                .replace("{RULE}", t[4]).replace("{CODEBG}", t[5])
+                .replace("{CALLOUTBG}", t[5]).replace("{CALLOUTBORDER}", t[4])
+                .replace("{HLA}", st.theme() >= 2 ? "0.42" : "0.30").replace("{POPBG}", t[6]).replace("{POPBOTTOM}", "18")
+                .replace("{IMGFILTER}", st.prefs.getInt("warm", 0) > 0 ? "sepia(" + (st.prefs.getInt("warm", 0) * 0.004f) + ")" : "none")
+                .replace("{SIZE}", String.valueOf(st.fontSize())).replace("{LH}", lh)
+                .replace("{BODYFONT}", fontRule).replace("{FONT}", fontRule).replace("{HFONT}", fontRule).replace("{DOCFONT}", "")
+                .replace("{JUSTIFY}", st.justify() ? "text-align: justify !important; hyphens: auto; -webkit-hyphens: auto;" : "")
+                .replace("{CD}", st.theme() >= 2 ? "rgb(var(--c))" : "inherit").replace("{CL}", st.theme() >= 2 ? "inherit" : "rgb(var(--c))")
+                .replace("{FILLA}", st.theme() >= 2 ? "0.55" : "0.28").replace("{LMIN}", st.theme() >= 2 ? "0" : "62").replace("{LMAX}", st.theme() >= 2 ? "40" : "100")
+                .replace("{HEADBG}", Ui.hex(blend(Color.parseColor(t[0]), Color.parseColor(t[1]), 0.07f)))
+                .replace("{CUT}", String.valueOf(Math.round(Math.max(cutLeft, cutRight) / Ui.density)))
+                .replace("{T}", String.valueOf(topPad())).replace("{B}", String.valueOf(bottomPad()))
+                .replace("{M2}", String.valueOf(m * 2)).replace("{M}", String.valueOf(m));
+    }
+
+    int lineIdx() { return st.prefs.getInt("lhi", 1); }
+
+    static int blend(int a, int b, float t) {
+        int r = Math.round(Color.red(a) * (1 - t) + Color.red(b) * t), g = Math.round(Color.green(a) * (1 - t) + Color.green(b) * t);
+        int bl = Math.round(Color.blue(a) * (1 - t) + Color.blue(b) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
+    // ---------------- ui ----------------
+    void buildUi() {
+        root = new FrameLayout(this);
+        int bg = Color.parseColor(theme()[0]);
+        root.setBackgroundColor(bg);
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bg));
+        web = new ReaderWeb();
+        web.setBackgroundColor(bg);
+        web.setAlpha(0f);
+        WebSettings ws = web.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setSupportZoom(false);
+        ws.setBuiltInZoomControls(false);
+        ws.setTextZoom(100);
+        ws.setMediaPlaybackRequiresUserGesture(true);
+        ws.setBlockNetworkLoads(true);   // books are served in-app; Folio has no internet permission
+        web.setVerticalScrollBarEnabled(false);
+        web.setHorizontalScrollBarEnabled(false);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.addJavascriptInterface(new Bridge(), "Folio");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (HOST.equals(u.getHost())) {
+                    String p = u.getPath() == null ? "" : u.getPath();
+                    if (p.startsWith("/")) p = p.substring(1);
+                    return serve(Uri.decode(p), r.isForMainFrame());
+                }
+                // never touch the network
+                return resp("text/plain", new byte[0], 404);
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (HOST.equals(u.getHost())) {
+                    String p = u.getPath() == null ? "" : Uri.decode(u.getPath());
+                    if (p.startsWith("/")) p = p.substring(1);
+                    int idx = -1;
+                    for (int i = 0; i < sections.size(); i++) if (sections.get(i).path.equals(p)) idx = i;
+                    if (idx >= 0) openSection(idx, 0, u.getFragment());
+                    return true;
+                }
+                String scheme = u.getScheme() == null ? "" : u.getScheme();
+                if (scheme.equals("http") || scheme.equals("https") || scheme.equals("mailto")) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) {}
+                }
+                return true;
+            }
+        });
+        root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+
+        // footer
+        LinearLayout foot = new LinearLayout(this);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        footLeft = Ui.text(this, "", 11.5f, 0, Ui.REG);
+        footLeft.setSingleLine(true);
+        footLeft.setEllipsize(TextUtils.TruncateAt.END);
+        footRight = Ui.text(this, "", 11.5f, 0, Ui.MED);
+        foot.addView(footLeft, new LinearLayout.LayoutParams(0, -2, 1f));
+        foot.addView(footRight);
+        FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        fl.leftMargin = fl.rightMargin = Ui.dp(MARGINS[st.margin()]);
+        fl.bottomMargin = Ui.dp(16);
+        foot.setTag("foot");
+        root.addView(foot, fl);
+        applyThemeColors();
+
+        // top bar
+        topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xF20A0E15, 0xE60A0E15}));
+        View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
+        topBar.addView(back);
+        barTitle = Ui.text(this, book.title, 16, Ui.TEXT, Ui.MED);
+        barTitle.setSingleLine(true);
+        barTitle.setEllipsize(TextUtils.TruncateAt.END);
+        barTitle.setPadding(Ui.dp(4), 0, Ui.dp(8), 0);
+        topBar.addView(barTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        View searchBtn = Ui.barButton(this, Ic.SEARCH, Ui.TEXT);
+        searchBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { searchSheet(); } });
+        topBar.addView(searchBtn);
+        View tocBtn = Ui.barButton(this, Ic.TOC, Ui.TEXT);
+        tocBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { tocSheet(0); } });
+        topBar.addView(tocBtn);
+        bookmarkBtn = Ui.barButton(this, Ic.BOOKMARK, Ui.TEXT);
+        bookmarkBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleBookmark(); } });
+        topBar.addView(bookmarkBtn);
+        View aa = Ui.barButton(this, Ic.TEXT, Ui.TEXT);
+        aa.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsSheet(); } });
+        topBar.addView(aa);
+        root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        // bottom bar
+        bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.VERTICAL);
+        bottomBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{0xF20A0E15, 0xE60A0E15}));
+        LinearLayout info = new LinearLayout(this);
+        info.setGravity(Gravity.CENTER_VERTICAL);
+        barChapter = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
+        barChapter.setSingleLine(true);
+        barChapter.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(barChapter, new LinearLayout.LayoutParams(0, -2, 1f));
+        barPct = Ui.text(this, "", 13, Ui.TEXT2, Ui.REG);
+        info.addView(barPct);
+        info.setPadding(Ui.dp(22), Ui.dp(14), Ui.dp(22), Ui.dp(2));
+        bottomBar.addView(info);
+        slider = new Slider();
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, Ui.dp(44));
+        sl.leftMargin = sl.rightMargin = Ui.dp(10);
+        bottomBar.addView(slider, sl);
+        root.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+        topBar.setVisibility(View.INVISIBLE);
+        bottomBar.setVisibility(View.INVISIBLE);
+        setContentView(root);
+
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                android.graphics.Insets cut = in.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout());
+                android.graphics.Insets sys = in.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars());
+                boolean changed = cut.top != cutTop || cut.left != cutLeft || cut.right != cutRight;
+                cutTop = cut.top; cutLeft = cut.left; cutRight = cut.right;
+                sysTop = sys.top; sysBottom = sys.bottom;
+                topBar.setPadding(Ui.dp(4) + sys.left, sys.top + Ui.dp(4), Ui.dp(6) + sys.right, Ui.dp(6));
+                bottomBar.setPadding(sys.left, 0, sys.right, sys.bottom + Ui.dp(8));
+                if (changed && web.getUrl() != null) pushCss();
+                return in;
+            }
+        });
+        hideSystemBars();
+    }
+
+    @Override public void onBackPressed() {
+        if (Sheet.dismissCurrent()) return;
+        if (imageOverlay != null) { closeImage(); return; }
+        super.onBackPressed();
+    }
+
+    /** WebView whose text-selection menu gets Highlight, Note and Look up. */
+    class ReaderWeb extends WebView {
+        ReaderWeb() { super(ReaderActivity.this); }
+        @Override public ActionMode startActionMode(ActionMode.Callback cb, int type) { return super.startActionMode(new SelMenu(cb), type); }
+        @Override public ActionMode startActionMode(ActionMode.Callback cb) { return super.startActionMode(new SelMenu(cb)); }
+    }
+
+    static final int M_HL = 0x7f0f01, M_NOTE = 0x7f0f02, M_LOOK = 0x7f0f03;
+
+    class SelMenu extends ActionMode.Callback2 {
+        final ActionMode.Callback base;
+        SelMenu(ActionMode.Callback b) { base = b; }
+        @Override public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+            boolean r = base.onCreateActionMode(mode, menu);
+            menu.add(Menu.NONE, M_HL, 0, "Highlight");
+            menu.add(Menu.NONE, M_NOTE, 1, "Note");
+            menu.add(Menu.NONE, M_LOOK, 2, "Look up");
+            return r;
+        }
+        @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return base.onPrepareActionMode(mode, menu); }
+        @Override public boolean onActionItemClicked(final ActionMode mode, MenuItem item) {
+            final int id = item.getItemId();
+            if (id != M_HL && id != M_NOTE && id != M_LOOK) return base.onActionItemClicked(mode, item);
+            web.evaluateJavascript("F.selInfo()", new ValueCallback<String>() { public void onReceiveValue(String v) {
+                mode.finish();
+                web.evaluateJavascript("F.clearSel()", null);
+                JSONObject info = parseJsJson(v);
+                if (info == null) return;
+                if (id == M_LOOK) { lookUp(info.optString("text")); return; }
+                Store.Highlight hl = addHighlight(info, "y");
+                if (id == M_NOTE) highlightSheet(hl, true);
+            } });
+            return true;
+        }
+        @Override public void onDestroyActionMode(ActionMode mode) { base.onDestroyActionMode(mode); }
+        @Override public void onGetContentRect(ActionMode mode, View view, Rect outRect) {
+            if (base instanceof ActionMode.Callback2) ((ActionMode.Callback2) base).onGetContentRect(mode, view, outRect);
+            else super.onGetContentRect(mode, view, outRect);
+        }
+    }
+
+    /** evaluateJavascript returns the JS value JSON-encoded; F.selInfo returns a JSON string, so decode twice. */
+    static JSONObject parseJsJson(String v) {
+        try {
+            Object o = new org.json.JSONTokener(v).nextValue();
+            if (o instanceof String) return new JSONObject((String) o);
+            if (o instanceof JSONObject) return (JSONObject) o;
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    void applyThemeColors() {
+        String[] t = theme();
+        int sec = Color.parseColor(t[2]);
+        footLeft.setTextColor(sec);
+        footRight.setTextColor(sec);
+        int bg = Color.parseColor(t[0]);
+        root.setBackgroundColor(bg);
+        web.setBackgroundColor(bg);
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bg));
+        boolean light = st.theme() >= 2;
+        WindowInsetsController ic = Ui.insets(this);
+        if (ic != null) {
+            int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            ic.setSystemBarsAppearance(light && !barsShown ? flags : 0, flags);
+        }
+    }
+
+    void hideSystemBars() {
+        WindowInsetsController ic = Ui.insets(this);
+        if (ic == null) return;
+        ic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        ic.hide(WindowInsets.Type.systemBars());
+    }
+
+    void toggleBars() {
+        barsShown = !barsShown;
+        WindowInsetsController ic = Ui.insets(this);
+        if (barsShown) {
+            if (ic != null) ic.show(WindowInsets.Type.systemBars());
+            updateBars();
+            show(topBar, -1);
+            show(bottomBar, 1);
+        } else {
+            hideSystemBars();
+            hide(topBar, -1);
+            hide(bottomBar, 1);
+        }
+        applyThemeColors();
+        View foot = root.findViewWithTag("foot");
+        foot.animate().alpha(barsShown ? 0 : 1).setDuration(180).start();
+    }
+
+    void show(final View v, int dir) {
+        v.setVisibility(View.VISIBLE);
+        v.setAlpha(0);
+        v.setTranslationY(dir * Ui.dp(24));
+        v.animate().alpha(1).translationY(0).setDuration(300).setInterpolator(Ui.easeOut()).withEndAction(null).start();
+    }
+
+    void hide(final View v, int dir) {
+        v.animate().alpha(0).translationY(dir * Ui.dp(24)).setDuration(200).setInterpolator(Ui.easeIn())
+                .withEndAction(new Runnable() { public void run() { v.setVisibility(View.INVISIBLE); } }).start();
+    }
+
+    /** Title of the slide in view (decks), else the section's title. */
+    String placeTitle() {
+        Section s = sections.get(section);
+        if (deck && pages > 0 && page < toc.size()) return toc.get(page).title.replaceFirst("^\\d+\\.\\s+", "");
+        return s.title != null ? s.title : book.title;
+    }
+
+    void updateBars() {
+        if (sections.isEmpty()) return;
+        barChapter.setText(placeTitle());
+        float g = globalProgress();
+        String extra = deck && pages > 0 ? "Slide " + (page + 1) + " of " + pages + "   " : "";
+        if (paged() && pages > 0) {
+            int left = pages - page - 1;
+            if (sections.size() == 1) extra = "Page " + (page + 1) + " of " + pages + "   ";
+            else if (left > 0) extra = left + (left == 1 ? " page" : " pages") + " left   ";
+        }
+        barPct.setText(extra + Math.round(g * 100) + "%");
+        slider.setValue(g);
+        ((ImageView) bookmarkBtn.findViewWithTag("icon")).setImageDrawable(new Ic(currentBookmark() != null ? Ic.BOOKMARK_ON : Ic.BOOKMARK,
+                currentBookmark() != null ? Ui.ACCENT : Ui.TEXT));
+    }
+
+    float globalProgress() {
+        if (section == sections.size() - 1 && secEnd >= 0.999f) return 1f;
+        return (cum[section] + secFrac * sections.get(section).size) / (float) total;
+    }
+
+    void updateFooter() {
+        if (sections.isEmpty()) return;
+        footLeft.setText(placeTitle());
+        int pct = Math.round(globalProgress() * 100);
+        String right = deck && pages > 0 ? (page + 1) + " / " + pages
+                : paged() && pages > 1 && sections.size() == 1 ? (page + 1) + " / " + pages + "  ·  " + pct + "%" : pct + "%";
+        if (st.prefs.getBoolean("clock", false)) right = clockText() + "     " + right;
+        footRight.setText(right);
+    }
+
+    // ---------------- navigation ----------------
+    void restorePosition() {
+        int sec = 0;
+        float f = 0;
+        try {
+            String p = book.pos == null ? "" : book.pos;
+            if (p.contains(":")) {
+                String[] a = p.split(":");
+                sec = Integer.parseInt(a[0]);
+                f = Float.parseFloat(a[1]);
+            } else if (!p.isEmpty()) f = Float.parseFloat(p);
+        } catch (Exception ignored) {}
+        if (sec < 0 || sec >= sections.size()) { sec = 0; f = 0; }
+        openSection(sec, f, null);
+    }
+
+    void openSection(int idx, float frac, String anchor) {
+        if (idx < 0 || idx >= sections.size()) return;
+        if (idx == section && web.getUrl() != null && anchor != null) {
+            web.evaluateJavascript("F.goAnchor(" + JSONObject.quote(anchor) + ")", null);
+            return;
+        }
+        section = idx;
+        secFrac = frac;
+        page = 0; pages = 0;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("css", css());
+            o.put("paged", paged());
+            o.put("frac", (double) frac);
+            o.put("anchor", anchor == null ? "" : anchor);
+            o.put("top", topPad());
+            o.put("bottom", bottomPad());
+            o.put("folds", new org.json.JSONArray(st.prefs.getString("folds_" + book.id, "[]")));
+            org.json.JSONArray hls = new org.json.JSONArray();
+            for (Store.Highlight hl : book.highlights) if (hl.sec == idx) hls.put(hlJson(hl));
+            o.put("hls", hls);
+            o.put("tap", st.prefs.getInt("tapmode", 0));
+            o.put("turn", st.prefs.getInt("turn", 0));
+            o.put("zoom", (double) st.prefs.getFloat("zoom_" + book.id, 1f));
+            if (pendingFind != null) o.put("find", pendingFind);
+            if (pendingOffset >= 0) o.put("offset", pendingOffset);
+            pendingFind = null; pendingOffset = -1;
+            paramsJson = o.toString();
+        } catch (Exception ignored) {}
+        web.animate().cancel();
+        web.setAlpha(0f);
+        web.loadUrl(BASE + Uri.encode(sections.get(idx).path, "/"));
+        updateFooter();
+    }
+
+    void next() {
+        if (section < sections.size() - 1) openSection(section + 1, 0, null);
+        else if (!book.finished && globalProgress() >= 0.995f) { book.finished = true; book.progress = 1f; st.save(); Ui.toast(this, "Finished — nice."); }
+    }
+
+    void prev() { if (section > 0) openSection(section - 1, 1f, null); }
+
+    void pushCss() {
+        String js = "F.setCss(" + JSONObject.quote(css()) + "," + paged() + "," + topPad() + "," + bottomPad() + ")";
+        web.evaluateJavascript(js, null);
+        try {
+            JSONObject o = new JSONObject(paramsJson);
+            o.put("css", css()); o.put("paged", paged()); o.put("top", topPad());
+            paramsJson = o.toString();
+        } catch (Exception ignored) {}
+    }
+
+    void jumpToGlobal(float g) {
+        if (cum == null || sections.isEmpty()) return;
+        long target = (long) (g * total);
+        int idx = 0;
+        while (idx < sections.size() - 1 && cum[idx + 1] <= target) idx++;
+        float f = (target - cum[idx]) / (float) Math.max(1, sections.get(idx).size);
+        f = Math.max(0, Math.min(0.999f, f));
+        if (idx == section) web.evaluateJavascript("F.goFrac(" + f + ")", null);
+        else openSection(idx, f, null);
+    }
+
+    void savePos() {
+        if (book == null || sections.isEmpty()) return;
+        book.pos = section + ":" + secFrac;
+        String w = placeTitle();
+        book.where = w != null && !w.equals(book.title) ? w : "";
+        float g = globalProgress();
+        book.progress = g;
+        if (g >= 0.999f && section == sections.size() - 1) book.finished = book.finished || false;
+        book.opened = System.currentTimeMillis();
+        st.save();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        h.removeCallbacks(saveLater);
+        savePos();
+        if (tick != null) { try { unregisterReceiver(tick); } catch (Exception ignored) {} tick = null; }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        updateTick();
+        if (footRight != null) updateFooter();
+    }
+
+    void updateTick() {
+        boolean want = st.prefs.getBoolean("clock", false);
+        if (want && tick == null) {
+            tick = new android.content.BroadcastReceiver() { public void onReceive(android.content.Context c, Intent i) { if (footRight != null) updateFooter(); } };
+            android.content.IntentFilter f = new android.content.IntentFilter(Intent.ACTION_TIME_TICK);
+            f.addAction(Intent.ACTION_BATTERY_CHANGED);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(tick, f, android.content.Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(tick, f);
+        } else if (!want && tick != null) {
+            try { unregisterReceiver(tick); } catch (Exception ignored) {}
+            tick = null;
+        }
+    }
+
+    String clockText() {
+        String t = android.text.format.DateFormat.getTimeFormat(this).format(new Date());
+        Intent b = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (b == null) return t;
+        int lvl = b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1), sc = b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+        boolean chg = b.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, 0) == android.os.BatteryManager.BATTERY_STATUS_CHARGING;
+        if (lvl < 0) return t;
+        return t + "  ·  " + (chg ? "\u26a1" : "") + Math.round(lvl * 100f / Math.max(1, sc)) + "%";
+    }
+
+    static void applyRotation(Activity a, Store st) {
+        int r = st.prefs.getInt("rotation", 0);
+        a.setRequestedOrientation(r == 1 ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                : r == 2 ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+    }
+
+    /** The book on screen right now, so background clean-up never rewrites a file that is being read. */
+    static volatile String OPEN_ID;
+
+    @Override protected void onDestroy() {
+        if (book != null && book.id.equals(OPEN_ID)) OPEN_ID = null;
+        super.onDestroy();
+        if (web != null) { web.removeJavascriptInterface("Folio"); web.destroy(); }
+        if (epub != null) epub.close();
+        if (epubFile != null) epubFile.close();
+        closeQuietly(offZip, offFile);
+        offZip = null; offFile = null;
+    }
+
+    @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f && !barsShown) hideSystemBars(); }
+
+    @Override public boolean onKeyDown(int code, KeyEvent e) {
+        if (st.volumeKeys() && Sheet.current == null && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
+            web.evaluateJavascript(code == KeyEvent.KEYCODE_VOLUME_DOWN ? "F.next()" : "F.prev()", null);
+            return true;
+        }
+        return super.onKeyDown(code, e);
+    }
+
+    @Override public boolean onKeyUp(int code, KeyEvent e) {
+        if (st.volumeKeys() && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) return true;
+        return super.onKeyUp(code, e);
+    }
+
+    class Bridge {
+        @JavascriptInterface public String params() { return paramsJson; }
+        @JavascriptInterface public void onPos(final float f, final float end, final int pg, final int pgs) {
+            h.post(new Runnable() { public void run() {
+                secFrac = f; secEnd = end; page = pg; pages = pgs;
+                updateFooter();
+                if (barsShown) updateBars();
+                h.removeCallbacks(saveLater);
+                h.postDelayed(saveLater, 1200);
+            } });
+        }
+        @JavascriptInterface public void next() { h.post(new Runnable() { public void run() { ReaderActivity.this.next(); } }); }
+        @JavascriptInterface public void prev() { h.post(new Runnable() { public void run() { ReaderActivity.this.prev(); } }); }
+        @JavascriptInterface public void toggle() { h.post(new Runnable() { public void run() { toggleBars(); } }); }
+        @JavascriptInterface public void onFold(final String id, final boolean collapsed) {
+            h.post(new Runnable() { public void run() {
+                try {
+                    org.json.JSONArray a = new org.json.JSONArray(st.prefs.getString("folds_" + book.id, "[]"));
+                    org.json.JSONArray out = new org.json.JSONArray();
+                    for (int i = 0; i < a.length(); i++) if (!id.equals(a.optString(i))) out.put(a.optString(i));
+                    if (collapsed) out.put(id);
+                    st.put("folds_" + book.id, out.toString());
+                    rememberFolds(out);
+                } catch (Exception ignored) {}
+            } });
+        }
+        @JavascriptInterface public void setFolds(final String json) {
+            h.post(new Runnable() { public void run() {
+                st.put("folds_" + book.id, json);
+                try { rememberFolds(new org.json.JSONArray(json)); } catch (Exception ignored) {}
+            } });
+        }
+        @JavascriptInterface public void hlTap(final String id) {
+            h.post(new Runnable() { public void run() {
+                for (Store.Highlight hl : book.highlights) if (hl.id.equals(id)) { highlightSheet(hl, false); return; }
+            } });
+        }
+        @JavascriptInterface public void image(final String src) { h.post(new Runnable() { public void run() { showImage(src); } }); }
+        /** Raw html of another chapter, so footnotes that live elsewhere can pop up in place. */
+        @JavascriptInterface public String footnote(String path) {
+            try {
+                if (epub != null) { try (InputStream in = epub.entry(path)) { return Store.readText(in); } }
+                for (Section s : sections) if (s.path.equals(path) && s.html != null) return docHtml(s);
+            } catch (Exception ignored) {}
+            return "";
+        }
+        @JavascriptInterface public void zoom(float z) { st.prefs.edit().putFloat("zoom_" + book.id, z).apply(); }
+        @JavascriptInterface public void ready() { h.post(new Runnable() { public void run() { web.animate().alpha(1f).setDuration(160).start(); } }); }
+    }
+
+    /** Keep the page params in step so a reload (theme change, rotation) keeps the folds. */
+    void rememberFolds(org.json.JSONArray a) {
+        try { JSONObject o = new JSONObject(paramsJson); o.put("folds", a); paramsJson = o.toString(); } catch (Exception ignored) {}
+    }
+
+    // ---------------- bookmarks ----------------
+    Store.Bookmark currentBookmark() {
+        float tol = paged() && pages > 0 ? 1f / pages : 0.04f;
+        for (Store.Bookmark b : book.bookmarks) {
+            String[] a = b.pos.split(":");
+            try {
+                if (Integer.parseInt(a[0]) == section && Math.abs(Float.parseFloat(a[1]) - secFrac) < tol * 0.99f) return b;
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    void toggleBookmark() {
+        if (sections.isEmpty()) return;
+        Store.Bookmark cur = currentBookmark();
+        if (cur != null) {
+            book.bookmarks.remove(cur);
+            Ui.toast(this, "Bookmark removed");
+        } else {
+            Store.Bookmark b = new Store.Bookmark();
+            b.pos = section + ":" + secFrac;
+            Section s = sections.get(section);
+            b.label = s.title != null ? s.title : book.title;
+            b.progress = globalProgress();
+            b.time = System.currentTimeMillis();
+            book.bookmarks.add(b);
+            Collections.sort(book.bookmarks, new Comparator<Store.Bookmark>() {
+                public int compare(Store.Bookmark x, Store.Bookmark y) { return Float.compare(x.progress, y.progress); }
+            });
+            Ui.toast(this, "Bookmarked");
+        }
+        st.save();
+        updateBars();
+    }
+
+    // ---------------- sheets ----------------
+    void tocSheet(final int tab) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setPadding(Ui.dp(20), Ui.dp(2), Ui.dp(20), Ui.dp(12));
+        String[] names = {"Contents", "Bookmarks" + (book.bookmarks.isEmpty() ? "" : "  " + book.bookmarks.size()),
+                "Highlights" + (book.highlights.isEmpty() ? "" : "  " + book.highlights.size())};
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            TextView p = Ui.pill(this, names[i], tab == i);
+            p.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (k != tab) tocSheet(k); } });
+            LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-2, -2);
+            pl.rightMargin = Ui.dp(8);
+            tabs.addView(p, pl);
+        }
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabScroll.addView(tabs);
+        c.addView(tabScroll);
+        if (md && tab == 0 && !toc.isEmpty()) {
+            tabs = new LinearLayout(this);
+            tabs.setPadding(Ui.dp(14), 0, Ui.dp(20), Ui.dp(8));
+            TextView fold = Ui.text(this, "Collapse all", 13, Ui.TEXT2, Ui.MED);
+            TextView unfold = Ui.text(this, "Expand all", 13, Ui.TEXT2, Ui.MED);
+            for (final TextView t : new TextView[]{fold, unfold}) {
+                t.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+                t.setBackground(Ui.ripple(null, 16));
+                final boolean collapse = t == fold;
+                t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                    Sheet.dismissCurrent();
+                    web.evaluateJavascript("F.foldAll(" + collapse + ")", null);
+                } });
+                tabs.addView(t);
+            }
+            tabs.setGravity(Gravity.CENTER_VERTICAL);
+            c.addView(tabs);
+        }
+        ListView lv = new ListView(this);
+        lv.setDivider(null);
+        lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        lv.setVerticalScrollBarEnabled(false);
+        if (tab == 0) {
+            final List<Epub.Toc> items = toc;
+            int cur = -1;
+            for (int i = 0; i < items.size(); i++) if (items.get(i).spine == section) { cur = i; if (!isDoc || md || sheet) break; }
+            if (md || deck) cur = -1;
+            final int current = cur;
+            if (items.isEmpty()) {
+                c.addView(emptyNote(md ? "No headings in this note" : office ? "No headings in this document" : "No table of contents"));
+            } else {
+                lv.setAdapter(new BaseAdapter() {
+                    public int getCount() { return items.size(); }
+                    public Object getItem(int p) { return items.get(p); }
+                    public long getItemId(int p) { return p; }
+                    public View getView(int p, View cv, ViewGroup parent) {
+                        Epub.Toc t = items.get(p);
+                        TextView tv = cv instanceof TextView ? (TextView) cv : Ui.text(ReaderActivity.this, "", 15.5f, Ui.TEXT, Ui.REG);
+                        tv.setText(t.title);
+                        tv.setMaxLines(2);
+                        tv.setEllipsize(TextUtils.TruncateAt.END);
+                        boolean on = p == current;
+                        tv.setTextColor(on ? Ui.ACCENT : t.depth == 0 ? Ui.TEXT : Ui.TEXT2);
+                        tv.setTypeface(on || t.depth == 0 ? Ui.MED : Ui.REG);
+                        tv.setPadding(Ui.dp(24 + 16 * t.depth), Ui.dp(13), Ui.dp(24), Ui.dp(13));
+                        tv.setBackground(on ? Ui.glass(0, Ui.alpha(Ui.ACCENT, 0x14), 0) : Ui.ripple(null, 0));
+                        return tv;
+                    }
+                });
+                lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                    public void onItemClick(AdapterView<?> a, View v, int p, long id) {
+                        Epub.Toc t = items.get(p);
+                        Sheet.dismissCurrent();
+                        if (t.spine >= 0) openSection(t.spine, 0, t.frag);
+                    }
+                });
+                if (current > 2) lv.setSelectionFromTop(current, Ui.dp(80));
+                c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
+            }
+        } else if (tab == 2) {
+            highlightList(c, lv);
+        } else {
+            final List<Store.Bookmark> items = book.bookmarks;
+            if (items.isEmpty()) {
+                c.addView(emptyNote("Tap the bookmark icon while reading to save your place"));
+            } else {
+                lv.setAdapter(new BaseAdapter() {
+                    public int getCount() { return items.size(); }
+                    public Object getItem(int p) { return items.get(p); }
+                    public long getItemId(int p) { return p; }
+                    public View getView(final int p, View cv, ViewGroup parent) {
+                        final Store.Bookmark b = items.get(p);
+                        LinearLayout row = new LinearLayout(ReaderActivity.this);
+                        row.setGravity(Gravity.CENTER_VERTICAL);
+                        row.setPadding(Ui.dp(24), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+                        ImageView ic = new ImageView(ReaderActivity.this);
+                        ic.setImageDrawable(new Ic(Ic.BOOKMARK_ON, Ui.ACCENT));
+                        row.addView(ic, new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18)));
+                        LinearLayout col = new LinearLayout(ReaderActivity.this);
+                        col.setOrientation(LinearLayout.VERTICAL);
+                        col.setPadding(Ui.dp(16), 0, 0, 0);
+                        TextView t = Ui.text(ReaderActivity.this, b.label, 15.5f, Ui.TEXT, Ui.REG);
+                        t.setSingleLine(true);
+                        t.setEllipsize(TextUtils.TruncateAt.END);
+                        col.addView(t);
+                        TextView s = Ui.text(ReaderActivity.this, Math.round(b.progress * 100) + "% · " +
+                                android.text.format.DateUtils.getRelativeTimeSpanString(b.time), 12.5f, Ui.TEXT2, Ui.REG);
+                        s.setPadding(0, Ui.dp(4), 0, 0);
+                        col.addView(s);
+                        row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+                        View del = Ui.barButton(ReaderActivity.this, Ic.CLOSE, Ui.TEXT3);
+                        del.setFocusable(false);
+                        del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                            book.bookmarks.remove(b);
+                            st.save();
+                            updateBars();
+                            tocSheet(1);
+                        } });
+                        row.addView(del);
+                        return row;
+                    }
+                });
+                lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                    public void onItemClick(AdapterView<?> a, View v, int p, long id) {
+                        Store.Bookmark b = items.get(p);
+                        Sheet.dismissCurrent();
+                        String[] x = b.pos.split(":");
+                        try { goTo(Integer.parseInt(x[0]), Float.parseFloat(x[1])); } catch (Exception ignored) {}
+                    }
+                });
+                c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
+            }
+        }
+        Sheet.show(this, root, c, web);
+    }
+
+    void goTo(int sec, float f) {
+        if (sec == section) web.evaluateJavascript("F.goFrac(" + f + ")", null);
+        else openSection(sec, f, null);
+    }
+
+    View emptyNote(String s) {
+        TextView t = Ui.text(this, s, 14.5f, Ui.TEXT2, Ui.REG);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(32), Ui.dp(30), Ui.dp(32), Ui.dp(40));
+        return t;
+    }
+
+    void settingsSheet() {
+        final LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(4));
+        // themes
+        LinearLayout themes = new LinearLayout(this);
+        final List<TextView> dots = new ArrayList<>();
+        final List<TextView> labs = new ArrayList<>();
+        for (int i = 0; i < THEMES.length; i++) {
+            final int k = i;
+            LinearLayout sw = new LinearLayout(this);
+            sw.setOrientation(LinearLayout.VERTICAL);
+            sw.setGravity(Gravity.CENTER_HORIZONTAL);
+            TextView dot = Ui.text(this, "Aa", 17, Color.parseColor(THEMES[i][1]), Typeface.create("serif", Typeface.NORMAL));
+            dot.setGravity(Gravity.CENTER);
+            boolean on = st.theme() == i;
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setColor(Color.parseColor(THEMES[i][0]));
+            g.setCornerRadius(Ui.dp(16));
+            g.setStroke(on ? Ui.dp(2) : Math.max(1, Ui.dp(0.8f)), on ? Ui.ACCENT : 0x33FFFFFF);
+            dot.setBackground(g);
+            sw.addView(dot, new LinearLayout.LayoutParams(-1, Ui.dp(52)));
+            TextView lab = Ui.text(this, THEME_NAMES[i], 12, on ? Ui.ACCENT : Ui.TEXT2, Ui.MED);
+            lab.setPadding(0, Ui.dp(7), 0, 0);
+            lab.setGravity(Gravity.CENTER_HORIZONTAL);
+            sw.addView(lab, new LinearLayout.LayoutParams(-2, -2));
+            dots.add(dot); labs.add(lab);
+            sw.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                if (st.theme() == k) return;
+                st.put("theme", k);
+                for (int j = 0; j < dots.size(); j++) {
+                    boolean sel = j == k;
+                    android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+                    gd.setColor(Color.parseColor(THEMES[j][0]));
+                    gd.setCornerRadius(Ui.dp(16));
+                    gd.setStroke(sel ? Ui.dp(2) : Math.max(1, Ui.dp(0.8f)), sel ? Ui.ACCENT : 0x33FFFFFF);
+                    dots.get(j).setBackground(gd);
+                    labs.get(j).setTextColor(sel ? Ui.ACCENT : Ui.TEXT2);
+                }
+                final View sv0 = v;
+                v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).withEndAction(new Runnable() { public void run() {
+                    sv0.animate().scaleX(1f).scaleY(1f).setDuration(280).setInterpolator(new android.view.animation.OvershootInterpolator(2.4f)).start();
+                } }).start();
+                applyThemeColors();
+                pushCss();
+            } });
+            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, -2, 1f);
+            l.leftMargin = i == 0 ? 0 : Ui.dp(5); l.rightMargin = i == THEMES.length - 1 ? 0 : Ui.dp(5);
+            themes.addView(sw, l);
+        }
+        c.addView(themes);
+        // size
+        LinearLayout size = new LinearLayout(this);
+        size.setGravity(Gravity.CENTER_VERTICAL);
+        size.setBackground(Ui.glass(18, Ui.GLASS, Ui.STROKE));
+        final TextView sizeVal = Ui.text(this, "", 15, Ui.TEXT, Ui.MED);
+        sizeVal.setGravity(Gravity.CENTER);
+        TextView minus = Ui.text(this, "A", 14, Ui.TEXT, Typeface.create("serif", Typeface.NORMAL));
+        TextView plus = Ui.text(this, "A", 22, Ui.TEXT, Typeface.create("serif", Typeface.NORMAL));
+        for (TextView t : new TextView[]{minus, plus}) { t.setGravity(Gravity.CENTER); t.setBackground(Ui.ripple(null, 18)); }
+        size.addView(minus, new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(48)));
+        size.addView(sizeVal, new LinearLayout.LayoutParams(0, -2, 1f));
+        size.addView(plus, new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(48)));
+        sizeVal.setText(st.fontSize() + " px");
+        minus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            st.put("size", Math.max(13, st.fontSize() - 1)); sizeVal.setText(st.fontSize() + " px"); pushCss(); } });
+        plus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            st.put("size", Math.min(34, st.fontSize() + 1)); sizeVal.setText(st.fontSize() + " px"); pushCss(); } });
+        c.addView(size, lp(18));
+        // font, spacing and margins don't apply to slides (they keep their own) or to the spreadsheet grid
+        if (!deck) {
+            c.addView(label("Font"));
+            c.addView(segmented(FONT_NAMES, fontIdx(), new Pick() { public void pick(int i) { st.put(note ? "font_note" : "font_book", i); pushCss(); } }));
+        }
+        if (!sheet && !deck) {
+            c.addView(label("Spacing"));
+            c.addView(segmented(new String[]{"Compact", "Normal", "Airy"}, lineIdx(), new Pick() { public void pick(int i) { st.put("lhi", i); pushCss(); } }));
+        }
+        if (!sheet) {
+            c.addView(label("Margins"));
+            c.addView(segmented(new String[]{"Narrow", "Normal", "Wide"}, st.margin(), new Pick() { public void pick(int i) {
+                st.put("margin", i);
+                View foot = root.findViewWithTag("foot");
+                FrameLayout.LayoutParams fl = (FrameLayout.LayoutParams) foot.getLayoutParams();
+                fl.leftMargin = fl.rightMargin = Ui.dp(MARGINS[i]);
+                foot.setLayoutParams(fl);
+                pushCss();
+            } }));
+        }
+        if (!sheet && !deck) {
+            c.addView(label("Layout"));
+            c.addView(segmented(new String[]{"Pages", "Scroll"}, paged() ? 0 : 1, new Pick() { public void pick(int i) {
+                st.put(note ? "paged_note" : "paged_book", i == 0); pushCss(); } }));
+        }
+        LinearLayout toggles = new LinearLayout(this);
+        toggles.setPadding(0, Ui.dp(16), 0, 0);
+        if (!sheet && !deck) {
+            toggles.addView(toggle("Justify", st.justify(), new Pick() { public void pick(int on) { st.put("justify", on == 1); pushCss(); } }), new LinearLayout.LayoutParams(0, -2, 1f));
+            View gap = new View(this);
+            toggles.addView(gap, new LinearLayout.LayoutParams(Ui.dp(10), 1));
+        }
+        toggles.addView(toggle(sheet || deck ? "Volume keys scroll" : "Volume keys turn pages", st.volumeKeys(), new Pick() { public void pick(int on) { st.put("volkeys", on == 1); } }), new LinearLayout.LayoutParams(0, -2, 1.6f));
+        c.addView(toggles);
+        if (sheet || deck) {
+            TextView zh = Ui.text(this, sheet ? "Pinch the grid to zoom. Tap anywhere for the menu." : "Pinch to zoom into slides.", 12, Ui.TEXT3, Ui.REG);
+            zh.setPadding(Ui.dp(4), Ui.dp(10), 0, 0);
+            c.addView(zh);
+        }
+        if (!sheet) {
+            c.addView(label("Page turn"));
+            c.addView(segmented(new String[]{"Slide", "Fade", "Instant"}, st.prefs.getInt("turn", 0), new Pick() { public void pick(int i) { st.put("turn", i); pushOpts(); } }));
+            c.addView(label("Tap zones"));
+            c.addView(segmented(new String[]{"Back · Next", "All next", "Next · Back"}, st.prefs.getInt("tapmode", 0), new Pick() { public void pick(int i) { st.put("tapmode", i); pushOpts(); } }));
+            TextView tapHint = Ui.text(this, "Left edge · right edge. The middle always shows the menu.", 12, Ui.TEXT3, Ui.REG);
+            tapHint.setPadding(Ui.dp(4), Ui.dp(6), 0, 0);
+            c.addView(tapHint);
+        }
+        c.addView(label("Warm tint"));
+        c.addView(warmSlider());
+        c.addView(label("Rotation"));
+        c.addView(segmented(new String[]{"Auto", "Portrait", "Landscape"}, st.prefs.getInt("rotation", 0), new Pick() { public void pick(int i) { st.put("rotation", i); applyRotation(ReaderActivity.this, st); } }));
+        LinearLayout toggles2 = new LinearLayout(this);
+        toggles2.setPadding(0, Ui.dp(16), 0, 0);
+        toggles2.addView(toggle("Clock & battery in footer", st.prefs.getBoolean("clock", false), new Pick() { public void pick(int on) {
+            st.put("clock", on == 1); updateTick(); updateFooter(); } }), new LinearLayout.LayoutParams(-1, -2));
+        c.addView(toggles2);
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, null).lightScrim();
+    }
+
+    LinearLayout.LayoutParams lp(int top) {
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(-1, -2);
+        l.topMargin = Ui.dp(top);
+        return l;
+    }
+
+    TextView label(String s) {
+        TextView t = Ui.text(this, s.toUpperCase(Locale.ROOT), 11, Ui.TEXT3, Ui.MED);
+        t.setLetterSpacing(0.12f);
+        t.setPadding(Ui.dp(4), Ui.dp(18), 0, Ui.dp(8));
+        return t;
+    }
+
+    interface Pick { void pick(int i); }
+
+    View segmented(final String[] names, int sel, final Pick pick) {
+        final LinearLayout seg = new LinearLayout(this);
+        seg.setBackground(Ui.glass(16, Ui.GLASS, Ui.STROKE));
+        seg.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
+        final TextView[] tvs = new TextView[names.length];
+        for (int i = 0; i < names.length; i++) {
+            final int k = i;
+            TextView t = Ui.text(this, names[i], 14, Ui.TEXT2, Ui.MED);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            tvs[i] = t;
+            t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                for (int j = 0; j < tvs.length; j++) styleSeg(tvs[j], j == k);
+                pick.pick(k);
+            } });
+            seg.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+            styleSeg(t, i == sel);
+        }
+        return seg;
+    }
+
+    void styleSeg(TextView t, boolean on) {
+        t.setTextColor(on ? Ui.ACCENT : Ui.TEXT2);
+        t.setBackground(on ? Ui.glass(13, Ui.ACCENT_DIM, Ui.alpha(Ui.ACCENT, 0x44)) : Ui.ripple(null, 13));
+    }
+
+    View toggle(String name, boolean on, final Pick pick) {
+        final TextView t = Ui.pill(this, name, on);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setPadding(Ui.dp(12), Ui.dp(11), Ui.dp(12), Ui.dp(11));
+        final boolean[] state = {on};
+        t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            state[0] = !state[0];
+            Ui.stylePill(t, state[0]);
+            pick.pick(state[0] ? 1 : 0);
+        } });
+        return t;
+    }
+
+
+    // ---------------- page options ----------------
+    void pushOpts() { web.evaluateJavascript("F.setOpts(" + st.prefs.getInt("tapmode", 0) + "," + st.prefs.getInt("turn", 0) + ")", null); }
+
+    View warmSlider() {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setBackground(Ui.glass(16, Ui.GLASS, Ui.STROKE));
+        r.setPadding(Ui.dp(14), Ui.dp(4), Ui.dp(14), Ui.dp(4));
+        ImageView sun = new ImageView(this);
+        sun.setImageDrawable(new Ic(Ic.SUN, 0xFFFFB45C));
+        r.addView(sun, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
+        final TextView val = Ui.text(this, "", 13, Ui.TEXT2, Ui.MED);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(100);
+        sb.setProgress(st.prefs.getInt("warm", 0));
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFB45C));
+        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
+        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x40FFFFFF));
+        val.setText(sb.getProgress() == 0 ? "Off" : sb.getProgress() + "%");
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (!user) return;
+                st.put("warm", v);
+                val.setText(v == 0 ? "Off" : v + "%");
+                applyThemeColors();
+                pushCss();
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        r.addView(sb, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
+        r.addView(val, new LinearLayout.LayoutParams(Ui.dp(40), -2));
+        return r;
+    }
+
+    // ---------------- highlights ----------------
+    static final String[] HL_KEYS = {"y", "g", "b", "p"};
+    static int hlColor(String k) {
+        switch (k) { case "g": return 0xFF34E2A0; case "b": return Ui.ACCENT; case "p": return 0xFFFF6EB4; default: return 0xFFFFCD28; }
+    }
+
+    static JSONObject hlJson(Store.Highlight h) {
+        JSONObject o = new JSONObject();
+        try { o.put("id", h.id); o.put("start", h.start); o.put("end", h.end); o.put("c", h.color); if (h.note != null) o.put("note", h.note); } catch (Exception ignored) {}
+        return o;
+    }
+
+    Store.Highlight addHighlight(JSONObject info, String color) {
+        Store.Highlight h = new Store.Highlight();
+        h.id = "h" + Long.toString(System.currentTimeMillis(), 36);
+        h.sec = section;
+        h.start = info.optInt("start"); h.end = info.optInt("end");
+        String t = info.optString("text");
+        h.text = t.length() > 1200 ? t.substring(0, 1200) + "…" : t;
+        h.color = color;
+        h.time = System.currentTimeMillis();
+        h.progress = globalProgress();
+        book.highlights.add(h);
+        Collections.sort(book.highlights, new Comparator<Store.Highlight>() {
+            public int compare(Store.Highlight a, Store.Highlight b) { return a.sec != b.sec ? Integer.compare(a.sec, b.sec) : Integer.compare(a.start, b.start); }
+        });
+        st.save();
+        web.evaluateJavascript("F.addHl(" + hlJson(h) + ")", null);
+        web.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+        return h;
+    }
+
+    /** Colour, note, copy, share, delete for one highlight. */
+    void highlightSheet(final Store.Highlight hl, boolean focusNote) {
+        final LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));
+        LinearLayout quote = new LinearLayout(this);
+        final View bar = new View(this);
+        bar.setBackground(Ui.glass(2, hlColor(hl.color), 0));
+        quote.addView(bar, new LinearLayout.LayoutParams(Ui.dp(4), -1));
+        TextView q = Ui.text(this, hl.text, 15, Ui.TEXT, Typeface.create("serif", Typeface.NORMAL));
+        q.setMaxLines(5);
+        q.setEllipsize(TextUtils.TruncateAt.END);
+        q.setLineSpacing(Ui.dp(3), 1f);
+        q.setPadding(Ui.dp(14), Ui.dp(2), 0, Ui.dp(2));
+        quote.addView(q, new LinearLayout.LayoutParams(0, -2, 1f));
+        c.addView(quote);
+        LinearLayout colors = new LinearLayout(this);
+        colors.setGravity(Gravity.CENTER_VERTICAL);
+        colors.setPadding(0, Ui.dp(18), 0, Ui.dp(4));
+        final List<View> dots = new ArrayList<>();
+        for (final String k : HL_KEYS) {
+            final View d = new View(this);
+            dots.add(d);
+            d.setTag(k);
+            d.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                hl.color = k;
+                st.save();
+                web.evaluateJavascript("F.updateHl(" + hlJson(hl) + ")", null);
+                bar.setBackground(Ui.glass(2, hlColor(k), 0));
+                paintDots(dots, k);
+                v.animate().scaleX(1.2f).scaleY(1.2f).setDuration(110).withEndAction(new Runnable() { public void run() {
+                    d.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(new android.view.animation.OvershootInterpolator(2.4f)).start(); } }).start();
+            } });
+            LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(Ui.dp(34), Ui.dp(34));
+            dl.rightMargin = Ui.dp(14);
+            colors.addView(d, dl);
+        }
+        paintDots(dots, hl.color);
+        colors.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        View copy = Ui.barButton(this, Ic.LIST, Ui.TEXT2);
+        copy.setContentDescription("Copy");
+        copy.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Highlight", hl.text));
+        } });
+        colors.addView(copy);
+        View del = Ui.barButton(this, Ic.TRASH, Ui.DANGER);
+        del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            book.highlights.remove(hl);
+            st.save();
+            web.evaluateJavascript("F.removeHl(" + JSONObject.quote(hl.id) + ")", null);
+            Sheet.dismissCurrent();
+            Ui.toast(ReaderActivity.this, "Highlight deleted");
+        } });
+        colors.addView(del);
+        c.addView(colors);
+        final EditText noteEt = new EditText(this);
+        noteEt.setHint("Add a note…");
+        noteEt.setHintTextColor(Ui.TEXT3);
+        noteEt.setTextColor(Ui.TEXT);
+        noteEt.setTextSize(15);
+        noteEt.setMinLines(2);
+        noteEt.setMaxLines(6);
+        noteEt.setGravity(Gravity.TOP);
+        noteEt.setText(hl.note == null ? "" : hl.note);
+        noteEt.setBackground(Ui.glass(16, Ui.GLASS, Ui.STROKE));
+        noteEt.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
+        LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, -2);
+        nl.topMargin = Ui.dp(12);
+        c.addView(noteEt, nl);
+        LinearLayout acts = new LinearLayout(this);
+        acts.setGravity(Gravity.CENTER_VERTICAL);
+        acts.setPadding(0, Ui.dp(14), 0, 0);
+        TextView share = Ui.text(this, "Share", 15, Ui.TEXT2, Ui.MED);
+        share.setPadding(Ui.dp(10), Ui.dp(12), Ui.dp(10), Ui.dp(12));
+        share.setBackground(Ui.ripple(null, 16));
+        share.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            Intent si = new Intent(Intent.ACTION_SEND);
+            si.setType("text/plain");
+            String body = "“" + hl.text + "”\n— " + book.title + (book.author != null && !book.author.isEmpty() ? ", " + book.author : "");
+            if (hl.note != null) body += "\n\n" + hl.note;
+            si.putExtra(Intent.EXTRA_TEXT, body);
+            startActivity(Intent.createChooser(si, "Share highlight"));
+        } });
+        acts.addView(share);
+        acts.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView save = Ui.text(this, "Save note", 15, Ui.ON_ACCENT, Ui.MED);
+        save.setBackground(Ui.ripple(Ui.glass(20, Ui.ACCENT, 0), 20));
+        save.setPadding(Ui.dp(22), Ui.dp(12), Ui.dp(22), Ui.dp(12));
+        save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            String n = noteEt.getText().toString().trim();
+            hl.note = n.isEmpty() ? null : n;
+            st.save();
+            web.evaluateJavascript("F.updateHl(" + hlJson(hl) + ")", null);
+            hideKeyboard(noteEt);
+            Sheet.dismissCurrent();
+        } });
+        Ui.pressable(save);
+        acts.addView(save);
+        c.addView(acts);
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, null).lightScrim().onDismiss(new Runnable() { public void run() { hideKeyboard(noteEt); } });
+        if (focusNote) {
+            noteEt.requestFocus();
+            noteEt.postDelayed(new Runnable() { public void run() {
+                ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(noteEt, 0);
+            } }, 300);
+        }
+    }
+
+    void paintDots(List<View> dots, String sel) {
+        for (View d : dots) {
+            String k = (String) d.getTag();
+            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            g.setColor(hlColor(k));
+            if (k.equals(sel)) g.setStroke(Ui.dp(3), 0xFFFFFFFF);
+            d.setBackground(g);
+        }
+    }
+
+    void hideKeyboard(View v) {
+        ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(), 0);
+    }
+
+    void highlightList(LinearLayout c, ListView lv) {
+        final List<Store.Highlight> items = book.highlights;
+        if (items.isEmpty()) {
+            c.addView(emptyNote("Press and hold on text, then tap Highlight or Note"));
+            return;
+        }
+        lv.setAdapter(new BaseAdapter() {
+            public int getCount() { return items.size(); }
+            public Object getItem(int p) { return items.get(p); }
+            public long getItemId(int p) { return p; }
+            public View getView(int p, View cv, ViewGroup parent) {
+                Store.Highlight hl = items.get(p);
+                LinearLayout row = new LinearLayout(ReaderActivity.this);
+                row.setPadding(Ui.dp(22), Ui.dp(12), Ui.dp(22), Ui.dp(12));
+                View bar = new View(ReaderActivity.this);
+                bar.setBackground(Ui.glass(2, hlColor(hl.color), 0));
+                row.addView(bar, new LinearLayout.LayoutParams(Ui.dp(4), -1));
+                LinearLayout col = new LinearLayout(ReaderActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setPadding(Ui.dp(14), 0, 0, 0);
+                TextView t = Ui.text(ReaderActivity.this, hl.text, 15, Ui.TEXT, Typeface.create("serif", Typeface.NORMAL));
+                t.setMaxLines(3);
+                t.setEllipsize(TextUtils.TruncateAt.END);
+                t.setLineSpacing(Ui.dp(2), 1f);
+                col.addView(t);
+                if (hl.note != null) {
+                    TextView n = Ui.text(ReaderActivity.this, hl.note, 13.5f, Ui.ACCENT, Ui.REG);
+                    n.setMaxLines(3);
+                    n.setEllipsize(TextUtils.TruncateAt.END);
+                    n.setPadding(0, Ui.dp(6), 0, 0);
+                    col.addView(n);
+                }
+                String where = hl.sec < sections.size() && sections.get(hl.sec).title != null ? sections.get(hl.sec).title + " · " : "";
+                TextView m = Ui.text(ReaderActivity.this, where + Math.round(hl.progress * 100) + "%", 12, Ui.TEXT3, Ui.REG);
+                m.setPadding(0, Ui.dp(6), 0, 0);
+                col.addView(m);
+                row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+                return row;
+            }
+        });
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> a, View v, int p, long id) {
+                Store.Highlight hl = items.get(p);
+                Sheet.dismissCurrent();
+                goToOffset(hl.sec, hl.start);
+            }
+        });
+        lv.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            public boolean onItemLongClick(AdapterView<?> a, View v, int p, long id) {
+                final Store.Highlight hl = items.get(p);
+                Sheet.dismissCurrent();
+                h.postDelayed(new Runnable() { public void run() { highlightSheet(hl, false); } }, 260);
+                return true;
+            }
+        });
+        c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    void goToOffset(int sec, int offset) {
+        if (sec == section) web.evaluateJavascript("F.goOffset(" + offset + ")", null);
+        else { pendingOffset = offset; openSection(sec, 0, null); }
+    }
+
+    // ---------------- look up ----------------
+    void lookUp(String text) {
+        text = text.trim();
+        if (text.isEmpty()) return;
+        Intent pi = new Intent(Intent.ACTION_PROCESS_TEXT);
+        pi.setType("text/plain");
+        pi.putExtra(Intent.EXTRA_PROCESS_TEXT, text);
+        pi.putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true);
+        if (!getPackageManager().queryIntentActivities(pi, 0).isEmpty()) {
+            startActivity(Intent.createChooser(pi, "Look up “" + (text.length() > 30 ? text.substring(0, 30) + "…" : text) + "”"));
+            return;
+        }
+        try {
+            Intent ws = new Intent(Intent.ACTION_WEB_SEARCH);
+            ws.putExtra(android.app.SearchManager.QUERY, "define " + text);
+            startActivity(ws);
+        } catch (Exception e) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=" + Uri.encode("define " + text)))); }
+            catch (Exception e2) { Ui.toast(this, "Install a dictionary app to look up words"); }
+        }
+    }
+
+    // ---------------- search ----------------
+    String[] sectionText(int i) {
+        synchronized (textCache) {
+            String[] t = textCache.get(i);
+            if (t != null) return t;
+        }
+        String text = "";
+        try {
+            Section s = sections.get(i);
+            if (s.html != null) text = TextIndex.ofHtml(s.html);
+            else try (InputStream in = epub.entry(s.path)) { text = TextIndex.ofHtml(Store.readText(in)); }
+        } catch (Exception ignored) {}
+        String[] t = {text, TextIndex.lower(text)};
+        synchronized (textCache) { textCache.put(i, t); }
+        return t;
+    }
+
+    void searchSheet() {
+        final LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        final EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setHint("Search in this book");
+        et.setHintTextColor(Ui.TEXT3);
+        et.setTextColor(Ui.TEXT);
+        et.setTextSize(16);
+        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        et.setText(lastQuery);
+        et.setSelection(lastQuery.length());
+        et.setBackground(Ui.glass(20, Ui.GLASS, Ui.STROKE));
+        et.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+        Ic sic = new Ic(Ic.SEARCH, Ui.TEXT2);
+        sic.setBounds(0, 0, Ui.dp(18), Ui.dp(18));
+        et.setCompoundDrawables(sic, null, null, null);
+        et.setCompoundDrawablePadding(Ui.dp(10));
+        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
+        el.leftMargin = el.rightMargin = Ui.dp(18);
+        c.addView(et, el);
+        final TextView status = Ui.text(this, "", 12.5f, Ui.TEXT3, Ui.REG);
+        status.setPadding(Ui.dp(24), Ui.dp(10), Ui.dp(24), Ui.dp(6));
+        c.addView(status);
+        final ListView lv = new ListView(this);
+        lv.setDivider(null);
+        lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        lv.setVerticalScrollBarEnabled(false);
+        final BaseAdapter ad = new BaseAdapter() {
+            public int getCount() { return hits.size(); }
+            public Object getItem(int p) { return hits.get(p); }
+            public long getItemId(int p) { return p; }
+            public View getView(int p, View cv, ViewGroup parent) {
+                TextIndex.Hit hit = hits.get(p);
+                LinearLayout row = cv instanceof LinearLayout ? (LinearLayout) cv : null;
+                if (row == null) {
+                    row = new LinearLayout(ReaderActivity.this);
+                    row.setOrientation(LinearLayout.VERTICAL);
+                    row.setPadding(Ui.dp(24), Ui.dp(11), Ui.dp(22), Ui.dp(11));
+                    row.addView(Ui.text(ReaderActivity.this, "", 11.5f, Ui.ACCENT, Ui.MED));
+                    TextView sn = Ui.text(ReaderActivity.this, "", 14.5f, Ui.TEXT2, Ui.REG);
+                    sn.setMaxLines(3);
+                    sn.setEllipsize(TextUtils.TruncateAt.END);
+                    sn.setLineSpacing(Ui.dp(2), 1f);
+                    sn.setPadding(0, Ui.dp(4), 0, 0);
+                    row.addView(sn);
+                }
+                String t = hit.section < sections.size() && sections.get(hit.section).title != null ? sections.get(hit.section).title : (sections.size() > 1 ? "Section " + (hit.section + 1) : book.title);
+                ((TextView) row.getChildAt(0)).setText(t.toUpperCase(Locale.ROOT));
+                android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+                sb.append(hit.before);
+                int a = sb.length();
+                sb.append(hit.match);
+                sb.setSpan(new android.text.style.ForegroundColorSpan(Ui.TEXT), a, sb.length(), 0);
+                sb.setSpan(new android.text.style.BackgroundColorSpan(Ui.alpha(Ui.ACCENT, 0x40)), a, sb.length(), 0);
+                sb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), a, sb.length(), 0);
+                sb.append(hit.after);
+                ((TextView) row.getChildAt(1)).setText(sb);
+                row.setBackground(p == hitIdx ? Ui.glass(0, Ui.alpha(Ui.ACCENT, 0x14), 0) : Ui.ripple(null, 0));
+                return row;
+            }
+        };
+        lv.setAdapter(ad);
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> a, View v, int p, long id) {
+                hideKeyboard(et);
+                Sheet.dismissCurrent();
+                goToHit(p);
+            }
+        });
+        c.addView(lv, new LinearLayout.LayoutParams(-1, Ui.dp(Math.min(520, Math.max(260, (int) (getResources().getConfiguration().screenHeightDp * 0.55f))))));
+        final Runnable[] run = new Runnable[1];
+        run[0] = new Runnable() { public void run() { runSearch(et.getText().toString(), status, ad); } };
+        et.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence x, int a, int b, int d) {}
+            public void onTextChanged(CharSequence x, int a, int b, int d) {}
+            public void afterTextChanged(android.text.Editable e) { h.removeCallbacks(run[0]); h.postDelayed(run[0], 350); }
+        });
+        et.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int a, KeyEvent e) { h.removeCallbacks(run[0]); run[0].run(); hideKeyboard(et); return true; }
+        });
+        if (!hits.isEmpty()) status.setText(statusText());
+        Sheet.show(this, root, c, web).onDismiss(new Runnable() { public void run() { hideKeyboard(et); h.removeCallbacks(run[0]); } });
+        et.requestFocus();
+        et.postDelayed(new Runnable() { public void run() {
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
+        } }, 280);
+        if (hitIdx > 2) lv.setSelectionFromTop(hitIdx, Ui.dp(60));
+    }
+
+    String statusText() {
+        Set<Integer> secs = new HashSet<>();
+        for (TextIndex.Hit x : hits) secs.add(x.section);
+        String n = hits.size() >= 500 ? "500+" : String.valueOf(hits.size());
+        return hits.isEmpty() ? "No matches" : n + (hits.size() == 1 ? " match" : " matches") + (sections.size() > 1 ? " in " + secs.size() + (secs.size() == 1 ? " section" : " sections") : "");
+    }
+
+    void runSearch(final String q, final TextView status, final BaseAdapter ad) {
+        final String query = q.trim();
+        final int seq = ++searchSeq;
+        if (query.length() < 2) {
+            hits.clear(); hitIdx = -1; lastQuery = query;
+            status.setText(query.isEmpty() ? "" : "Type at least 2 letters");
+            ad.notifyDataSetChanged();
+            return;
+        }
+        status.setText("Searching…");
+        new Thread(new Runnable() { public void run() {
+            final List<TextIndex.Hit> found = new ArrayList<>();
+            for (int i = 0; i < sections.size() && found.size() < 500; i++) {
+                if (seq != searchSeq) return;
+                String[] t = sectionText(i);
+                found.addAll(TextIndex.find(t[0], t[1], query, i, 500 - found.size()));
+            }
+            h.post(new Runnable() { public void run() {
+                if (seq != searchSeq) return;
+                hits.clear(); hits.addAll(found); hitIdx = -1; lastQuery = query;
+                status.setText(statusText());
+                ad.notifyDataSetChanged();
+            } });
+        } }).start();
+    }
+
+    void goToHit(int k) {
+        if (k < 0 || k >= hits.size()) return;
+        hitIdx = k;
+        TextIndex.Hit hit = hits.get(k);
+        try {
+            if (hit.section == section && web.getUrl() != null) {
+                web.evaluateJavascript("F.find(" + hit.start + "," + hit.len + "," + JSONObject.quote(TextIndex.lower(hit.match)) + ")", null);
+            } else {
+                JSONObject f = new JSONObject();
+                f.put("start", hit.start); f.put("len", hit.len); f.put("q", TextIndex.lower(hit.match));
+                pendingFind = f;
+                openSection(hit.section, 0, null);
+            }
+        } catch (Exception ignored) {}
+        showHitPill();
+    }
+
+    void showHitPill() {
+        if (hitPill == null) {
+            hitPill = new LinearLayout(this);
+            hitPill.setGravity(Gravity.CENTER_VERTICAL);
+            hitPill.setBackground(Ui.glass(22, 0xF2121925, Ui.alpha(Ui.ACCENT, 0x50)));
+            hitPill.setElevation(Ui.dp(10));
+            hitPill.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(2));
+            View prev = Ui.barButton(this, Ic.BACK, Ui.TEXT);
+            prev.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (hitIdx > 0) goToHit(hitIdx - 1); } });
+            hitPill.addView(prev);
+            hitText = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
+            hitText.setPadding(Ui.dp(2), 0, Ui.dp(2), 0);
+            hitText.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { searchSheet(); } });
+            hitPill.addView(hitText);
+            View next = Ui.barButton(this, Ic.CHEVRON, Ui.TEXT);
+            next.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (hitIdx < hits.size() - 1) goToHit(hitIdx + 1); } });
+            hitPill.addView(next);
+            View x = Ui.barButton(this, Ic.CLOSE, Ui.TEXT2);
+            x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { closeHitPill(); } });
+            hitPill.addView(x);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            lp.topMargin = Math.max(cutTop, sysTop) + Ui.dp(8);
+            root.addView(hitPill, lp);
+            hitPill.setAlpha(0f);
+            hitPill.setTranslationY(-Ui.dp(30));
+            hitPill.animate().alpha(1f).translationY(0).setDuration(320).setInterpolator(Ui.easeOut()).start();
+        }
+        hitText.setText((hitIdx + 1) + " of " + hits.size());
+    }
+
+    void closeHitPill() {
+        web.evaluateJavascript("F.clearFind()", null);
+        if (hitPill == null) return;
+        final View p = hitPill;
+        hitPill = null;
+        p.animate().alpha(0f).translationY(-Ui.dp(30)).setDuration(200).setInterpolator(Ui.easeIn())
+                .withEndAction(new Runnable() { public void run() { root.removeView(p); } }).start();
+    }
+
+    // ---------------- image viewer ----------------
+    void showImage(final String src) {
+        if (imageOverlay != null || (epub == null && offZip == null)) return;
+        new Thread(new Runnable() { public void run() {
+            Bitmap bm = null;
+            try {
+                Uri u = Uri.parse(src);
+                String path = u.getPath() == null ? "" : Uri.decode(u.getPath());
+                if (path.startsWith("/")) path = path.substring(1);
+                byte[] data;
+                if (path.startsWith("__z/")) { if (offZip == null) return; data = Ooxml.bytes(offZip, path.substring(4)); }
+                else { if (epub == null) return; try (InputStream in = epub.entry(path)) { data = Store.readAll(in); } }
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                int sample = 1;
+                while (Math.max(o.outWidth, o.outHeight) / sample > 4096) sample *= 2;
+                o = new BitmapFactory.Options();
+                o.inSampleSize = sample;
+                bm = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            } catch (Exception ignored) {}
+            final Bitmap fb = bm;
+            if (fb == null) return;
+            h.post(new Runnable() { public void run() { openImage(fb); } });
+        } }).start();
+    }
+
+    void openImage(Bitmap bm) {
+        if (imageOverlay != null) return;
+        imageOverlay = new FrameLayout(this);
+        imageOverlay.setBackgroundColor(0xF5000000);
+        imageOverlay.setElevation(Ui.dp(30));
+        ZoomView zv = new ZoomView(bm);
+        imageOverlay.addView(zv, new FrameLayout.LayoutParams(-1, -1));
+        View x = Ui.iconButton(this, Ic.CLOSE, Ui.TEXT, 0x66000000);
+        x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { closeImage(); } });
+        FrameLayout.LayoutParams xl = new FrameLayout.LayoutParams(Ui.dp(44), Ui.dp(44), Gravity.TOP | Gravity.END);
+        xl.topMargin = Math.max(cutTop, sysTop) + Ui.dp(10);
+        xl.rightMargin = Ui.dp(14);
+        imageOverlay.addView(x, xl);
+        root.addView(imageOverlay, new FrameLayout.LayoutParams(-1, -1));
+        imageOverlay.setAlpha(0f);
+        imageOverlay.animate().alpha(1f).setDuration(220).start();
+        zv.setScaleX(0.92f); zv.setScaleY(0.92f);
+        zv.animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(Ui.easeOut()).start();
+        if (Build.VERSION.SDK_INT >= 33) {
+            android.window.OnBackInvokedCallback cb = new android.window.OnBackInvokedCallback() { public void onBackInvoked() { closeImage(); } };
+            imageBack = cb;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb);
+        }
+    }
+
+    void closeImage() {
+        if (imageOverlay == null) return;
+        if (Build.VERSION.SDK_INT >= 33 && imageBack != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback) imageBack);
+            imageBack = null;
+        }
+        final View o = imageOverlay;
+        imageOverlay = null;
+        o.animate().alpha(0f).setDuration(200).withEndAction(new Runnable() { public void run() { root.removeView(o); } }).start();
+    }
+
+    /** Pinch / double-tap zoom, pan, swipe down to close. */
+    class ZoomView extends View {
+        final Bitmap bm;
+        final Matrix m = new Matrix();
+        final Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        float scale = 1, base = 1, tx, ty, dragY;
+        final ScaleGestureDetector sgd;
+        final GestureDetector gd;
+        ZoomView(Bitmap b) {
+            super(ReaderActivity.this);
+            bm = b;
+            sgd = new ScaleGestureDetector(getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(ScaleGestureDetector d) { zoomAt(scale * d.getScaleFactor(), d.getFocusX(), d.getFocusY()); return true; }
+            });
+            gd = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
+                @Override public boolean onDown(MotionEvent e) { return true; }
+                @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
+                    if (sgd.isInProgress()) return true;
+                    if (scale <= 1.01f) {
+                        dragY -= dy;
+                        setTranslationY(Math.max(0, dragY));
+                        if (imageOverlay != null) imageOverlay.setAlpha(1f - Math.min(.6f, Math.max(0, dragY) / getHeight()));
+                        return true;
+                    }
+                    tx -= dx; ty -= dy; clamp(); invalidate(); return true;
+                }
+                @Override public boolean onDoubleTap(MotionEvent e) { zoomAt(scale > 1.2f ? 1f : 2.5f, e.getX(), e.getY()); return true; }
+                @Override public boolean onSingleTapConfirmed(MotionEvent e) { if (scale <= 1.01f) closeImage(); return true; }
+            });
+        }
+        void fit() {
+            base = Math.min((float) getWidth() / bm.getWidth(), (float) getHeight() / bm.getHeight());
+            tx = (getWidth() - bm.getWidth() * base * scale) / 2f;
+            ty = (getHeight() - bm.getHeight() * base * scale) / 2f;
+        }
+        void zoomAt(float ns, float fx, float fy) {
+            ns = Math.max(1f, Math.min(6f, ns));
+            float k = ns / scale;
+            tx = fx - (fx - tx) * k; ty = fy - (fy - ty) * k;
+            scale = ns;
+            clamp();
+            invalidate();
+        }
+        void clamp() {
+            float w = bm.getWidth() * base * scale, hgt = bm.getHeight() * base * scale;
+            tx = w <= getWidth() ? (getWidth() - w) / 2f : Math.max(getWidth() - w, Math.min(0, tx));
+            ty = hgt <= getHeight() ? (getHeight() - hgt) / 2f : Math.max(getHeight() - hgt, Math.min(0, ty));
+        }
+        @Override protected void onSizeChanged(int w, int hh, int ow, int oh) { scale = 1; fit(); }
+        @Override protected void onDraw(Canvas c) {
+            m.setScale(base * scale, base * scale);
+            m.postTranslate(tx, ty);
+            c.drawBitmap(bm, m, p);
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            sgd.onTouchEvent(e);
+            gd.onTouchEvent(e);
+            if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                if (dragY > getHeight() * 0.18f) closeImage();
+                else if (dragY != 0) { animate().translationY(0).setDuration(200).start(); if (imageOverlay != null) imageOverlay.animate().alpha(1f).setDuration(200).start(); }
+                dragY = 0;
+            }
+            return true;
+        }
+    }
+
+    /** Progress scrubber with a glowing thumb. */
+    class Slider extends View {
+        float value, drag = -1;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Slider() {
+            super(ReaderActivity.this);
+            glow.setColor(Ui.ACCENT);
+            glow.setMaskFilter(new BlurMaskFilter(Ui.dp(8), BlurMaskFilter.Blur.NORMAL));
+            setLayerType(LAYER_TYPE_SOFTWARE, null);
+        }
+        void setValue(float v) { value = v; invalidate(); }
+        float pad() { return Ui.dp(14); }
+        @Override protected void onDraw(Canvas c) {
+            float v = drag >= 0 ? drag : value;
+            float l = pad(), r = getWidth() - pad(), cy = getHeight() / 2f, th = Ui.dp(4);
+            p.setColor(0x26FFFFFF);
+            c.drawRoundRect(l, cy - th / 2, r, cy + th / 2, th, th, p);
+            // chapter ticks
+            if (sections.size() > 1 && sections.size() < 80) {
+                p.setColor(0x40FFFFFF);
+                for (int i = 1; i < sections.size(); i++) {
+                    float x = l + (r - l) * cum[i] / (float) total;
+                    c.drawCircle(x, cy, Ui.dp(1.1f), p);
+                }
+            }
+            float x = l + (r - l) * v;
+            p.setColor(Ui.ACCENT);
+            c.drawRoundRect(l, cy - th / 2, x, cy + th / 2, th, th, p);
+            c.drawCircle(x, cy, Ui.dp(9), glow);
+            p.setColor(0xFFFFFFFF);
+            c.drawCircle(x, cy, Ui.dp(drag >= 0 ? 10 : 8), p);
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            float v = Math.max(0, Math.min(1, (e.getX() - pad()) / (getWidth() - 2 * pad())));
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                case MotionEvent.ACTION_MOVE:
+                    drag = v;
+                    barPct.setText(Math.round(v * 100) + "%");
+                    long target = (long) (v * total);
+                    int idx = 0;
+                    while (idx < sections.size() - 1 && cum[idx + 1] <= target) idx++;
+                    String t = sections.get(idx).title;
+                    barChapter.setText(t != null ? t : book.title);
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    drag = -1;
+                    value = v;
+                    jumpToGlobal(Math.min(v, 0.9995f));
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    drag = -1;
+                    updateBars();
+                    return true;
+            }
+            return true;
+        }
+    }
+}

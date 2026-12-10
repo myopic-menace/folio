@@ -1,0 +1,57 @@
+# Folio notes
+
+E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions (fully offline). Source: `folio-source`. Key: `folio-signing-key` (certificate SHA-256 starts `D4:5A:D8:5E:9F:05:7E:6B`; every release from 1.4 on uses it). Latest: **1.8.3, versionCode 18**. Read this before working on Folio.
+
+## Release history
+- 1.0–1.3: EPUB/PDF/TXT/MD reader, linked folders, resume pill, collections, highlights, search, footnotes, accent themes, Word/Excel/PowerPoint (1.3).
+- 1.4: swipe to turn pages. New signing key (the first one was lost in a sandbox reset; 1.4 needed a one-time uninstall).
+- 1.4.1: cover fade fix (shared Paint kept a see-through colour).
+- 1.5 / 1.5.1: delete a linked book's file from the folder (with confirmation); Hide got its own icon.
+- 1.6: series shelves (a sideways row per series), Smart cover fit (stretch up to a limit, else fit + blurred backdrop), Fiction/Nonfiction chips from subject tags.
+- 1.7: edits and cover changes are written into the EPUB; changed files are re-read on refresh; "Reload from file", "Re-read all books".
+- 1.8 (Ev's spec was written as "1.5" in another chat; the real next number was 1.8): Optimize, full details editor, series author fix. Details below.
+
+- 1.8.1: Ev reported after 1.8 that the series shelves were gone and that one cover was "saved in Folio only" (toast too quick to read). Likely cause of the first: 1.8 read a series only from `calibre:series` or a collection typed `series`, so books whose only series information was another kind of collection (for example `set`) lost it on the re-read. 1.8.1 reads any `belongs-to-collection` again (a `series`-typed one wins), falls back to the reader-side parser's series, and re-reads every EPUB once (`META_VERSION` 5). Not confirmed on his files. Second: failures now open a sheet that stays up, with the reason, a tip, the technical cause (`BookEdit.lastDetail`) and "Copy details"; the last one is kept per book ("Last file problem" in the book menu). Cover swap: sizes/cover-page steps can no longer fail the swap. `removeRefines` now removes chained refines. The optimizer no longer turns a `set` collection into a series.
+- 1.8.2 (Ev's phone reports on 1.8.1): (1) "Folio isn't allowed to change files in that folder" on Optimize, and deleting a duplicate never worked. Cause: linked folders were always taken with read permission only (`pickFolder`/`linkFolder`), so no write to a linked folder could ever succeed (delete since 1.5, edits since 1.7, optimize since 1.8); the earlier claim that write access existed was wrong. Now folders are linked read+write; for folders linked earlier, Optimize / delete / edit first show "Allow changes in …", which opens Android's folder picker on that folder (`REQ_FOLDER_WRITE`, grant must be for the same tree) and then carries on; Settings → Linked folders shows "Read only · Allow changes"; auto-optimize skips read-only folders. (2) Search box lost focus after each letter: the header is a ListView row and was recycled on every results change; the box is now pinned with `setHasTransientState` (cleared in `buildHeader`). (3) Crash on "First published" sort: `SORT_SHORT` had 7 entries for 8 sorts. None of the three fixes is confirmed on the phone yet.
+- 1.8.3: launch screen. Ev saw the icon flash on a grey screen at start (Android's own splash, from the stock Material theme). New `@style/Folio` theme (`res/values/styles.xml`): window and splash background `#07090E`, splash icon = `icon_fg` without its tile. Android 12+ always shows a splash, so it can be restyled but not removed. Not confirmed on the phone.
+
+## 1.8
+### Optimize (EPUB only) — `EpubOptimizer` (pure Java), run on the phone through `BookEdit.optimize`
+- When: automatically for new EPUBs (imported, or found in a linked folder; Settings → Optimize → "Optimize new books", on by default); book menu → Optimize; selection bar → Optimize; View options → "Optimize whole library".
+- Order of work: flag-only checks → junk pages → dead links → watermarks → cover page → contents list → unused files → images → details → unused files again → validate.
+- Junk pages: by `epub:type` (titlepage, halftitlepage, imprint, colophon, copyright-page, dedication: removed whatever their length), by file name / section id, and by content (copyright wording, "Also by", newsletter, publisher ads, site watermark pages, title/half-title pages that only repeat the title and author). Never guesses on a page over 700 words; guesses are dropped if they add up to more than 20% of the book. A cover page is never junk (Calibre's `titlepage.xhtml` is a cover page).
+- Watermarks: short blocks (≤ 25 words) naming OceanofPDF, Z-Library, libgen etc. are removed from kept pages.
+- Cover: makes sure the cover image is labelled both ways (`meta name="cover"`, `cover-image`), moves an existing cover page to the front or adds `folio-cover.xhtml` (SVG wrapper) first in the spine.
+- Contents: takes the nav (or NCX), drops entries to missing pages, promotes empty wrappers, links heading-only wrappers to their first chapter, removes dead anchors and repeats, ALL CAPS → Title Case, and for fiction bare numbers/Roman numerals → "Chapter X" (or "Part X" when the entry has children). Rewrites nav and NCX only if they differ. If fewer than 2 entries survive, rebuilds from h1–h3 headings.
+- Images: JPEG/PNG over 1600×2560 or over 300 KB → fitted to 1600×2560, JPEG quality 85; PNGs with real transparency are only scaled; PNG → JPEG renames the file and updates every reference; SVG viewBox and img width/height are kept truthful. Size-only cases are skipped unless the result is at least 15% smaller.
+- Details: title junk removed (site names, "(Z-Library)", "Kindle Edition", trailing "(Author)"), ALL CAPS → Title Case, "Last, First" → "First Last", sort names filled in, series + number from a file name like `Series [N] Title.epub`, series written as `calibre:series` and (EPUB 3 only) `belongs-to-collection`.
+- Flag only ("Needs attention" chip, `Book.attention`): DRM, fixed layout, PDF-style absolute positioning, one giant page, no contents list, a page that isn't valid XHTML, a missing page.
+- Validation (`EpubOptimizer.validate`): mimetype first and stored, OPF parses, every manifest file exists, spine ids resolve, every XHTML file is well-formed, every nav/NCX link and anchor resolves. On failure the original is kept and the report says why.
+- Marker: `<meta name="folio:optimized" content="1"/>` in the OPF; unforced runs skip marked books. `Book.opt` records that the optimizer looked at a book.
+- Reading position, bookmarks and highlights are moved to the right pages when pages are removed or added (`BookEdit.pageMap` / `movePlaces`), also on Undo.
+
+### One path for changing files — `BookEdit.apply`
+Copy the original aside → build the new file → open it with the reader's `Epub` → replace (`openOutputStream "wt"` for linked files) → keep the copy for Undo. Backups live in the app's `files/undo/`: `<id>.orig.epub` (before Folio's first change) and `<id>.prev.epub` (before the latest change). "Undo last file change" and "Restore original file" are in the book menu; the report sheet has Undo and Undo all. Backups are pruned after 7/30 days or never (Settings; default 30). A book that is open in the reader is never rewritten.
+
+### Details editor
+Title, authors (several, each with a sort name), series + number, first published (year), language, publisher, ISBN, subjects/tags, description, fiction/nonfiction. EPUB: written into the OPF by `OpfMeta.write` (only fields that changed; other bytes untouched) with the same backup and Undo. Other formats: stored in Folio. Sort by author uses the sort name; new sort "First published"; search also matches publisher, ISBN, year and subjects.
+
+### Cover swap
+"Change cover" picks an image, converts it to JPEG (fits 1600×2560, quality 90), replaces the cover found via `cover-image` / `meta name="cover"`, renames a non-JPEG cover to `.jpg` and updates every reference, fixes SVG viewBox and img sizes, and makes sure a cover page opens the book.
+
+### Series
+Subtitle = your own text if set (`Store.seriesSub`, "Edit subtitle" in the series sheet), else the one shared author, else "Various authors". Order: series number, then title.
+
+## Tests (all on a computer; see `test/README.md` in the source)
+- Real files: three Standard Ebooks builds (built from their GitHub repos with `se build`, because standardebooks.org is not reachable from the sandbox) and two IDPF EPUB 3 samples. Made for the test from Standard Ebooks text: a store-style EPUB 2 full of junk, an EPUB 3 with a broken contents list, six flag-only files.
+- Results for 1.8: EPUBCheck errors never went up (broken-contents book 8 → 0, junk book 1 → 0); a second pass changed nothing on every result; every result opens with the reader's own `Epub` class; unit tests pass.
+- Not run on a phone: the on-device path (`BookEdit`: backups, writing into the linked folder, Undo, Android image re-encoding, Android's XML parser) and all new screens. Ev has not yet confirmed 1.8.
+
+## Known gaps and decisions
+- JPEGs are written baseline, not progressive (Android has no progressive encoder).
+- `belongs-to-collection` is only written to EPUB 3 files (not valid in EPUB 2).
+- Android's XML parser rejects HTML-only entities such as `&nbsp;` in more cases than desktop parsers; the optimizer rewrites them as numeric entities when a page fails to parse, so the phone may report "Fixed invalid characters" where the desktop run did not.
+- A book with no contents list at all is flagged, not rebuilt, as Ev asked.
+- Existing books are not optimized automatically, only new ones; use "Optimize whole library".
+- The first sync after installing 1.8 re-reads every EPUB once to fill the new detail fields (`Importer.META_VERSION` 4).
+- Build: `build.sh` uses aapt2 + javac + dx + zipalign + apksig (`tools/setup-toolchain.sh`).

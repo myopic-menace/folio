@@ -1,0 +1,14 @@
+# Folio tests (run on a computer, no Android needed)
+
+The EPUB optimizer and editor are pure Java, so they run on the JVM against real files.
+
+    S=../src/com/ev/folio; mkdir -p /tmp/ft && javac -nowarn -d /tmp/ft $S/Xh.java $S/OpfMeta.java $S/EpubPkg.java $S/EpubWriter.java $S/ImageInfo.java $S/Genre.java $S/EpubOptimizer.java OT.java ET.java UT.java
+    java -cp /tmp/ft com.ev.folio.UT                                   # unit tests (labels, names, titles, paths)
+    java -cp /tmp/ft com.ev.folio.OT in.epub out.epub "File name.epub" # optimize one book, print the report (4th arg "force" ignores the marker)
+    java -cp /tmp/ft com.ev.folio.ET in.epub out.epub meta             # edit every detail field and read it back
+    java -cp /tmp/ft com.ev.folio.ET in.epub out.epub cover new.jpg    # cover swap
+
+- `RT.java` opens a book with the reader's own `Epub` class (needs `tools/setup-toolchain.sh` for kxml2; compile with `-cp /home/claude/tc/jvmxml` plus `stub/Store.java`).
+- `make_samples.py` builds the store-style junk EPUB, the broken-contents EPUB and six "needs attention" files from Standard Ebooks text (paths inside point at `/home/claude/samples`).
+- `report.py` produces the before/after data (`pip install epubcheck`). Real samples: build Standard Ebooks repos from GitHub with `pip install standardebooks; se build`, and the IDPF `epub3-samples` release files.
+- Checks used for 1.8: EPUBCheck errors never go up, a second optimize pass changes nothing, every result opens with `RT`.

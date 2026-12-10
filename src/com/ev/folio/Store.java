@@ -1,0 +1,502 @@
+package com.ev.folio;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import org.json.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+/** Library index (JSON file) + reader settings (SharedPreferences). */
+public final class Store {
+    public static final class Bookmark {
+        public String pos; public String label; public float progress; public long time;
+    }
+
+    public static final class Highlight {
+        public String id, text, note, color;
+        public int sec, start, end;
+        public long time;
+        public float progress;
+        JSONObject toJson() throws JSONException {
+            JSONObject o = new JSONObject();
+            o.put("id", id); o.put("sec", sec); o.put("start", start); o.put("end", end); o.put("text", text);
+            o.put("note", note == null ? "" : note); o.put("color", color); o.put("time", time); o.put("progress", (double) progress);
+            return o;
+        }
+        static Highlight fromJson(JSONObject o) {
+            Highlight h = new Highlight();
+            h.id = o.optString("id"); h.sec = o.optInt("sec"); h.start = o.optInt("start"); h.end = o.optInt("end");
+            h.text = o.optString("text"); h.note = emptyNull(o.optString("note")); h.color = o.optString("color", "y");
+            h.time = o.optLong("time"); h.progress = (float) o.optDouble("progress", 0);
+            return h;
+        }
+    }
+
+    public static final class Book {
+        public String id, title, author, fmt, cover, srcName;
+        /** Imported copy inside the app (null for linked books). */
+        public String file;
+        /** Linked document (content:// URI) and the linked folder it came from. */
+        public String uri, folder;
+        public long size, added, opened, mtime;
+        public float progress;
+        public String pos = "";
+        /** Where you are, in words ("Chapter 5", "Page 12") for the resume pill. */
+        public String where = "";
+        public boolean finished, hidden, missing;
+        public final List<Bookmark> bookmarks = new ArrayList<>();
+        public final List<Highlight> highlights = new ArrayList<>();
+        /** Series from the book's metadata (or your edit). */
+        public String series;
+        public float seriesIndex;
+        /** You edited title/author/series (metadata refreshes leave them alone) / picked your own cover. */
+        public boolean edited, customCover;
+        /** Collections this book is in. */
+        public final List<String> cols = new ArrayList<>();
+        /** Top-level subfolder inside its linked folder ("PDFs", "EPUBs"), for automatic shelves. */
+        public String sub;
+        /** Eligible for the "New" badge (added after the folder's first scan). */
+        public boolean fresh;
+        /** Metadata version, so older entries get series etc. filled in once. */
+        public int meta;
+        /** "fiction" / "nonfiction" / null, from the subject tags; genreUser = you picked it (metadata refresh leaves it). */
+        public String genre;
+        public boolean genreUser;
+        /** More details (from the EPUB's metadata, or your edits for other formats). */
+        public String authorSort, isbn, publisher, language, description;
+        public int year;
+        public final List<String> subjects = new ArrayList<>();
+        /** Every author as {name, sort name}. */
+        public final List<String[]> authors = new ArrayList<>();
+        /** Why Optimize won't touch this book (DRM, PDF-style…), or null. */
+        public String attention;
+        /** Optimizer version that last looked at this book, what it reported (one line each) and when. */
+        public int opt;
+        public String optReport;
+        /** The last time a change couldn't be written into this book's file: what happened, in words. */
+        public String problem;
+        public long optTime;
+
+        /** The book's details as an editable set. */
+        public OpfMeta details() {
+            OpfMeta m = new OpfMeta();
+            m.title = title == null ? "" : title;
+            if (!authors.isEmpty()) for (String[] a : authors) m.authors.add(new String[]{a[0], a[1] == null ? "" : a[1]});
+            else if (author != null && !author.isEmpty()) m.authors.add(new String[]{author, authorSort == null ? "" : authorSort});
+            m.series = series == null ? "" : series; m.seriesIndex = seriesIndex;
+            m.year = year > 0 ? String.valueOf(year) : ""; m.isbn = nz(isbn); m.publisher = nz(publisher);
+            m.language = nz(language); m.description = nz(description);
+            m.subjects.addAll(subjects);
+            return m;
+        }
+
+        /** Takes details over from an edit or from the file. */
+        public void setDetails(OpfMeta m) {
+            if (!m.title.trim().isEmpty()) title = m.title.trim();
+            authors.clear();
+            for (String[] a : m.authors) if (!a[0].trim().isEmpty()) authors.add(new String[]{a[0].trim(), a[1] == null || a[1].trim().isEmpty() ? OpfMeta.sortName(a[0].trim()) : a[1].trim()});
+            OpfMeta t = new OpfMeta();
+            t.authors.addAll(authors);
+            author = t.authorLine();
+            authorSort = t.authorSort();
+            series = m.series.trim().isEmpty() ? null : m.series.trim();
+            seriesIndex = series == null ? 0 : m.seriesIndex;
+            try { year = m.year.trim().isEmpty() ? 0 : Integer.parseInt(m.year.trim()); } catch (NumberFormatException e) { year = 0; }
+            isbn = m.isbn.trim(); publisher = m.publisher.trim(); language = m.language.trim(); description = m.description.trim();
+            subjects.clear();
+            for (String s : m.subjects) if (!s.trim().isEmpty() && !subjects.contains(s.trim())) subjects.add(s.trim());
+        }
+
+        static String nz(String s) { return s == null ? "" : s; }
+
+        public boolean linked() { return uri != null && !uri.isEmpty(); }
+        public boolean isNote() { return "md".equals(fmt); }
+        public boolean shown() { return !hidden && !missing; }
+        public boolean isNew() { return fresh && opened == 0 && !finished && System.currentTimeMillis() - added < 7L * 86400000L; }
+        public boolean reading() { return opened > 0 && !finished; }
+        public String seriesLabel() {
+            if (series == null || series.isEmpty()) return null;
+            if (seriesIndex <= 0) return series;
+            String n = seriesIndex == (int) seriesIndex ? String.valueOf((int) seriesIndex) : String.valueOf(seriesIndex);
+            return series + " #" + n;
+        }
+        public String kindLabel() {
+            switch (fmt) {
+                case "epub": return "EPUB";
+                case "pdf": return "PDF";
+                case "md": return "Markdown";
+                case "docx": return "Word";
+                case "xlsx": return "Excel";
+                case "pptx": return "PowerPoint";
+                default: return "Text";
+            }
+        }
+
+        JSONObject toJson() throws JSONException {
+            JSONObject o = new JSONObject();
+            o.put("id", id); o.put("title", title); o.put("author", author == null ? "" : author);
+            o.put("fmt", fmt); o.put("file", file == null ? "" : file); o.put("cover", cover == null ? "" : cover);
+            o.put("uri", uri == null ? "" : uri); o.put("folder", folder == null ? "" : folder);
+            o.put("src", srcName == null ? "" : srcName);
+            o.put("size", size); o.put("added", added); o.put("opened", opened); o.put("mtime", mtime);
+            o.put("progress", (double) progress); o.put("pos", pos); o.put("where", where == null ? "" : where);
+            o.put("finished", finished); o.put("hidden", hidden); o.put("missing", missing);
+            JSONArray bm = new JSONArray();
+            for (Bookmark b : bookmarks) {
+                JSONObject j = new JSONObject();
+                j.put("pos", b.pos); j.put("label", b.label); j.put("progress", (double) b.progress); j.put("time", b.time);
+                bm.put(j);
+            }
+            o.put("bookmarks", bm);
+            JSONArray hl = new JSONArray();
+            for (Highlight h : highlights) hl.put(h.toJson());
+            o.put("highlights", hl);
+            o.put("series", series == null ? "" : series); o.put("seriesIndex", (double) seriesIndex);
+            o.put("edited", edited); o.put("customCover", customCover);
+            o.put("cols", new JSONArray(cols));
+            o.put("sub", sub == null ? "" : sub); o.put("fresh", fresh); o.put("meta", meta);
+            o.put("genre", genre == null ? "" : genre); o.put("genreUser", genreUser);
+            o.put("asort", nz(authorSort)); o.put("isbn", nz(isbn)); o.put("pub", nz(publisher)); o.put("lang", nz(language));
+            o.put("desc", nz(description)); o.put("year", year); o.put("subj", new JSONArray(subjects));
+            JSONArray au = new JSONArray();
+            for (String[] a : authors) { JSONArray one = new JSONArray(); one.put(a[0]); one.put(a[1] == null ? "" : a[1]); au.put(one); }
+            o.put("authors", au);
+            o.put("attn", nz(attention)); o.put("opt", opt); o.put("optRep", nz(optReport)); o.put("optTime", optTime); o.put("problem", nz(problem));
+            return o;
+        }
+
+        static Book fromJson(JSONObject o) {
+            Book b = new Book();
+            b.id = o.optString("id"); b.title = o.optString("title"); b.author = o.optString("author");
+            b.fmt = o.optString("fmt");
+            b.file = emptyNull(o.optString("file"));
+            b.cover = emptyNull(o.optString("cover"));
+            b.uri = emptyNull(o.optString("uri"));
+            b.folder = emptyNull(o.optString("folder"));
+            b.srcName = o.optString("src");
+            b.size = o.optLong("size"); b.added = o.optLong("added"); b.opened = o.optLong("opened"); b.mtime = o.optLong("mtime");
+            b.progress = (float) o.optDouble("progress", 0); b.pos = o.optString("pos"); b.where = o.optString("where");
+            b.finished = o.optBoolean("finished"); b.hidden = o.optBoolean("hidden"); b.missing = o.optBoolean("missing");
+            JSONArray bm = o.optJSONArray("bookmarks");
+            if (bm != null) for (int i = 0; i < bm.length(); i++) {
+                JSONObject j = bm.optJSONObject(i);
+                if (j == null) continue;
+                Bookmark k = new Bookmark();
+                k.pos = j.optString("pos"); k.label = j.optString("label");
+                k.progress = (float) j.optDouble("progress", 0); k.time = j.optLong("time");
+                b.bookmarks.add(k);
+            }
+            JSONArray hl = o.optJSONArray("highlights");
+            if (hl != null) for (int i = 0; i < hl.length(); i++) {
+                JSONObject j = hl.optJSONObject(i);
+                if (j != null) b.highlights.add(Highlight.fromJson(j));
+            }
+            b.series = emptyNull(o.optString("series")); b.seriesIndex = (float) o.optDouble("seriesIndex", 0);
+            b.edited = o.optBoolean("edited"); b.customCover = o.optBoolean("customCover");
+            JSONArray cs = o.optJSONArray("cols");
+            if (cs != null) for (int i = 0; i < cs.length(); i++) b.cols.add(cs.optString(i));
+            b.sub = emptyNull(o.optString("sub")); b.fresh = o.optBoolean("fresh"); b.meta = o.optInt("meta");
+            b.genre = emptyNull(o.optString("genre")); b.genreUser = o.optBoolean("genreUser");
+            b.authorSort = emptyNull(o.optString("asort")); b.isbn = o.optString("isbn"); b.publisher = o.optString("pub");
+            b.language = o.optString("lang"); b.description = o.optString("desc"); b.year = o.optInt("year");
+            JSONArray sj = o.optJSONArray("subj");
+            if (sj != null) for (int i = 0; i < sj.length(); i++) b.subjects.add(sj.optString(i));
+            JSONArray au = o.optJSONArray("authors");
+            if (au != null) for (int i = 0; i < au.length(); i++) { JSONArray one = au.optJSONArray(i); if (one != null) b.authors.add(new String[]{one.optString(0), one.optString(1)}); }
+            b.attention = emptyNull(o.optString("attn")); b.opt = o.optInt("opt"); b.optReport = emptyNull(o.optString("optRep")); b.optTime = o.optLong("optTime"); b.problem = emptyNull(o.optString("problem"));
+            if (b.optReport != null && b.optReport.contains("isn't allowed to change")) { b.optReport = null; b.opt = 0; }
+            return b;
+        }
+
+        /** Copies reading state (not identity) from another entry — used when a copy is replaced by its linked original. */
+        void takeStateFrom(Book o) {
+            progress = o.progress; pos = o.pos; where = o.where; finished = o.finished;
+            opened = o.opened; added = Math.min(added == 0 ? o.added : added, o.added);
+            bookmarks.clear(); bookmarks.addAll(o.bookmarks);
+            if (cover == null) cover = o.cover;
+        }
+    }
+
+    public static final class Folder { public String uri, name; public boolean scanned; }
+    public static final class Collection { public String id, name; }
+
+    static String emptyNull(String s) { return s == null || s.isEmpty() ? null : s; }
+
+    private static Store inst;
+    public static synchronized Store get(Context c) {
+        if (inst == null) inst = new Store(c.getApplicationContext());
+        return inst;
+    }
+
+    final Context ctx;
+    final File file;
+    public final List<Book> books = new ArrayList<>();
+    public final SharedPreferences prefs;
+
+    private Store(Context c) {
+        ctx = c;
+        file = new File(c.getFilesDir(), "library.json");
+        prefs = c.getSharedPreferences("folio", Context.MODE_PRIVATE);
+        load();
+    }
+
+    public File booksDir() { File d = new File(ctx.getFilesDir(), "books"); d.mkdirs(); return d; }
+    public File coversDir() { File d = new File(ctx.getFilesDir(), "covers"); d.mkdirs(); return d; }
+
+    synchronized void load() {
+        books.clear();
+        if (!file.exists()) return;
+        try {
+            JSONArray a = new JSONArray(readText(file));
+            for (int i = 0; i < a.length(); i++) {
+                Book b = Book.fromJson(a.getJSONObject(i));
+                if (b.linked() || (b.file != null && new File(b.file).exists())) books.add(b);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    public synchronized void save() {
+        try {
+            JSONArray a = new JSONArray();
+            for (Book b : books) a.put(b.toJson());
+            File tmp = new File(file.getPath() + ".tmp");
+            try (FileOutputStream o = new FileOutputStream(tmp)) {
+                o.write(a.toString().getBytes(StandardCharsets.UTF_8));
+                o.getFD().sync();
+            }
+            tmp.renameTo(file);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    public synchronized Book byId(String id) {
+        for (Book b : books) if (b.id.equals(id)) return b;
+        return null;
+    }
+
+    public synchronized Book byUri(String uri) {
+        for (Book b : books) if (uri.equals(b.uri)) return b;
+        return null;
+    }
+
+    /** A book already in the library with this original file name and size (imported or linked). */
+    public synchronized Book findDuplicate(String srcName, long size) {
+        for (Book b : books) if (b.size == size && srcName != null && srcName.equals(b.srcName) && !b.missing) return b;
+        return null;
+    }
+
+    public synchronized List<Book> snapshot() { return new ArrayList<>(books); }
+
+    public synchronized void add(Book b) { books.add(b); save(); }
+
+    /** Imported copies are deleted; linked books are only hidden (the file belongs to you). */
+    public synchronized void remove(Book b) {
+        if (b.linked()) {
+            b.hidden = true;
+        } else {
+            books.remove(b);
+            if (b.file != null) new File(b.file).delete();
+            if (b.cover != null) new File(b.cover).delete();
+        }
+        save();
+    }
+
+    /** Drops a book completely (its file has been deleted from the folder). */
+    public synchronized void forget(Book b) {
+        books.remove(b);
+        if (b.file != null) new File(b.file).delete();
+        if (b.cover != null) new File(b.cover).delete();
+        save();
+    }
+
+    public synchronized void unhideAll() {
+        for (Book b : books) b.hidden = false;
+        save();
+    }
+
+    public synchronized int hiddenCount() {
+        int n = 0;
+        for (Book b : books) if (b.hidden && !b.missing) n++;
+        return n;
+    }
+
+    public synchronized int shownCount() {
+        int n = 0;
+        for (Book b : books) if (b.shown()) n++;
+        return n;
+    }
+
+    public synchronized long importedBytes() {
+        long n = 0;
+        for (Book b : books) if (!b.linked() && b.file != null) n += new File(b.file).length();
+        return n;
+    }
+
+    public synchronized int importedCount() {
+        int n = 0;
+        for (Book b : books) if (!b.linked()) n++;
+        return n;
+    }
+
+    public synchronized Book lastOpened() {
+        Book best = null;
+        for (Book b : books) if (b.shown() && b.opened > 0 && !b.finished && (best == null || b.opened > best.opened)) best = b;
+        return best;
+    }
+
+    // ---------- linked folders ----------
+    public synchronized List<Folder> folders() {
+        List<Folder> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(prefs.getString("folders", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Folder f = new Folder();
+                f.uri = o.getString("uri"); f.name = o.optString("name", "Folder"); f.scanned = o.optBoolean("scanned");
+                out.add(f);
+            }
+        } catch (JSONException ignored) {}
+        return out;
+    }
+
+    public synchronized void saveFolders(List<Folder> fs) {
+        JSONArray a = new JSONArray();
+        try {
+            for (Folder f : fs) { JSONObject o = new JSONObject(); o.put("uri", f.uri); o.put("name", f.name); o.put("scanned", f.scanned); a.put(o); }
+        } catch (JSONException ignored) {}
+        prefs.edit().putString("folders", a.toString()).apply();
+    }
+
+    public synchronized int countIn(String folderUri) {
+        int n = 0;
+        for (Book b : books) if (folderUri.equals(b.folder) && b.shown()) n++;
+        return n;
+    }
+
+    /** Drops every book that came from a folder (used when unlinking it). */
+    public synchronized void removeFolderBooks(String folderUri) {
+        Iterator<Book> it = books.iterator();
+        while (it.hasNext()) {
+            Book b = it.next();
+            if (folderUri.equals(b.folder)) {
+                it.remove();
+                if (b.cover != null) new File(b.cover).delete();
+            }
+        }
+        save();
+    }
+
+    // ---------- collections ----------
+    public synchronized List<Collection> collections() {
+        List<Collection> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(prefs.getString("collections", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Collection c = new Collection(); c.id = o.getString("id"); c.name = o.optString("name");
+                out.add(c);
+            }
+        } catch (JSONException ignored) {}
+        return out;
+    }
+
+    public synchronized void saveCollections(List<Collection> cs) {
+        JSONArray a = new JSONArray();
+        try { for (Collection c : cs) { JSONObject o = new JSONObject(); o.put("id", c.id); o.put("name", c.name); a.put(o); } } catch (JSONException ignored) {}
+        prefs.edit().putString("collections", a.toString()).apply();
+    }
+
+    public synchronized Collection addCollection(String name) {
+        List<Collection> cs = collections();
+        Collection c = new Collection(); c.id = "c" + Long.toString(System.currentTimeMillis(), 36); c.name = name;
+        cs.add(c);
+        saveCollections(cs);
+        return c;
+    }
+
+    public synchronized void deleteCollection(String id) {
+        List<Collection> cs = collections();
+        Iterator<Collection> it = cs.iterator();
+        while (it.hasNext()) if (it.next().id.equals(id)) it.remove();
+        saveCollections(cs);
+        for (Book b : books) b.cols.remove(id);
+        save();
+    }
+
+    public synchronized void renameCollection(String id, String name) {
+        List<Collection> cs = collections();
+        for (Collection c : cs) if (c.id.equals(id)) c.name = name;
+        saveCollections(cs);
+    }
+
+    /** Distinct top-level subfolders of shown books (for automatic shelves). */
+    public synchronized List<String> subfolders() {
+        TreeSet<String> s = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (Book b : books) if (b.shown() && b.sub != null) s.add(b.sub);
+        return new ArrayList<>(s);
+    }
+
+    public List<String> strList(String key) {
+        List<String> out = new ArrayList<>();
+        try { JSONArray a = new JSONArray(prefs.getString(key, "[]")); for (int i = 0; i < a.length(); i++) out.add(a.getString(i)); }
+        catch (JSONException ignored) {}
+        return out;
+    }
+
+    public void putList(String key, List<String> v) { prefs.edit().putString(key, new JSONArray(v).toString()).apply(); }
+
+    // ---------- settings ----------
+    public int theme() { return prefs.getInt("theme", 0); }
+    public int fontSize() { return prefs.getInt("size", 19); }
+    public int margin() { return prefs.getInt("margin", 1); }
+    public boolean justify() { return prefs.getBoolean("justify", false); }
+    public boolean paged(boolean note) { return prefs.getBoolean(note ? "paged_note" : "paged_book", !note); }
+    public boolean volumeKeys() { return prefs.getBoolean("volkeys", true); }
+    public boolean pdfNight() { return prefs.getBoolean("pdf_night", false); }
+    public int sort() { return prefs.getInt("sort", 0); }
+    public boolean groupByStatus() { return prefs.getBoolean("group", false); }
+    public boolean hideFinished() { return prefs.getBoolean("hide_finished", false); }
+    public boolean showTitles() { return prefs.getBoolean("titles", true); }
+    public boolean autoOptimize() { return prefs.getBoolean("auto_optimize", true); }
+    /** Days to keep the originals of changed books (0 = forever). */
+    public int keepOriginals() { return prefs.getInt("keep_originals", 30); }
+    /** Your own subtitle for a series ("Sacred texts"), or null to show the author automatically. */
+    public String seriesSub(String series) { String v = prefs.getString("ssub_" + series, null); return v == null || v.trim().isEmpty() ? null : v.trim(); }
+    public void setSeriesSub(String series, String sub) {
+        if (sub == null || sub.trim().isEmpty()) prefs.edit().remove("ssub_" + series).apply(); else prefs.edit().putString("ssub_" + series, sub.trim()).apply();
+    }
+    public int coverFit() { return prefs.getInt("cover_fit", 3); }
+    public int maxStretch() { return prefs.getInt("max_stretch", 8); }
+    /** Pushes the cover-fit settings to CoverView. */
+    public void applyCoverFit() { CoverView.FIT = coverFit(); CoverView.MAX_STRETCH = maxStretch() / 100f; }
+    public boolean showPill() { return prefs.getBoolean("pill", true); }
+    public boolean folderShelves() { return prefs.getBoolean("dir_shelves", true); }
+    public void put(String k, int v) { prefs.edit().putInt(k, v).apply(); }
+    public void put(String k, boolean v) { prefs.edit().putBoolean(k, v).apply(); }
+    public void put(String k, String v) { prefs.edit().putString(k, v).apply(); }
+
+    public static String readText(File f) throws IOException {
+        try (InputStream in = new FileInputStream(f)) { return readText(in); }
+    }
+
+    public static String readText(InputStream in) throws IOException {
+        byte[] d = readAll(in);
+        int off = 0;
+        if (d.length >= 3 && (d[0] & 0xff) == 0xEF && (d[1] & 0xff) == 0xBB && (d[2] & 0xff) == 0xBF) off = 3;
+        if (d.length >= 2 && (d[0] & 0xff) == 0xFF && (d[1] & 0xff) == 0xFE) return new String(d, 2, d.length - 2, StandardCharsets.UTF_16LE);
+        if (d.length >= 2 && (d[0] & 0xff) == 0xFE && (d[1] & 0xff) == 0xFF) return new String(d, 2, d.length - 2, StandardCharsets.UTF_16BE);
+        return new String(d, off, d.length - off, StandardCharsets.UTF_8);
+    }
+
+    public static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+        return bo.toByteArray();
+    }
+}

@@ -1,0 +1,415 @@
+package com.ev.folio;
+
+import android.app.Activity;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.view.*;
+import android.widget.*;
+import java.io.File;
+import java.util.*;
+
+public class PdfActivity extends Activity implements PdfView.Listener {
+    Store st;
+    Store.Book book;
+    FrameLayout root;
+    PdfView pdf;
+    LinearLayout topBar, bottomBar;
+    TextView pill, barPage;
+    SeekBar seek;
+    View nightBtn, bookmarkBtn;
+    boolean barsShown;
+    int count;
+    final Handler h = new Handler(Looper.getMainLooper());
+    final Runnable hidePill = new Runnable() { public void run() { pill.animate().alpha(0).setDuration(300).start(); } };
+    final Runnable saveLater = new Runnable() { public void run() { save(); } };
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Ui.init(this);
+        Ui.edgeToEdge(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        st = Store.get(this);
+        book = st.byId(getIntent().getStringExtra("id"));
+        if (book == null) { finish(); return; }
+        root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF05070B);
+        pdf = new PdfView(this, book, this);
+        pdf.setNight(st.pdfNight());
+        pdf.setWarmth(st.prefs.getInt("warm", 0) / 100f);
+        pdf.setCrop(st.prefs.getBoolean("pdf_crop", false));
+        ReaderActivity.applyRotation(this, st);
+        loadOutline();
+        root.addView(pdf, new FrameLayout.LayoutParams(-1, -1));
+
+        pill = Ui.text(this, "", 13, Ui.TEXT, Ui.MED);
+        pill.setBackground(Ui.glass(16, 0xD9101520, Ui.STROKE));
+        pill.setPadding(Ui.dp(14), Ui.dp(7), Ui.dp(14), Ui.dp(7));
+        pill.setAlpha(0);
+        FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        pl.bottomMargin = Ui.dp(22);
+        root.addView(pill, pl);
+
+        topBar = new LinearLayout(this);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF20A0E15, 0xE60A0E15}));
+        View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
+        topBar.addView(back);
+        TextView title = Ui.text(this, book.title, 16, Ui.TEXT, Ui.MED);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setPadding(Ui.dp(4), 0, Ui.dp(8), 0);
+        topBar.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        View list = Ui.barButton(this, Ic.TOC, Ui.TEXT);
+        list.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { tocSheet(outline != null && !outline.isEmpty() ? 0 : 1); } });
+        topBar.addView(list);
+        bookmarkBtn = Ui.barButton(this, Ic.BOOKMARK, Ui.TEXT);
+        bookmarkBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleBookmark(); } });
+        topBar.addView(bookmarkBtn);
+        nightBtn = Ui.barButton(this, Ic.MOON, st.pdfNight() ? Ui.ACCENT : Ui.TEXT);
+        nightBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            boolean n = !st.pdfNight();
+            st.put("pdf_night", n);
+            pdf.setNight(n);
+            ((ImageView) nightBtn.findViewWithTag("icon")).setImageDrawable(new Ic(Ic.MOON, n ? Ui.ACCENT : Ui.TEXT));
+        } });
+        topBar.addView(nightBtn);
+        View gear = Ui.barButton(this, Ic.GEAR, Ui.TEXT);
+        gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsSheet(); } });
+        topBar.addView(gear);
+        root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.VERTICAL);
+        bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF20A0E15, 0xE60A0E15}));
+        barPage = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
+        barPage.setPadding(Ui.dp(22), Ui.dp(14), Ui.dp(22), 0);
+        bottomBar.addView(barPage);
+        seek = new SeekBar(this);
+        seek.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        seek.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
+        seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x55FFFFFF));
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { pdf.goToPage(p, 0); } }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, Ui.dp(44));
+        sl.leftMargin = sl.rightMargin = Ui.dp(8);
+        bottomBar.addView(seek, sl);
+        root.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        topBar.setVisibility(View.INVISIBLE);
+        bottomBar.setVisibility(View.INVISIBLE);
+        setContentView(root);
+
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                android.graphics.Insets sys = in.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                topBar.setPadding(Ui.dp(4) + sys.left, sys.top + Ui.dp(4), Ui.dp(6) + sys.right, Ui.dp(6));
+                bottomBar.setPadding(sys.left, 0, sys.right, sys.bottom + Ui.dp(8));
+                pdf.setPads(sys.top + Ui.dp(6), sys.bottom + Ui.dp(24));
+                return in;
+            }
+        });
+        int page = 0;
+        float off = 0;
+        try {
+            if (book.pos != null && book.pos.contains(":")) {
+                String[] a = book.pos.split(":");
+                page = Integer.parseInt(a[0]);
+                off = Float.parseFloat(a[1]);
+            }
+        } catch (Exception ignored) {}
+        pdf.goToPage(page, off);
+        hideSystemBars();
+        book.opened = System.currentTimeMillis();
+        st.save();
+    }
+
+    @Override public void onBackPressed() { if (!Sheet.dismissCurrent()) super.onBackPressed(); }
+
+    void hideSystemBars() {
+        WindowInsetsController ic = Ui.insets(this);
+        if (ic == null) return;
+        ic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        ic.hide(WindowInsets.Type.systemBars());
+    }
+
+    @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f && !barsShown) hideSystemBars(); }
+
+    @Override public void onReady(int n) {
+        count = n;
+        seek.setMax(Math.max(0, n - 1));
+        onPage(pdf.currentPage(), n);
+    }
+
+    @Override public void onPage(int page, int n) {
+        String s = (page + 1) + " / " + n;
+        pill.setText(s);
+        barPage.setText("Page " + (page + 1) + " of " + n + "   ·   " + Math.round(pdf.progress() * 100) + "%");
+        seek.setProgress(page);
+        updateBookmarkIcon();
+        if (!barsShown) {
+            pill.animate().cancel();
+            pill.setAlpha(1);
+            h.removeCallbacks(hidePill);
+            h.postDelayed(hidePill, 1300);
+        }
+        h.removeCallbacks(saveLater);
+        h.postDelayed(saveLater, 1500);
+    }
+
+    @Override public void onTap() {
+        barsShown = !barsShown;
+        WindowInsetsController ic = Ui.insets(this);
+        if (barsShown) {
+            if (ic != null) ic.show(WindowInsets.Type.systemBars());
+            pill.setAlpha(0);
+            reveal(topBar, -1); reveal(bottomBar, 1);
+            onPage(pdf.currentPage(), count);
+        } else {
+            hideSystemBars();
+            conceal(topBar, -1); conceal(bottomBar, 1);
+        }
+    }
+
+    @Override public void onError() { Ui.toast(this, book.linked() ? "Couldn't open this PDF — it may have been moved or deleted" : "Couldn't open this PDF"); finish(); }
+
+    void reveal(View v, int dir) {
+        v.setVisibility(View.VISIBLE);
+        v.setAlpha(0);
+        v.setTranslationY(dir * Ui.dp(24));
+        v.animate().alpha(1).translationY(0).setDuration(300).setInterpolator(Ui.easeOut()).withEndAction(null).start();
+    }
+
+    void conceal(final View v, int dir) {
+        v.animate().alpha(0).translationY(dir * Ui.dp(24)).setDuration(200).setInterpolator(Ui.easeIn())
+                .withEndAction(new Runnable() { public void run() { v.setVisibility(View.INVISIBLE); } }).start();
+    }
+
+    void save() {
+        if (book == null || pdf == null || count == 0) return;
+        book.pos = pdf.currentPage() + ":" + pdf.pageOffset();
+        book.where = "Page " + (pdf.currentPage() + 1) + " of " + count;
+        book.progress = pdf.progress();
+        book.opened = System.currentTimeMillis();
+        st.save();
+    }
+
+    @Override protected void onPause() { super.onPause(); h.removeCallbacks(saveLater); save(); }
+
+    @Override protected void onDestroy() { super.onDestroy(); if (pdf != null) pdf.close(); }
+
+    @Override public boolean onKeyDown(int code, KeyEvent e) {
+        if (st.volumeKeys() && Sheet.current == null && count > 0 && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
+            pdf.scroller.forceFinished(true);
+            int dy = (int) (pdf.getHeight() * 0.85f) * (code == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1);
+            pdf.scroller.startScroll((int) pdf.sx, (int) pdf.sy, 0, dy, 260);
+            pdf.postInvalidateOnAnimation();
+            return true;
+        }
+        return super.onKeyDown(code, e);
+    }
+
+    @Override public boolean onKeyUp(int code, KeyEvent e) {
+        if (st.volumeKeys() && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) return true;
+        return super.onKeyUp(code, e);
+    }
+
+    // ---- bookmarks (by page) ----
+    Store.Bookmark bookmarkAt(int page) {
+        for (Store.Bookmark b : book.bookmarks) if (b.pos.startsWith(page + ":")) return b;
+        return null;
+    }
+
+    void updateBookmarkIcon() {
+        boolean on = bookmarkAt(pdf.currentPage()) != null;
+        ((ImageView) bookmarkBtn.findViewWithTag("icon")).setImageDrawable(new Ic(on ? Ic.BOOKMARK_ON : Ic.BOOKMARK, on ? Ui.ACCENT : Ui.TEXT));
+    }
+
+    void toggleBookmark() {
+        int p = pdf.currentPage();
+        Store.Bookmark b = bookmarkAt(p);
+        if (b != null) { book.bookmarks.remove(b); Ui.toast(this, "Bookmark removed"); }
+        else {
+            b = new Store.Bookmark();
+            b.pos = p + ":0";
+            b.label = "Page " + (p + 1);
+            b.progress = count == 0 ? 0 : p / (float) count;
+            b.time = System.currentTimeMillis();
+            book.bookmarks.add(b);
+            Collections.sort(book.bookmarks, new Comparator<Store.Bookmark>() {
+                public int compare(Store.Bookmark x, Store.Bookmark y) { return Float.compare(x.progress, y.progress); }
+            });
+            Ui.toast(this, "Bookmarked page " + (p + 1));
+        }
+        st.save();
+        updateBookmarkIcon();
+    }
+
+    List<PdfOutline.Item> outline;
+
+    void loadOutline() {
+        new Thread(new Runnable() { public void run() {
+            List<PdfOutline.Item> items = new ArrayList<>();
+            try (Docs.Handle hd = Docs.file(PdfActivity.this, book)) { items = PdfOutline.read(hd.file); }
+            catch (Exception ignored) {}
+            final List<PdfOutline.Item> fi = items;
+            h.post(new Runnable() { public void run() { outline = fi; } });
+        } }, "folio-outline").start();
+    }
+
+    /** Contents (the PDF's own outline) and bookmarks. */
+    void tocSheet(final int tab) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setPadding(Ui.dp(20), Ui.dp(2), Ui.dp(20), Ui.dp(12));
+        String[] names = {"Contents", "Bookmarks" + (book.bookmarks.isEmpty() ? "" : "  " + book.bookmarks.size())};
+        for (int i = 0; i < 2; i++) {
+            final int k = i;
+            TextView p = Ui.pill(this, names[i], tab == i);
+            p.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (k != tab) tocSheet(k); } });
+            LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-2, -2);
+            pl.rightMargin = Ui.dp(8);
+            tabs.addView(p, pl);
+        }
+        c.addView(tabs);
+        if (tab == 0) {
+            final List<PdfOutline.Item> items = outline == null ? new ArrayList<PdfOutline.Item>() : outline;
+            if (items.isEmpty()) {
+                TextView t = Ui.text(this, outline == null ? "Reading the table of contents…" : "This PDF has no table of contents", 14.5f, Ui.TEXT2, Ui.REG);
+                t.setGravity(Gravity.CENTER);
+                t.setPadding(Ui.dp(32), Ui.dp(20), Ui.dp(32), Ui.dp(36));
+                c.addView(t);
+            } else {
+                int cur = -1;
+                int pg = pdf.currentPage();
+                for (int i = 0; i < items.size(); i++) if (items.get(i).page >= 0 && items.get(i).page <= pg) cur = i;
+                final int current = cur;
+                ListView lv = new ListView(this);
+                lv.setDivider(null);
+                lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
+                lv.setVerticalScrollBarEnabled(false);
+                lv.setAdapter(new BaseAdapter() {
+                    public int getCount() { return items.size(); }
+                    public Object getItem(int p) { return items.get(p); }
+                    public long getItemId(int p) { return p; }
+                    public View getView(int p, View cv, ViewGroup parent) {
+                        PdfOutline.Item it = items.get(p);
+                        LinearLayout row = new LinearLayout(PdfActivity.this);
+                        row.setGravity(Gravity.CENTER_VERTICAL);
+                        int d = Math.min(it.depth, 4);
+                        row.setPadding(Ui.dp(24 + 16 * d), Ui.dp(12), Ui.dp(22), Ui.dp(12));
+                        boolean on = p == current;
+                        TextView t = Ui.text(PdfActivity.this, it.title, 15.5f, on ? Ui.ACCENT : d == 0 ? Ui.TEXT : Ui.TEXT2, on || d == 0 ? Ui.MED : Ui.REG);
+                        t.setMaxLines(2);
+                        t.setEllipsize(TextUtils.TruncateAt.END);
+                        row.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+                        if (it.page >= 0) {
+                            TextView n = Ui.text(PdfActivity.this, String.valueOf(it.page + 1), 13, Ui.TEXT3, Ui.REG);
+                            n.setPadding(Ui.dp(12), 0, 0, 0);
+                            row.addView(n);
+                        }
+                        row.setBackground(on ? Ui.glass(0, Ui.alpha(Ui.ACCENT, 0x14), 0) : Ui.ripple(null, 0));
+                        return row;
+                    }
+                });
+                lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                    public void onItemClick(AdapterView<?> a, View v, int p, long id) {
+                        int page = items.get(p).page;
+                        Sheet.dismissCurrent();
+                        if (page >= 0) pdf.goToPage(page, 0);
+                    }
+                });
+                if (current > 2) lv.setSelectionFromTop(current, Ui.dp(80));
+                c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
+            }
+        } else if (book.bookmarks.isEmpty()) {
+            TextView t = Ui.text(this, "Tap the bookmark icon to save a page", 14.5f, Ui.TEXT2, Ui.REG);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(Ui.dp(32), Ui.dp(20), Ui.dp(32), Ui.dp(36));
+            c.addView(t);
+        } else {
+            ScrollView sv = new ScrollView(this);
+            LinearLayout inner = new LinearLayout(this);
+            inner.setOrientation(LinearLayout.VERTICAL);
+            for (final Store.Bookmark b : new ArrayList<>(book.bookmarks)) {
+                inner.addView(Sheet.row(this, Ic.BOOKMARK_ON, b.label, Ui.TEXT, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        Sheet.dismissCurrent();
+                        try { pdf.goToPage(Integer.parseInt(b.pos.split(":")[0]), 0); } catch (Exception ignored) {}
+                    }
+                }));
+            }
+            sv.addView(inner);
+            c.addView(sv);
+        }
+        Sheet.show(this, root, c, pdf);
+    }
+
+    void settingsSheet() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, "PDF settings"));
+        c.addView(Sheet.toggleRow(this, "Night mode", "Dark pages with light text", st.pdfNight(), new Sheet.OnToggle() { public void toggled(boolean on) {
+            st.put("pdf_night", on);
+            pdf.setNight(on);
+            ((ImageView) nightBtn.findViewWithTag("icon")).setImageDrawable(new Ic(Ic.MOON, on ? Ui.ACCENT : Ui.TEXT));
+        } }));
+        c.addView(Sheet.toggleRow(this, "Auto-crop margins", "Trims white borders so the text is bigger", st.prefs.getBoolean("pdf_crop", false), new Sheet.OnToggle() { public void toggled(boolean on) {
+            st.put("pdf_crop", on);
+            pdf.setCrop(on);
+        } }));
+        c.addView(Sheet.label(this, "Warm tint"));
+        LinearLayout wr = new LinearLayout(this);
+        wr.setGravity(Gravity.CENTER_VERTICAL);
+        wr.setPadding(Ui.dp(24), 0, Ui.dp(22), 0);
+        ImageView sun = new ImageView(this);
+        sun.setImageDrawable(new Ic(Ic.SUN, 0xFFFFB45C));
+        wr.addView(sun, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
+        final TextView val = Ui.text(this, "", 13, Ui.TEXT2, Ui.MED);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(100);
+        sb.setProgress(st.prefs.getInt("warm", 0));
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFB45C));
+        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
+        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x40FFFFFF));
+        val.setText(sb.getProgress() == 0 ? "Off" : sb.getProgress() + "%");
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (!user) return;
+                st.put("warm", v);
+                val.setText(v == 0 ? "Off" : v + "%");
+                pdf.setWarmth(v / 100f);
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        wr.addView(sb, new LinearLayout.LayoutParams(0, Ui.dp(44), 1f));
+        wr.addView(val, new LinearLayout.LayoutParams(Ui.dp(40), -2));
+        c.addView(wr);
+        c.addView(Sheet.label(this, "Rotation"));
+        String[] rot = {"Auto", "Portrait", "Landscape"};
+        int cur = st.prefs.getInt("rotation", 0);
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            View r = Sheet.row(this, cur == i ? Ic.CHECK : 0, rot[i], cur == i ? Ui.ACCENT : Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
+                st.put("rotation", k);
+                ReaderActivity.applyRotation(PdfActivity.this, st);
+                Sheet.dismissCurrent();
+            } });
+            if (cur != i) r.setPadding(Ui.dp(60), 0, Ui.dp(22), 0);
+            c.addView(r);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, null).lightScrim();
+    }
+}

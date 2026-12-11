@@ -25,12 +25,12 @@ public class ReaderActivity extends Activity {
 
     // theme: bg, text, secondary, link, rule, codebg
     static final String[][] THEMES = {
-            {"#0B0F16", "#D5DEE8", "#7D8A9C", "#3DDCFF", "rgba(213,222,232,.14)", "rgba(255,255,255,.06)", "#161C27"},
-            {"#000000", "#C4CCD6", "#6F7A88", "#3DDCFF", "rgba(196,204,214,.14)", "rgba(255,255,255,.07)", "#121417"},
+            {"#121B2E", "#DCE4F2", "#A9B5CA", "#A8E4F2", "rgba(220,228,242,.14)", "rgba(255,255,255,.06)", "#1C2740"},
+            {"#000000", "#C4CCD6", "#7D8A9C", "#A8E4F2", "rgba(196,204,214,.14)", "rgba(255,255,255,.07)", "#121417"},
             {"#F4ECDD", "#43341F", "#86745C", "#0E7C99", "rgba(67,52,31,.16)", "rgba(67,52,31,.07)", "#FBF5EA"},
             {"#FBFBF8", "#1F242B", "#6B7480", "#0A7EA4", "rgba(31,36,43,.13)", "rgba(31,36,43,.05)", "#FFFFFF"},
     };
-    static final String[] THEME_NAMES = {"Glass", "Black", "Sepia", "Paper"};
+    static final String[] THEME_NAMES = {"Night", "Black", "Sepia", "Paper"};
     static final String[] FONTS = {
             "\"Noto Serif\", \"Source Serif 4\", Georgia, serif",
             "\"Google Sans Text\", \"Google Sans\", Roboto, \"Noto Sans\", sans-serif",
@@ -479,7 +479,7 @@ public class ReaderActivity extends Activity {
         View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         topBar.addView(back);
-        barTitle = Ui.text(this, book.title, 16, Ui.TEXT, Ui.MED);
+        barTitle = Ui.heading(this, book.title, 16);
         barTitle.setSingleLine(true);
         barTitle.setEllipsize(TextUtils.TruncateAt.END);
         barTitle.setPadding(Ui.dp(4), 0, Ui.dp(8), 0);

@@ -18,7 +18,7 @@ public class CrashActivity extends Activity {
         int pad = (int) (20 * d);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setBackgroundColor(0xFF0B0F16);
+        col.setBackgroundColor(0xFF0F1626);
         col.setFitsSystemWindows(true);
         col.setPadding(pad, pad, pad, pad);
         TextView title = new TextView(this);

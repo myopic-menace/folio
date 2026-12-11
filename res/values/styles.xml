@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="folio_bg">#07090E</color>
+    <color name="folio_bg">#0F1626</color>
     <!-- The launch screen Android shows before the first frame: Folio's own dark background with the book spines, no grey. -->
     <style name="Folio" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/folio_bg</item>

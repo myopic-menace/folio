@@ -60,7 +60,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         topBar.addView(back);
-        TextView title = Ui.text(this, book.title, 16, Ui.TEXT, Ui.MED);
+        TextView title = Ui.heading(this, book.title, 16);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setPadding(Ui.dp(4), 0, Ui.dp(8), 0);

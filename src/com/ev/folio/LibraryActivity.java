@@ -427,7 +427,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                     s.setTag("section");
                     s.setGravity(Gravity.BOTTOM);
                     s.setPadding(Ui.dp(2), Ui.dp(10), 0, Ui.dp(14));
-                    TextView l = Ui.text(LibraryActivity.this, "", 17, Ui.TEXT, Ui.MED);
+                    TextView l = Ui.heading(LibraryActivity.this, "", 17);
                     l.setSingleLine(true);
                     l.setEllipsize(TextUtils.TruncateAt.END);
                     s.addView(l, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -533,7 +533,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));
-        TextView title = Ui.text(this, "Subtitle for “" + ellip(series, 30) + "”", 19, Ui.TEXT, Ui.MED);
+        TextView title = Ui.heading(this, "Subtitle for “" + ellip(series, 30) + "”", 19);
         title.setPadding(Ui.dp(2), Ui.dp(4), 0, Ui.dp(4));
         c.addView(title);
         String auto = seriesAuthor(books);
@@ -592,7 +592,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             head.setBackground(Ui.ripple(null, 12));
             LinearLayout txt = new LinearLayout(this);
             txt.setOrientation(LinearLayout.VERTICAL);
-            TextView l = Ui.text(this, "", 17, Ui.TEXT, Ui.MED);
+            TextView l = Ui.heading(this, "", 17);
             l.setSingleLine(true);
             l.setEllipsize(TextUtils.TruncateAt.END);
             txt.addView(l);
@@ -698,8 +698,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        TextView t = Ui.text(this, "Library", 34, Ui.TEXT, Ui.LIGHT);
-        t.setLetterSpacing(-0.01f);
+        TextView t = Ui.heading(this, "Library", 32);
         titles.addView(t);
         countText = Ui.text(this, "", 13, Ui.TEXT2, Ui.REG);
         countText.setPadding(Ui.dp(2), Ui.dp(6), 0, 0);
@@ -812,7 +811,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         et.setTextSize(15);
         et.setText(value == null ? "" : value);
         et.setSelection(et.getText().length());
-        et.setBackground(Ui.glass(18, Ui.GLASS, Ui.STROKE));
+        et.setBackground(Ui.glass(8, Ui.VOID, Ui.DIVIDER));
         et.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
         et.setHighlightColor(Ui.alpha(Ui.ACCENT, 0x55));
         return et;
@@ -834,7 +833,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         card.addView(iv, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
         String key = activeKey();
         boolean emptyCollection = filtered && !searching && key != null && key.startsWith("col:");
-        TextView t = Ui.text(this, filtered ? (emptyCollection ? "This collection is empty" : "Nothing here") : syncing ? "Reading your folder…" : "Your shelf is empty", 20, Ui.TEXT, Ui.MED);
+        TextView t = Ui.heading(this, filtered ? (emptyCollection ? "This collection is empty" : "Nothing here") : syncing ? "Reading your folder…" : "Your shelf is empty", 20);
         t.setPadding(0, Ui.dp(18), 0, Ui.dp(10));
         t.setGravity(Gravity.CENTER);
         card.addView(t, new LinearLayout.LayoutParams(-2, -2));
@@ -871,7 +870,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         ptr = new FrameLayout(this);
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
         g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        g.setColor(0xF2141B27);
+        g.setColor(Ui.CARD);
         g.setStroke(Math.max(1, Ui.dp(0.8f)), Ui.alpha(Ui.ACCENT, 0x55));
         ptr.setBackground(g);
         ptr.setElevation(Ui.dp(6));
@@ -963,11 +962,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     void buildPill() {
         pill = new LinearLayout(this);
         pill.setGravity(Gravity.CENTER_VERTICAL);
+        // Discovery hero card: navy gradient, fine light edge
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xF2141B27, 0xF20F141D});
-        g.setCornerRadius(Ui.dp(24));
-        g.setStroke(Math.max(1, Ui.dp(0.8f)), Ui.alpha(Ui.ACCENT, 0x40));
-        pill.setBackground(Ui.ripple(g, 24));
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{0xFF1E2A45, 0xFF172136});
+        g.setCornerRadius(Ui.dp(16));
+        g.setStroke(Math.max(1, Ui.dp(1)), Ui.STROKE);
+        pill.setBackground(Ui.ripple(g, 16));
         pill.setElevation(Ui.dp(10));
         pill.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(12), Ui.dp(9));
         pill.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(pillBook, pill); } });
@@ -1058,10 +1058,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(Ui.dp(12), 0, Ui.dp(10), 0);
-        TextView lab = Ui.text(this, "CONTINUE", 10, Ui.ACCENT, Ui.MED);
-        lab.setLetterSpacing(0.16f);
+        TextView lab = Ui.text(this, "Continue reading", 12.5f, Ui.ACCENT, Ui.MED);
         col.addView(lab);
-        TextView t = Ui.text(this, b.title, 15, Ui.TEXT, Ui.MED);
+        TextView t = Ui.heading(this, b.title, 16);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         t.setPadding(0, Ui.dp(4), 0, 0);
@@ -1104,7 +1103,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(sw);
             p.setStrokeCap(Paint.Cap.ROUND);
-            p.setColor(0x26FFFFFF);
+            p.setColor(Ui.RAISED);
             c.drawOval(rf, p);
             p.setColor(Ui.ACCENT);
             c.drawArc(rf, -90, Math.max(4, 360 * v), false, p);
@@ -1187,7 +1186,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         View x = Ui.barButton(this, Ic.CLOSE, Ui.TEXT);
         x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { endSelection(); } });
         selTop.addView(x);
-        selCount = Ui.text(this, "", 16, Ui.TEXT, Ui.MED);
+        selCount = Ui.heading(this, "", 16);
         selCount.setPadding(Ui.dp(4), 0, 0, 0);
         selTop.addView(selCount, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView all = Ui.text(this, "Select all", 14, Ui.ACCENT, Ui.MED);
@@ -1810,7 +1809,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(Ui.dp(14), 0, 0, 0);
-        TextView t = Ui.text(this, b.title, 17, Ui.TEXT, Ui.MED);
+        TextView t = Ui.heading(this, b.title, 17);
         t.setMaxLines(2);
         t.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(t);
@@ -1895,7 +1894,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));
-        TextView title = Ui.text(this, "Edit details", 19, Ui.TEXT, Ui.MED);
+        TextView title = Ui.heading(this, "Edit details", 19);
         title.setPadding(Ui.dp(2), Ui.dp(4), 0, Ui.dp(4));
         c.addView(title);
         TextView where = Ui.text(this, epub ? "Saved into the EPUB file. You can undo it afterwards." : "Saved in Folio (this file type has no editable details).", 12.5f, Ui.TEXT3, Ui.REG);
@@ -2657,7 +2656,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         final LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));
-        TextView title = Ui.text(this, "Custom accent", 19, Ui.TEXT, Ui.MED);
+        TextView title = Ui.heading(this, "Custom accent", 19);
         title.setPadding(Ui.dp(2), Ui.dp(4), 0, Ui.dp(14));
         c.addView(title);
         final View preview = new View(this);

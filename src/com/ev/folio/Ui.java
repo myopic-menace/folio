@@ -10,32 +10,61 @@ import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 
-/** Shared look: dark glass, cyan accent (same family as Prism / Habits). */
+/** Shared look: the Discovery look (night navy, solid cards with a fine edge, aqua accent), shared with Prism and Habits. */
 public final class Ui {
-    public static final int BG = 0xFF07090E;
+    public static final int BG = 0xFF0F1626;
+    /** Discovery surfaces: void (fields, unselected chips), card, raised (selected), divider (outlines). */
+    public static final int VOID = 0xFF0B1220, CARD = 0xFF262E45, TILE = 0xFF1A2540, RAISED = 0xFF364564, DIVIDER = 0xFF43546B;
+    /** Status colours, used only to say how something stands. */
+    public static final int GREEN = 0xFF5EDB8C, AMBER = 0xFFF2D3A0;
     /** Accent is a runtime setting (same choices as Habits); init() loads it. */
-    public static int ACCENT = 0xFF3DDCFF;
-    public static int ACCENT_DIM = 0x333DDCFF;
+    public static int ACCENT = 0xFFA8E4F2;
+    public static int ACCENT_DIM = 0x33A8E4F2;
     /** Text / icon colour that reads well on top of the accent (dark for light accents, white for dark ones). */
-    public static int ON_ACCENT = 0xFF07090E;
+    public static int ON_ACCENT = 0xFF0F1626;
     /** Second / third background glow colors that go with the accent. */
-    public static int ORB2 = 0xFF7B5CFF, ORB3 = 0xFF3DDCFF;
+    public static int ORB2 = 0xFFB3A4E8, ORB3 = 0xFF86DCCB;
     public static String accentKey = "cyan";
     public static final String[] ACCENTS = {"cyan", "violet", "coral", "mint", "mono", "you"};   // + "custom" (colour picker)
-    public static final String[] ACCENT_NAMES = {"Cyan", "Violet", "Coral", "Mint", "Mono", "You"};
-    public static final int TEXT = 0xFFEAF2FA;
-    public static final int TEXT2 = 0xFF8C99AD;
-    public static final int TEXT3 = 0xFF5B677A;
-    public static final int GLASS = 0x12FFFFFF;
-    public static final int GLASS_HI = 0x22FFFFFF;
-    public static final int STROKE = 0x1CFFFFFF;
-    public static final int PANEL = 0xF0101520;
-    public static final int BAR = 0xE00C1018;
-    public static final int DANGER = 0xFFFF6B7A;
+    public static final String[] ACCENT_NAMES = {"Aqua", "Violet", "Coral", "Mint", "Mono", "You"};
+    public static final int TEXT = 0xFFF0F4FA;
+    public static final int TEXT2 = 0xFFA9B5CA;
+    public static final int TEXT3 = 0xFF7C8AA3;
+    /** Kept names from the glass look; they now hold the Discovery solid surfaces. */
+    public static final int GLASS = TILE;
+    public static final int GLASS_HI = RAISED;
+    public static final int STROKE = 0x1FFFFFFF;
+    public static final int PANEL = 0xFA172136;
+    public static final int BAR = 0xD10B1220;
+    public static final int DANGER = 0xFFFFA09A;
 
     public static final Typeface REG = Typeface.create("sans-serif", Typeface.NORMAL);
     public static final Typeface MED = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     public static final Typeface LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL);
+    /** Headings. The phone's own font, medium and tightly spaced; switch this one line to use a bundled face instead. */
+    public static final Typeface DISPLAY = MED;
+    public static final float DISPLAY_SPACING = -0.02f;
+
+    /** A heading in the display face. */
+    public static TextView heading(Context c, CharSequence s, float sp) {
+        TextView t = text(c, s, sp, TEXT, DISPLAY);
+        t.setLetterSpacing(DISPLAY_SPACING);
+        return t;
+    }
+
+    /** The one main action on a screen: an aqua pill with dark text. */
+    public static TextView primary(Context c, String s) {
+        TextView t = text(c, s, 14.5f, ON_ACCENT, MED);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(18), dp(10), dp(18), dp(10));
+        t.setBackground(ripple(glass(999, ACCENT, 0), 999));
+        t.setClickable(true);
+        pressable(t);
+        return t;
+    }
+
+    /** A Discovery card: solid navy, fine light edge, 16dp corners. */
+    public static GradientDrawable card() { return glass(16, CARD, STROKE); }
 
     static float density = 3f;
 
@@ -60,7 +89,7 @@ public final class Ui {
                 ORB3 = Color.HSVToColor(new float[]{(hsv[0] + 310) % 360, Math.max(0.35f, hsv[1]), Math.max(0.7f, hsv[2])});
                 break;
             }
-            default: ORB2 = 0xFF7B5CFF; ORB3 = 0xFF3DDCFF; break;
+            default: ORB2 = 0xFFB3A4E8; ORB3 = 0xFF86DCCB; break;
         }
     }
 
@@ -72,7 +101,7 @@ public final class Ui {
             case "mono": return 0xFFE4E9F2;
             case "you": return Build.VERSION.SDK_INT >= 31 ? c.getColor(android.R.color.system_accent1_200) : 0xFF3DDCFF;
             case "custom": return 0xFF000000 | c.getSharedPreferences("folio", Context.MODE_PRIVATE).getInt("accent_custom", 0xFF3DDCFF);
-            default: return 0xFF3DDCFF;
+            default: return 0xFFA8E4F2;   // "cyan" key kept so saved choices still load; it is Discovery aqua now
         }
     }
 
@@ -86,7 +115,7 @@ public final class Ui {
     static float ch(int v) { float x = v / 255f; return x <= 0.03928f ? x / 12.92f : (float) Math.pow((x + 0.055f) / 1.055f, 2.4f); }
 
     /** Dark ink on light colours, white on dark ones. */
-    public static int onColor(int c) { return luminance(c) > 0.33f ? 0xFF07090E : 0xFFFFFFFF; }
+    public static int onColor(int c) { return luminance(c) > 0.33f ? 0xFF0F1626 : 0xFFFFFFFF; }
 
     /** Lift a colour toward white until it reads on the near-black background. */
     public static int readableOnDark(int c) {
@@ -171,8 +200,9 @@ public final class Ui {
         FrameLayout f = new FrameLayout(c);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
-        g.setColor(fill);
-        g.setStroke(Math.max(1, dp(0.8f)), STROKE);
+        boolean solid = fill == ACCENT;
+        g.setColor(solid ? fill : 0x00000000);
+        if (!solid) g.setStroke(Math.max(1, dp(1)), DIVIDER);
         f.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30FFFFFF), g, null));
         ImageView iv = new ImageView(c);
         iv.setImageDrawable(new Ic(icon, iconColor));
@@ -199,7 +229,7 @@ public final class Ui {
     }
 
     public static TextView pill(Context c, String s, boolean on) {
-        TextView t = text(c, s, 13.5f, on ? ACCENT : TEXT2, MED);
+        TextView t = text(c, s, 13.5f, on ? TEXT : 0xFFCAD4E5, MED);
         t.setPadding(dp(14), dp(8), dp(14), dp(8));
         t.setGravity(Gravity.CENTER);
         stylePill(t, on);
@@ -207,8 +237,9 @@ public final class Ui {
     }
 
     public static void stylePill(TextView t, boolean on) {
-        t.setTextColor(on ? ACCENT : TEXT2);
-        t.setBackground(ripple(glass(18, on ? ACCENT_DIM : GLASS, on ? alpha(ACCENT, 0x55) : STROKE), 18));
+        // Discovery "pick": raised with an aqua edge when chosen, void with a divider edge when not
+        t.setTextColor(on ? TEXT : 0xFFCAD4E5);
+        t.setBackground(ripple(glass(999, on ? RAISED : VOID, on ? ACCENT : DIVIDER), 999));
     }
 
     public static void edgeToEdge(Activity a) {
@@ -238,24 +269,35 @@ public final class Ui {
 
     public static void toast(Context c, String s) { Toast.makeText(c, s, Toast.LENGTH_SHORT).show(); }
 
-    /** Near-black with soft cyan + violet glows, like Prism's wallpaper layer. */
+    /** Night sky: darkest at the top, a soft navy glow top-right and a few faint stars (Discovery's installer sky). */
     public static class BgDrawable extends Drawable {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         int lw, lh;
-        RadialGradient g1, g2, g3;
+        LinearGradient sky;
+        RadialGradient glow;
+        float[] stars;
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
-            c.drawColor(BG);
             if (b.width() != lw || b.height() != lh) {
                 lw = b.width(); lh = b.height();
-                float m = Math.max(lw, lh);
-                g1 = new RadialGradient(lw * .15f, lh * .02f, m * .55f, alpha(ACCENT, 0x2A), alpha(ACCENT, 0), Shader.TileMode.CLAMP);
-                g2 = new RadialGradient(lw * 1.0f, lh * .45f, m * .5f, alpha(ORB2, 0x1C), alpha(ORB2, 0), Shader.TileMode.CLAMP);
-                g3 = new RadialGradient(lw * .2f, lh * 1.0f, m * .5f, alpha(ORB3, 0x14), alpha(ORB3, 0), Shader.TileMode.CLAMP);
+                sky = new LinearGradient(0, 0, 0, lh, new int[]{0xFF0B1220, 0xFF0F1626, 0xFF151D33}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
+                glow = new RadialGradient(lw * .9f, 0, Math.max(lw, lh) * .55f, 0xA022305A, 0x0022305A, Shader.TileMode.CLAMP);
+                stars = new float[40 * 3];
+                long seed = 7;
+                for (int i = 0; i < 40; i++) {
+                    seed = seed * 16807 % 2147483647; stars[i * 3] = lw * (seed / 2147483647f);
+                    seed = seed * 16807 % 2147483647; stars[i * 3 + 1] = lh * 0.3f * (seed / 2147483647f);
+                    seed = seed * 16807 % 2147483647; stars[i * 3 + 2] = seed / 2147483647f;
+                }
             }
-            p.setShader(g1); c.drawRect(b, p);
-            p.setShader(g2); c.drawRect(b, p);
-            p.setShader(g3); c.drawRect(b, p);
+            p.setShader(sky); c.drawRect(b, p);
+            p.setShader(glow); c.drawRect(b, p);
+            p.setShader(null);
+            for (int i = 0; i < 40; i++) {
+                float k = stars[i * 3 + 2];
+                p.setColor(alpha(0xFFD3EFF7, (int) (40 + 110 * k)));
+                c.drawCircle(stars[i * 3], stars[i * 3 + 1], dp(0.4f + 0.8f * k), p);
+            }
         }
         @Override public void setAlpha(int a) {}
         @Override public void setColorFilter(ColorFilter cf) {}

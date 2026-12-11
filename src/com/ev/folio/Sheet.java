@@ -45,7 +45,7 @@ public class Sheet {
         scrim.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismiss(); } });
         panel = new DragPanel();
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Ui.glassTop(28, Ui.PANEL, Ui.STROKE));
+        panel.setBackground(Ui.glassTop(24, Ui.PANEL, Ui.STROKE));
         panel.setClickable(true);
         int navBottom = 0;
         WindowInsets wi = host.getRootWindowInsets();
@@ -269,13 +269,20 @@ public class Sheet {
         }
         @Override protected void onDraw(android.graphics.Canvas c) {
             float w = getWidth(), h = getHeight(), r = h / 2;
-            int off = 0x26FFFFFF;
-            int track = blend(off, Ui.alpha(Ui.ACCENT, 0xCC), pos);
+            // Discovery switch: void with a divider edge when off, solid aqua when on
+            int track = blend(Ui.VOID, Ui.ACCENT, pos);
+            p.setStyle(android.graphics.Paint.Style.FILL);
             p.setColor(track);
             c.drawRoundRect(0, 0, w, h, r, r, p);
+            float sw = Math.max(1, Ui.dp(1));
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeWidth(sw);
+            p.setColor(blend(Ui.DIVIDER, Ui.ACCENT, pos));
+            c.drawRoundRect(sw / 2, sw / 2, w - sw / 2, h - sw / 2, r - sw / 2, r - sw / 2, p);
+            p.setStyle(android.graphics.Paint.Style.FILL);
             float knobR = r - Ui.dp(3);
             float x = r + (w - 2 * r) * pos;
-            p.setColor(blend(0xFFB8C2D0, Ui.ON_ACCENT, pos));
+            p.setColor(blend(0xFFA9B5CA, Ui.ON_ACCENT, pos));
             c.drawCircle(x, r, knobR, p);
         }
         static int blend(int a, int b, float t) {
@@ -287,7 +294,7 @@ public class Sheet {
 
     // ---------- shared row builders ----------
     public static TextView title(Activity a, String s) {
-        TextView t = Ui.text(a, s, 19, Ui.TEXT, Ui.MED);
+        TextView t = Ui.heading(a, s, 20);
         t.setPadding(Ui.dp(22), Ui.dp(4), Ui.dp(22), Ui.dp(12));
         return t;
     }

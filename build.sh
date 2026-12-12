@@ -38,5 +38,9 @@ $T/bt/linux-x86/bin/zipalign -f -p 4 build/unsigned.apk build/aligned.apk
 mkdir -p out
 java -cp $T/apksig-out:$T/tools Sign ${KEY:-$T/folio.p12} "${KEY_PASS:?set KEY_PASS to the keystore password}" folio build/aligned.apk out/Folio-$VN.apk 2>&1 | grep -v JAVA_TOOL || true
 java -cp $T/apksig-out:$T/tools Sign verify out/Folio-$VN.apk 2>&1 | grep -v JAVA_TOOL || true
+# Signing key guard: the APK must be signed by the key pinned in signing-cert.sha256, or it
+# will not install as an update. Never make a new key to get past this; restore the existing one.
+python3 -I tools/apk-cert.py "out/Folio-$VN.apk" --expect "$(tr -d ' \n' < signing-cert.sha256)" >/dev/null || { rm -f "out/Folio-$VN.apk"; echo "✗ Wrong signing key: restore the original key, do not create a new one." >&2; exit 1; }
+echo "▸ Signer matches signing-cert.sha256"
 $T/bt/linux-x86/bin/zipalign -c -p 4 out/Folio-$VN.apk && echo "aligned ok"
 ls -l out/Folio-$VN.apk

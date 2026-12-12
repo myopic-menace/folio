@@ -18,6 +18,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Refuse APKs not signed with this app's key
+        # signing-cert.sha256 pins the one certificate every release must carry. An APK signed
+        # with any other key can't update the installed app, so it must never be published.
+        run: |
+          shopt -s nullglob
+          EXPECT=$(tr -d ' \n' < signing-cert.sha256)
+          for APK in releases/*.apk; do
+            python3 -I tools/apk-cert.py "$APK" --expect "$EXPECT"
+          done
       - name: Create a release for each new APK
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,101 @@
+name: Build and sign release
+
+# Builds the version set in AndroidManifest.xml (versionCode / versionName), signs it with Folio's own key,
+# commits releases/Folio-<version>.apk to main (removing the previous APK) and starts
+# "Publish release", which re-checks the signer and creates GitHub Release v<version> for Obtainium.
+#
+# To release: bump android:versionCode and android:versionName in AndroidManifest.xml, add releases/notes-<version>.md,
+# push to main, then run this workflow (Actions > Build and sign release > Run workflow).
+#
+# The key comes from two repository secrets (Settings > Secrets and variables > Actions):
+#   FOLIO_KEYSTORE_B64       Folio's keystore (PKCS12), base64-encoded
+#   FOLIO_KEYSTORE_PASSWORD  its password (store and key, alias "folio")
+# Never replace them with a new key: build.sh refuses any key whose certificate
+# doesn't match signing-cert.sha256, and so does the publish workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only test: build and sign, but commit and publish nothing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: folio-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.dry_run && github.sha || 'main' }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Read version
+        id: v
+        run: |
+          V=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml); C=$(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' AndroidManifest.xml); echo "code=$C" >> "$GITHUB_OUTPUT"
+          [ -n "$V" ] || { echo "::error::could not read the version"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Building Folio $V"
+          if [ "${{ inputs.dry_run }}" != "true" ] && gh release view "v$V" >/dev/null 2>&1; then
+            echo "::error::v$V is already released. Bump the version first (AndroidManifest.xml (versionCode / versionName))."; exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Set up the toolchain (before the key is on the runner)
+        run: TC="$RUNNER_TEMP/tc" tools/toolchain.sh
+
+      - name: Restore Folio's signing key from secrets
+        env:
+          KEY_B64: ${{ secrets.FOLIO_KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.FOLIO_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEY_B64" ] && [ -n "$KEY_PASS" ] || {
+            echo "::error::Secrets FOLIO_KEYSTORE_B64 and FOLIO_KEYSTORE_PASSWORD are not set. Add the saved key; never make a new one."; exit 1; }
+          umask 077
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s' "$KEY_B64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/keys/folio.p12"
+          printf '%s' "$KEY_PASS" | tr -d '\r\n' > "$RUNNER_TEMP/keys/pass.txt"
+
+      - name: Test, build and sign (build.sh refuses any key but Folio's)
+        run: TC="$RUNNER_TEMP/tc" KEY="$RUNNER_TEMP/keys/folio.p12" KEY_PASS="$(cat "$RUNNER_TEMP/keys/pass.txt")" VC=${{ steps.v.outputs.code }} VN=${{ steps.v.outputs.version }} ./build.sh
+
+      - name: Remove the key from the runner
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+
+      - name: Check the signer again and stage the APK
+        env:
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          python3 -I tools/apk-cert.py "out/Folio-$V.apk" --expect "$(tr -d ' \n' < signing-cert.sha256)"
+          git rm -q --ignore-unmatch releases/*.apk
+          cp "out/Folio-$V.apk" "releases/Folio-$V.apk"
+          ls -l releases/
+
+      - name: Commit the APK and publish
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git add -A releases/
+          git commit -m "Release Folio $V (built and signed by GitHub Actions)"
+          git push origin HEAD:main
+          # Pushes made with the workflow token don't start other workflows, so start publishing directly.
+          gh workflow run release.yml --ref main
+          echo "Started Publish release for v$V"
+

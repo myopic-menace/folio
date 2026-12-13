@@ -31,7 +31,8 @@ public class PdfView extends View {
     int padTop, padBottom;
     float gap;
     boolean night;
-    int curPage = -1;
+    volatile int curPage = -1;
+    volatile int visibleFirst, visibleLast;
     int pendingPage = -1;
     float pendingOff;
     final Set<String> queued = Collections.synchronizedSet(new HashSet<String>());
@@ -96,11 +97,13 @@ public class PdfView extends View {
             final int n = renderer.getPageCount();
             final float[] w = new float[n], h = new float[n];
             for (int i = 0; i < n; i++) {
+                if (closed) return;
                 PdfRenderer.Page p = renderer.openPage(i);
                 w[i] = p.getWidth(); h[i] = p.getHeight();
                 p.close();
             }
             main.post(new Runnable() { public void run() {
+                if (closed) return;
                 pw = w; ph = h; count = n;
                 relayout();
                 listener.onReady(n);
@@ -108,7 +111,7 @@ public class PdfView extends View {
             } });
         } catch (Exception e) {
             e.printStackTrace();
-            main.post(new Runnable() { public void run() { listener.onError(); } });
+            main.post(new Runnable() { public void run() { if (!closed) listener.onError(); } });
         }
     }
 
@@ -350,14 +353,18 @@ public class PdfView extends View {
     }
 
     void requestVisible() {
-        if (tops == null || renderer == null) return;
+        if (closed || tops == null || renderer == null || getWidth() <= 0 || count == 0) return;
         float top = sy / zoom, bottom = (sy + getHeight()) / zoom;
-        int first = Math.max(0, pageAt(top) - 1);
-        int want = tierWidth();
-        int base = getWidth();
-        for (int i = first; i < count && tops[i] < bottom + getHeight(); i++) {
-            request(i, base);           // quick low-res first
-            if (want != base && tops[i] < bottom && tops[i] + hs[i] > top) request(i, want);
+        int first = pageAt(top), last = pageAt(bottom);
+        visibleFirst = first; visibleLast = last;
+        int want = tierWidth(), base = getWidth();
+        for (int i = first; i <= last; i++) request(i, base);
+        if (want != base && scroller.isFinished() && !scaling)
+            for (int i = first; i <= last; i++) request(i, want);
+        android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        if (pm == null || !pm.isPowerSaveMode()) {
+            if (last + 1 < count) request(last + 1, base);
+            if (first > 0) request(first - 1, base);
         }
     }
 
@@ -367,7 +374,7 @@ public class PdfView extends View {
         worker.execute(new Runnable() { public void run() {
             try {
                 if (closed) return;
-                if (Math.abs(page - curPage) > 3) return;
+                if (page < visibleFirst - 1 || page > visibleLast + 1) return;
                 final float l = cl, t = ct, r = cr, b = cb;
                 float pwc = pw[page] * (r - l), phc = ph[page] * (b - t);
                 int h = Math.round(width * phc / pwc);
@@ -390,7 +397,8 @@ public class PdfView extends View {
                 p.render(bm, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                 p.close();
                 main.post(new Runnable() { public void run() {
-                    if (l == cl && t == ct && r == cr && b == cb) { cache.put(key, bm); invalidate(); }
+                    if (!closed && l == cl && t == ct && r == cr && b == cb) { cache.put(key, bm); invalidate(); }
+                    else bm.recycle();
                 } });
             } catch (Throwable t) {
                 t.printStackTrace();

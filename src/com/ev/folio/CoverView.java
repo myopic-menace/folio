@@ -30,6 +30,7 @@ public class CoverView extends View {
     Store.Book book;
     String key;
     Bitmap bmp;
+    java.util.concurrent.Future<?> pending;
     float radius;
     boolean showProgress = true;
     /** Multi-select state: selecting = check circles shown; selected = this one is ticked. */
@@ -59,21 +60,30 @@ public class CoverView extends View {
 
     public void setBook(final Store.Book b) {
         book = b;
-        bmp = null;
         final String path = b.cover;
         // keyed by the file's timestamp too, so a re-extracted cover at the same path isn't served stale from cache
-        key = path == null ? null : path + "@" + new java.io.File(path).lastModified();
+        String next = path == null ? null : path + "@" + new java.io.File(path).lastModified();
+        if (next != null && next.equals(key) && (bmp != null || (pending != null && !pending.isDone()))) { invalidate(); return; }
+        if (pending != null) pending.cancel(false);
+        bmp = null; key = next;
         if (key != null) {
             Bitmap cached = CACHE.get(key);
             if (cached != null) bmp = cached;
             else {
                 final String k = key;
-                IO.execute(new Runnable() {
+                pending = IO.submit(new Runnable() {
                     public void run() {
                         BitmapFactory.Options o = new BitmapFactory.Options();
+                        o.inJustDecodeBounds = true;
+                        BitmapFactory.decodeFile(path, o);
+                        int sample = 1;
+                        while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= 1024) sample *= 2;
+                        o.inJustDecodeBounds = false; o.inSampleSize = sample;
                         o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                        final Bitmap bm = BitmapFactory.decodeFile(path, o);
+                        Bitmap existing = CACHE.get(k);
+                        final Bitmap bm = existing != null ? existing : BitmapFactory.decodeFile(path, o);
                         if (bm == null) return;
+                        blurOf(k, bm);
                         CACHE.put(k, bm);
                         MAIN.post(new Runnable() {
                             public void run() { if (k.equals(key)) { bmp = bm; invalidate(); } }
@@ -83,6 +93,15 @@ public class CoverView extends View {
             }
         }
         invalidate();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (pending != null) { pending.cancel(false); pending = null; }
+        super.onDetachedFromWindow();
+    }
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (book != null && bmp == null) setBook(book);
     }
 
     /** Draws the cover image into the slot according to FIT. */

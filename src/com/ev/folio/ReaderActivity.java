@@ -134,8 +134,7 @@ public class ReaderActivity extends Activity {
             return;
         }
         buildUi();
-        book.opened = System.currentTimeMillis();
-        st.save();
+        st.saveReading(book, book.pos, book.where, book.progress, true, false);
         if (office) loadOffice();
         else restorePosition();
     }
@@ -680,12 +679,13 @@ public class ReaderActivity extends Activity {
 
     void updateFooter() {
         if (sections.isEmpty()) return;
-        footLeft.setText(placeTitle());
+        String left = placeTitle();
+        if (!TextUtils.equals(footLeft.getText(), left)) footLeft.setText(left);
         int pct = Math.round(globalProgress() * 100);
         String right = deck && pages > 0 ? (page + 1) + " / " + pages
                 : paged() && pages > 1 && sections.size() == 1 ? (page + 1) + " / " + pages + "  ·  " + pct + "%" : pct + "%";
         if (st.prefs.getBoolean("clock", false)) right = clockText() + "     " + right;
-        footRight.setText(right);
+        if (!TextUtils.equals(footRight.getText(), right)) footRight.setText(right);
     }
 
     // ---------------- navigation ----------------
@@ -767,27 +767,24 @@ public class ReaderActivity extends Activity {
         else openSection(idx, f, null);
     }
 
-    void savePos() {
+    void savePos() { savePos(false); }
+    void savePos(boolean durable) {
         if (book == null || sections.isEmpty()) return;
-        book.pos = section + ":" + secFrac;
         String w = placeTitle();
-        book.where = w != null && !w.equals(book.title) ? w : "";
-        float g = globalProgress();
-        book.progress = g;
-        if (g >= 0.999f && section == sections.size() - 1) book.finished = book.finished || false;
-        book.opened = System.currentTimeMillis();
-        st.save();
+        st.saveReading(book, section + ":" + secFrac, w != null && !w.equals(book.title) ? w : "", globalProgress(), false, durable);
     }
 
     @Override protected void onPause() {
         super.onPause();
         h.removeCallbacks(saveLater);
-        savePos();
+        savePos(true);
+        if (web != null) web.onPause();
         if (tick != null) { try { unregisterReceiver(tick); } catch (Exception ignored) {} tick = null; }
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (web != null) web.onResume();
         updateTick();
         if (footRight != null) updateFooter();
     }
@@ -859,7 +856,7 @@ public class ReaderActivity extends Activity {
                 updateFooter();
                 if (barsShown) updateBars();
                 h.removeCallbacks(saveLater);
-                h.postDelayed(saveLater, 1200);
+                h.postDelayed(saveLater, 3000);
             } });
         }
         @JavascriptInterface public void next() { h.post(new Runnable() { public void run() { ReaderActivity.this.next(); } }); }

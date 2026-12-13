@@ -41,24 +41,26 @@ public final class Sync {
     /** The screen that wants updates right now (set in onResume, cleared in onPause). */
     static volatile Listener listener;
     public static void setListener(Listener l) { listener = l; }
-    static volatile long lastRun;
+    static volatile long lastRun, lastElapsed;
     static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public static boolean isRunning() { return running.get(); }
     public static long lastRun() { return lastRun; }
 
-    /** Starts a background scan. Unless forced, skips if one ran in the last 20 seconds. */
+    /** Starts a background scan. Unless forced, skips if one ran in the last five minutes (longer in battery saver). */
     public static boolean start(final Context ctx, boolean force) {
         final Context c = ctx.getApplicationContext();
         if (Store.get(c).folders().isEmpty() && !needsMigration(Store.get(c))) return false;
-        if (!force && System.currentTimeMillis() - lastRun < 20000) return false;
+        android.os.PowerManager pm = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        long interval = pm != null && pm.isPowerSaveMode() ? 30 * 60000L : 5 * 60000L;
+        if (!force && android.os.SystemClock.elapsedRealtime() - lastElapsed < interval && lastElapsed != 0) return false;
         if (!running.compareAndSet(false, true)) return false;
         new Thread(new Runnable() {
             public void run() {
                 Result r;
-                try { r = scan(c); }
+                try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r = scan(c); }
                 catch (Throwable t) { t.printStackTrace(); r = new Result(); }
-                finally { lastRun = System.currentTimeMillis(); running.set(false); }
+                finally { lastRun = System.currentTimeMillis(); lastElapsed = android.os.SystemClock.elapsedRealtime(); running.set(false); }
                 final Result fr = r;
                 MAIN.post(new Runnable() { public void run() { Listener l = listener; if (l != null) l.onDone(fr); } });
             }
@@ -96,9 +98,11 @@ public final class Sync {
         List<Store.Book> redescribe = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         synchronized (st) {
+            Map<String, Store.Book> byUri = new HashMap<>();
+            for (Store.Book b : st.books) if (b.uri != null) byUri.put(b.uri, b);
             for (Entry e : all) {
                 if (!seen.add(e.uri)) continue;
-                Store.Book b = st.byUri(e.uri);
+                Store.Book b = byUri.get(e.uri);
                 if (b != null) {
                     if (b.missing) { b.missing = false; r.changed = true; }
                     if (!eq(b.sub, e.sub)) { b.sub = e.sub; r.changed = true; }
@@ -114,6 +118,7 @@ public final class Sync {
                 Store.Book moved = null;
                 for (Store.Book x : st.books) if (x.linked() && x.missing && x.size == e.size && e.name.equals(x.srcName)) { moved = x; break; }
                 if (moved != null) {
+                    byUri.remove(moved.uri); byUri.put(e.uri, moved);
                     moved.uri = e.uri; moved.folder = e.folder; moved.missing = false; moved.mtime = e.mtime; moved.sub = e.sub;
                     r.reattached++; r.changed = true;
                     continue;
@@ -127,6 +132,7 @@ public final class Sync {
                         r.freed += cf.length();
                         cf.delete();
                     }
+                    byUri.put(e.uri, copy);
                     copy.file = null; copy.uri = e.uri; copy.folder = e.folder; copy.mtime = e.mtime; copy.missing = false; copy.sub = e.sub;
                     r.merged++; r.changed = true;
                     continue;

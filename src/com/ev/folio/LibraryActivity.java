@@ -33,6 +33,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     Adapter adapter;
     String filterKey;
     String query = "";
+    final Runnable searchRefresh = new Runnable() { public void run() {
+        if (!searching || isFinishing() || isDestroyed()) return;
+        List<Store.Book> found = visible();
+        if (found.equals(adapter.items)) return;
+        adapter.items = found; adapter.buildRows(); adapter.notifyDataSetChanged();
+    } };
     boolean searching;
     EditText searchField;
     int insetTop, insetBottom, insetLeft, insetRight;
@@ -145,7 +151,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         Backup.maybeAuto(this);
     }
 
-    @Override protected void onPause() { super.onPause(); if (Sync.listener == this) Sync.setListener(null); }
+    @Override protected void onPause() { super.onPause(); h.removeCallbacks(searchRefresh); if (Sync.listener == this) Sync.setListener(null); }
 
     @Override protected void onStop() { super.onStop(); if (!pendingRemove.isEmpty()) { h.removeCallbacks(commitRemove); commitRemoval(); } }
 
@@ -730,11 +736,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 public void onTextChanged(CharSequence s, int a, int b, int c) {}
                 public void afterTextChanged(Editable s) {
                     query = s.toString();
-                    adapter.items = visible();
-                    adapter.buildRows();
-                    adapter.notifyDataSetChanged();
-                    // the list re-lays out its rows on every change; make sure the box keeps the cursor
-                    list.post(new Runnable() { public void run() { if (searching && !et.hasFocus()) et.requestFocus(); } });
+                    h.removeCallbacks(searchRefresh);
+                    h.postDelayed(searchRefresh, 100);
                 }
             });
             // tells the list to keep this exact row (and its focus) instead of recycling it when results change
@@ -1293,6 +1296,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             }
         }
         if (!searching) {
+            h.removeCallbacks(searchRefresh);
             query = "";
             hideKeyboard();
         }

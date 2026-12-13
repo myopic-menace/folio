@@ -8,7 +8,7 @@ Layout: `src/com/ev/folio/` (`LibraryActivity`, `ReaderActivity`, `Store`, `Sync
 
 ## Build
 
-`tools/setup-toolchain.sh` (GitHub and PyPI only), restore the key to `$T/folio.p12`, then `KEY_PASS=... VC=18 VN=1.8.3 ./build.sh` (output in `out/`). No lambdas or method references (dx).
+`tools/setup-toolchain.sh` (GitHub and PyPI only), restore the key to `$T/folio.p12`, then `KEY_PASS=... VC=20 VN=2.1 ./build.sh` (output in `out/`). Sign only with the saved Folio key (certificate pinned in `signing-cert.sha256`); never create a new key, and if the saved one can't be found, stop and ask. No lambdas or method references (dx).
 
 ## Signing key
 

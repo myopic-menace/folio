@@ -962,12 +962,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     void buildPill() {
         pill = new LinearLayout(this);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        // Discovery hero card: navy gradient, fine light edge
-        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{0xFF1E2A45, 0xFF172136});
-        g.setCornerRadius(Ui.dp(16));
-        g.setStroke(Math.max(1, Ui.dp(1)), Ui.STROKE);
-        pill.setBackground(Ui.ripple(g, 16));
+        // Frostline: the Continue card is the one frosted thing on the library screen
+        pill.setBackground(Ui.ripple(Ui.frost(20), 20));
         pill.setElevation(Ui.dp(10));
         pill.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(12), Ui.dp(9));
         pill.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(pillBook, pill); } });
@@ -1058,7 +1054,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(Ui.dp(12), 0, Ui.dp(10), 0);
-        TextView lab = Ui.text(this, "Continue reading", 12.5f, Ui.ACCENT, Ui.MED);
+        TextView lab = Ui.text(this, "CONTINUE READING", 11f, Ui.ACCENT, Ui.MONO);
+        lab.setLetterSpacing(0.14f);
         col.addView(lab);
         TextView t = Ui.heading(this, b.title, 16);
         t.setSingleLine(true);
@@ -1180,7 +1177,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     void buildSelectionBars() {
         selTop = new LinearLayout(this);
         selTop.setGravity(Gravity.CENTER_VERTICAL);
-        selTop.setBackground(Ui.glass(24, 0xF2121925, Ui.alpha(Ui.ACCENT, 0x40)));
+        selTop.setBackground(Ui.frost(24));
         selTop.setElevation(Ui.dp(14));
         selTop.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), Ui.dp(4));
         View x = Ui.barButton(this, Ic.CLOSE, Ui.TEXT);
@@ -1206,7 +1203,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
         selBottom = new LinearLayout(this);
         selBottom.setGravity(Gravity.CENTER_VERTICAL);
-        selBottom.setBackground(Ui.glass(26, 0xF2121925, Ui.alpha(Ui.ACCENT, 0x40)));
+        selBottom.setBackground(Ui.frost(26));
         selBottom.setElevation(Ui.dp(14));
         selBottom.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
         FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
@@ -2996,7 +2993,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         hideUndo();
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackground(Ui.glass(22, 0xF2182030, Ui.STROKE));
+        bar.setBackground(Ui.frost(22));
         bar.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(6), Ui.dp(6));
         bar.setElevation(Ui.dp(12));
         TextView t = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);
@@ -3037,7 +3034,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         hideFileUndo.run();
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackground(Ui.glass(22, 0xF2182030, Ui.STROKE));
+        bar.setBackground(Ui.frost(22));
         bar.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(6), Ui.dp(6));
         bar.setElevation(Ui.dp(12));
         TextView t = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);

@@ -13,8 +13,8 @@ import android.widget.*;
 /** Shared look: the Discovery look (night navy, solid cards with a fine edge, aqua accent), shared with Prism and Habits. */
 public final class Ui {
     public static final int BG = 0xFF0F1626;
-    /** Discovery surfaces: void (fields, unselected chips), card, raised (selected), divider (outlines). */
-    public static final int VOID = 0xFF0B1220, CARD = 0xFF262E45, TILE = 0xFF1A2540, RAISED = 0xFF364564, DIVIDER = 0xFF43546B;
+    /** Frostline surfaces: sunken (fields, unselected chips), solid card, tile, selected slate, and the 1px ice edge used for outlines. */
+    public static final int VOID = 0xFF172136, CARD = 0xFF1F2B42, TILE = 0xFF1F2B42, RAISED = 0xFF37485C, DIVIDER = 0x29D3EFF7;
     /** Status colours, used only to say how something stands. */
     public static final int GREEN = 0xFF5EDB8C, AMBER = 0xFFF2D3A0;
     /** Accent is a runtime setting (same choices as Habits); init() loads it. */
@@ -28,19 +28,21 @@ public final class Ui {
     public static final String[] ACCENTS = {"cyan", "violet", "coral", "mint", "mono", "you"};   // + "custom" (colour picker)
     public static final String[] ACCENT_NAMES = {"Aqua", "Violet", "Coral", "Mint", "Mono", "You"};
     public static final int TEXT = 0xFFF0F4FA;
-    public static final int TEXT2 = 0xFFA9B5CA;
-    public static final int TEXT3 = 0xFF7C8AA3;
-    /** Kept names from the glass look; they now hold the Discovery solid surfaces. */
+    public static final int TEXT2 = 0xFFA9B5C8;
+    public static final int TEXT3 = 0xFF7F8BA0;
+    /** Kept names from the glass look; they hold the Frostline solid surfaces (glass is only frost(), for floating controls). */
     public static final int GLASS = TILE;
     public static final int GLASS_HI = RAISED;
-    public static final int STROKE = 0x1FFFFFFF;
-    public static final int PANEL = 0xFA172136;
-    public static final int BAR = 0xD10B1220;
+    public static final int STROKE = 0x29D3EFF7;
+    public static final int PANEL = 0xFF212D44;
+    public static final int BAR = 0xEB222848;
     public static final int DANGER = 0xFFFFA09A;
 
     public static final Typeface REG = Typeface.create("sans-serif", Typeface.NORMAL);
     public static final Typeface MED = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     public static final Typeface LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL);
+    /** Kickers: small spaced capitals in the phone's monospace face. */
+    public static final Typeface MONO = Typeface.create("monospace", Typeface.BOLD);
     /** Headings. The phone's own font, medium and tightly spaced; switch this one line to use a bundled face instead. */
     public static final Typeface DISPLAY = MED;
     public static final float DISPLAY_SPACING = -0.02f;
@@ -63,8 +65,21 @@ public final class Ui {
         return t;
     }
 
-    /** A Discovery card: solid navy, fine light edge, 16dp corners. */
-    public static GradientDrawable card() { return glass(16, CARD, STROKE); }
+    /** A Frostline card: solid slate, 1px ice edge, 20dp corners. */
+    public static GradientDrawable card() { return glass(20, CARD, STROKE); }
+
+    /**
+     * Frostline glass for the few floating things (the Continue card, selection and undo bars): plum-tinted
+     * navy with a soft sheen from the top left and a 1px ice edge. Android can't blur what is behind a view
+     * on every phone, so the fill is nearly opaque.
+     */
+    public static Drawable frost(float radiusDp) {
+        GradientDrawable base = glass(radiusDp, 0xF0262846, 0);
+        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0x1AFFFFFF, 0x05FFFFFF, 0x00FFFFFF});
+        sheen.setCornerRadius(dp(radiusDp));
+        sheen.setStroke(Math.max(1, dp(1)), STROKE);
+        return new android.graphics.drawable.LayerDrawable(new Drawable[]{base, sheen});
+    }
 
     static float density = 3f;
 
@@ -229,7 +244,7 @@ public final class Ui {
     }
 
     public static TextView pill(Context c, String s, boolean on) {
-        TextView t = text(c, s, 13.5f, on ? TEXT : 0xFFCAD4E5, MED);
+        TextView t = text(c, s, 13.5f, on ? ON_ACCENT : 0xFFCAD4E5, MED);
         t.setPadding(dp(14), dp(8), dp(14), dp(8));
         t.setGravity(Gravity.CENTER);
         stylePill(t, on);
@@ -237,9 +252,9 @@ public final class Ui {
     }
 
     public static void stylePill(TextView t, boolean on) {
-        // Discovery "pick": raised with an aqua edge when chosen, void with a divider edge when not
-        t.setTextColor(on ? TEXT : 0xFFCAD4E5);
-        t.setBackground(ripple(glass(999, on ? RAISED : VOID, on ? ACCENT : DIVIDER), 999));
+        // Frostline chip: aqua fill with dark text when chosen, sunken with an ice edge when not
+        t.setTextColor(on ? ON_ACCENT : 0xFFCAD4E5);
+        t.setBackground(ripple(glass(12, on ? ACCENT : VOID, on ? 0 : DIVIDER), 12));
     }
 
     public static void edgeToEdge(Activity a) {
@@ -269,35 +284,22 @@ public final class Ui {
 
     public static void toast(Context c, String s) { Toast.makeText(c, s, Toast.LENGTH_SHORT).show(); }
 
-    /** Night sky: darkest at the top, a soft navy glow top-right and a few faint stars (Discovery's installer sky). */
+    /** Frostline backdrop: dark slate with a faint teal glow top left and a plum glow bottom right. */
     public static class BgDrawable extends Drawable {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         int lw, lh;
-        LinearGradient sky;
-        RadialGradient glow;
-        float[] stars;
+        RadialGradient teal, plum;
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
             if (b.width() != lw || b.height() != lh) {
                 lw = b.width(); lh = b.height();
-                sky = new LinearGradient(0, 0, 0, lh, new int[]{0xFF0B1220, 0xFF0F1626, 0xFF151D33}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
-                glow = new RadialGradient(lw * .9f, 0, Math.max(lw, lh) * .55f, 0xA022305A, 0x0022305A, Shader.TileMode.CLAMP);
-                stars = new float[40 * 3];
-                long seed = 7;
-                for (int i = 0; i < 40; i++) {
-                    seed = seed * 16807 % 2147483647; stars[i * 3] = lw * (seed / 2147483647f);
-                    seed = seed * 16807 % 2147483647; stars[i * 3 + 1] = lh * 0.3f * (seed / 2147483647f);
-                    seed = seed * 16807 % 2147483647; stars[i * 3 + 2] = seed / 2147483647f;
-                }
+                float r = Math.max(lw, lh) * .62f;
+                teal = new RadialGradient(0, 0, r, 0x5C487A8C, 0x00487A8C, Shader.TileMode.CLAMP);
+                plum = new RadialGradient(lw, lh, r, 0x5C624A86, 0x00624A86, Shader.TileMode.CLAMP);
             }
-            p.setShader(sky); c.drawRect(b, p);
-            p.setShader(glow); c.drawRect(b, p);
-            p.setShader(null);
-            for (int i = 0; i < 40; i++) {
-                float k = stars[i * 3 + 2];
-                p.setColor(alpha(0xFFD3EFF7, (int) (40 + 110 * k)));
-                c.drawCircle(stars[i * 3], stars[i * 3 + 1], dp(0.4f + 0.8f * k), p);
-            }
+            p.setShader(null); p.setColor(BG); c.drawRect(b, p);
+            p.setShader(teal); c.drawRect(b, p);
+            p.setShader(plum); c.drawRect(b, p);
         }
         @Override public void setAlpha(int a) {}
         @Override public void setColorFilter(ColorFilter cf) {}

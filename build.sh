@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds Folio without the Android SDK: aapt2 + javac + dx + zipalign + apksig.
 set -e
-T=/home/claude/tc
+T=${TC:-/home/claude/tc}
 export LD_LIBRARY_PATH=$T/bt/linux-x86/lib64
 JAR=$T/aj/android-34/android.jar
 VC=${VC:-1}

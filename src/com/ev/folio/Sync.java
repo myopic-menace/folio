@@ -41,24 +41,68 @@ public final class Sync {
     /** The screen that wants updates right now (set in onResume, cleared in onPause). */
     static volatile Listener listener;
     public static void setListener(Listener l) { listener = l; }
-    static volatile long lastRun;
+    static volatile long lastRun, lastElapsed, lastFullElapsed;
+    private static volatile Set<String> knownRoots = Collections.emptySet();
+    private static final Set<String> dirtyRoots = Collections.synchronizedSet(new HashSet<String>());
+    private static final Map<String, android.database.ContentObserver> observers = new HashMap<>(); // scan worker only
+
+    private static void observeRoots(Context c, Set<String> roots) {
+        Iterator<Map.Entry<String, android.database.ContentObserver>> it = observers.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, android.database.ContentObserver> e = it.next();
+            if (!roots.contains(e.getKey())) {
+                try { c.getContentResolver().unregisterContentObserver(e.getValue()); } catch (Exception ignored) {}
+                it.remove(); dirtyRoots.remove(e.getKey());
+            }
+        }
+        for (final String root : roots) if (!observers.containsKey(root)) {
+            android.database.ContentObserver o = new android.database.ContentObserver(null) {
+                @Override public void onChange(boolean selfChange) { dirtyRoots.add(root); }
+            };
+            try {
+                Uri u = Uri.parse(root);
+                c.getContentResolver().registerContentObserver(DocumentsContract.buildDocumentUriUsingTree(u, DocumentsContract.getTreeDocumentId(u)), true, o);
+                c.getContentResolver().registerContentObserver(DocumentsContract.buildChildDocumentsUriUsingTree(u, DocumentsContract.getTreeDocumentId(u)), true, o);
+                observers.put(root, o);
+            } catch (Exception ignored) { try { c.getContentResolver().unregisterContentObserver(o); } catch (Exception ignored2) {} }
+        }
+        knownRoots = new HashSet<>(roots);
+    }
     static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public static boolean isRunning() { return running.get(); }
     public static long lastRun() { return lastRun; }
 
-    /** Starts a background scan. Unless forced, skips if one ran in the last 20 seconds. */
+    /** Starts a background scan. Unless forced, skips if one ran in the last five minutes (longer in battery saver). */
     public static boolean start(final Context ctx, boolean force) {
         final Context c = ctx.getApplicationContext();
-        if (Store.get(c).folders().isEmpty() && !needsMigration(Store.get(c))) return false;
-        if (!force && System.currentTimeMillis() - lastRun < 20000) return false;
+        Store st = Store.get(c);
+        final Set<String> roots = new HashSet<>();
+        for (Store.Folder f : st.folders()) roots.add(f.uri);
+        boolean migration = needsMigration(st);
+        if (roots.isEmpty() && knownRoots.isEmpty() && !migration) return false;
+        android.os.PowerManager pm = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+        boolean constrained = pm != null && (pm.isPowerSaveMode() || (android.os.Build.VERSION.SDK_INT >= 29 && pm.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE));
+        long interval = constrained ? 30 * 60000L : 5 * 60000L;
+        long now = android.os.SystemClock.elapsedRealtime();
+        final boolean full = force || lastFullElapsed == 0 || now - lastFullElapsed >= interval || !roots.equals(knownRoots);
+        final Set<String> selected;
+        synchronized (dirtyRoots) { selected = full ? new HashSet<>(roots) : new HashSet<>(dirtyRoots); }
+        selected.retainAll(roots);
+        if (!full && !migration && (selected.isEmpty() || now - lastElapsed < (constrained ? 120000L : 20000L))) return false;
         if (!running.compareAndSet(false, true)) return false;
         new Thread(new Runnable() {
             public void run() {
                 Result r;
-                try { r = scan(c); }
-                catch (Throwable t) { t.printStackTrace(); r = new Result(); }
-                finally { lastRun = System.currentTimeMillis(); running.set(false); }
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                    observeRoots(c, roots);
+                    dirtyRoots.removeAll(selected);
+                    r = scan(c, selected);
+                    if (full) lastFullElapsed = android.os.SystemClock.elapsedRealtime();
+                }
+                catch (Throwable t) { dirtyRoots.addAll(selected); t.printStackTrace(); r = new Result(); }
+                finally { lastRun = System.currentTimeMillis(); lastElapsed = android.os.SystemClock.elapsedRealtime(); running.set(false); }
                 final Result fr = r;
                 MAIN.post(new Runnable() { public void run() { Listener l = listener; if (l != null) l.onDone(fr); } });
             }
@@ -67,6 +111,11 @@ public final class Sync {
     }
 
     static Result scan(final Context c) {
+        Set<String> selected = new HashSet<>();
+        for (Store.Folder f : Store.get(c).folders()) selected.add(f.uri);
+        return scan(c, selected);
+    }
+    static Result scan(final Context c, Set<String> selected) {
         Store st = Store.get(c);
         Result r = new Result();
         Set<String> held = new HashSet<>();
@@ -76,29 +125,38 @@ public final class Sync {
         List<Store.Folder> folders = st.folders();
         boolean foldersChanged = false;
         for (Store.Folder f : folders) {
+            if (!selected.contains(f.uri)) continue;
             if (!held.contains(f.uri)) { r.lost.add(f.name); continue; }
+            int before = all.size();
             try {
                 Uri tree = Uri.parse(f.uri);
-                int before = all.size();
                 walk(c, tree, DocumentsContract.getTreeDocumentId(tree), f.uri, null, all, 0);
                 // books found in a folder's very first scan aren't "new" — only later arrivals get the badge
                 for (int i = before; i < all.size(); i++) all.get(i).fresh = f.scanned;
                 scanned.add(f.uri);
                 if (!f.scanned) { f.scanned = true; foldersChanged = true; }
             } catch (Exception e) {
+                while (all.size() > before) all.remove(all.size() - 1);
+                dirtyRoots.add(f.uri);
                 e.printStackTrace();
                 r.lost.add(f.name);
             }
         }
-        if (foldersChanged) st.saveFolders(folders);
+        if (foldersChanged) synchronized (st) {
+            List<Store.Folder> current = st.folders();
+            for (Store.Folder f : current) if (scanned.contains(f.uri)) f.scanned = true;
+            st.saveFolders(current);
+        }
 
         List<Entry> fresh = new ArrayList<>();
         List<Store.Book> redescribe = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         synchronized (st) {
+            Map<String, Store.Book> byUri = new HashMap<>();
+            for (Store.Book b : st.books) if (b.uri != null) byUri.put(b.uri, b);
             for (Entry e : all) {
                 if (!seen.add(e.uri)) continue;
-                Store.Book b = st.byUri(e.uri);
+                Store.Book b = byUri.get(e.uri);
                 if (b != null) {
                     if (b.missing) { b.missing = false; r.changed = true; }
                     if (!eq(b.sub, e.sub)) { b.sub = e.sub; r.changed = true; }
@@ -114,6 +172,7 @@ public final class Sync {
                 Store.Book moved = null;
                 for (Store.Book x : st.books) if (x.linked() && x.missing && x.size == e.size && e.name.equals(x.srcName)) { moved = x; break; }
                 if (moved != null) {
+                    byUri.remove(moved.uri); byUri.put(e.uri, moved);
                     moved.uri = e.uri; moved.folder = e.folder; moved.missing = false; moved.mtime = e.mtime; moved.sub = e.sub;
                     r.reattached++; r.changed = true;
                     continue;
@@ -127,6 +186,7 @@ public final class Sync {
                         r.freed += cf.length();
                         cf.delete();
                     }
+                    byUri.put(e.uri, copy);
                     copy.file = null; copy.uri = e.uri; copy.folder = e.folder; copy.mtime = e.mtime; copy.missing = false; copy.sub = e.sub;
                     r.merged++; r.changed = true;
                     continue;
@@ -234,7 +294,7 @@ public final class Sync {
         Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
         List<String> dirs = new ArrayList<>(), dirNames = new ArrayList<>();
         try (Cursor cur = c.getContentResolver().query(kids, COLS, null, null, null)) {
-            if (cur == null) return;
+            if (cur == null) throw new IllegalStateException("Folder provider returned no cursor");
             while (cur.moveToNext()) {
                 String id = cur.getString(0), name = cur.getString(1), mime = cur.getString(2);
                 if (id == null || name == null) continue;

@@ -127,8 +127,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         } catch (Exception ignored) {}
         pdf.goToPage(page, off);
         hideSystemBars();
-        book.opened = System.currentTimeMillis();
-        st.save();
+        st.saveReading(book, book.pos, book.where, book.progress, true, false);
     }
 
     @Override public void onBackPressed() { if (!Sheet.dismissCurrent()) super.onBackPressed(); }
@@ -161,7 +160,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
             h.postDelayed(hidePill, 1300);
         }
         h.removeCallbacks(saveLater);
-        h.postDelayed(saveLater, 1500);
+        h.postDelayed(saveLater, 3000);
     }
 
     @Override public void onTap() {
@@ -192,16 +191,13 @@ public class PdfActivity extends Activity implements PdfView.Listener {
                 .withEndAction(new Runnable() { public void run() { v.setVisibility(View.INVISIBLE); } }).start();
     }
 
-    void save() {
+    void save() { save(false); }
+    void save(boolean durable) {
         if (book == null || pdf == null || count == 0) return;
-        book.pos = pdf.currentPage() + ":" + pdf.pageOffset();
-        book.where = "Page " + (pdf.currentPage() + 1) + " of " + count;
-        book.progress = pdf.progress();
-        book.opened = System.currentTimeMillis();
-        st.save();
+        st.saveReading(book, pdf.currentPage() + ":" + pdf.pageOffset(), "Page " + (pdf.currentPage() + 1) + " of " + count, pdf.progress(), false, durable);
     }
 
-    @Override protected void onPause() { super.onPause(); h.removeCallbacks(saveLater); save(); }
+    @Override protected void onPause() { super.onPause(); h.removeCallbacks(saveLater); save(true); }
 
     @Override protected void onDestroy() { super.onDestroy(); if (pdf != null) pdf.close(); }
 

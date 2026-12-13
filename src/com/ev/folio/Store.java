@@ -233,11 +233,14 @@ public final class Store {
     final File file;
     public final List<Book> books = new ArrayList<>();
     public final SharedPreferences prefs;
+    private final SharedPreferences reading;
+    private String generation = "legacy";
 
     private Store(Context c) {
         ctx = c;
         file = new File(c.getFilesDir(), "library.json");
         prefs = c.getSharedPreferences("folio", Context.MODE_PRIVATE);
+        reading = c.getSharedPreferences("folio-reading", Context.MODE_PRIVATE);
         load();
     }
 
@@ -249,8 +252,10 @@ public final class Store {
         if (!file.exists()) return;
         try {
             JSONArray a = new JSONArray(readText(file));
+            generation = a.length() == 0 ? "legacy" : a.getJSONObject(0).optString("_saveGeneration", "legacy");
             for (int i = 0; i < a.length(); i++) {
                 Book b = Book.fromJson(a.getJSONObject(i));
+                restoreReading(b);
                 if (b.linked() || (b.file != null && new File(b.file).exists())) books.add(b);
             }
         } catch (Exception e) {
@@ -258,16 +263,47 @@ public final class Store {
         }
     }
 
+    // Small per-book checkpoint; a full metadata save establishes a new generation.
+    // A checkpoint from an earlier generation must never undo an explicit reset or restore.
+    private void restoreReading(Book b) {
+        try {
+            JSONObject o = new JSONObject(reading.getString(b.id, "{}"));
+            if (!generation.equals(o.optString("generation"))) return;
+            b.pos = o.optString("pos", b.pos);
+            b.where = o.optString("where", b.where);
+            b.progress = (float) o.optDouble("progress", b.progress);
+            b.opened = o.optLong("opened", b.opened);
+        } catch (Exception ignored) {}
+    }
+
+    public synchronized void saveReading(Book b, String pos, String where, float progress, boolean opened, boolean durable) {
+        boolean changed = opened || !Objects.equals(b.pos, pos) || !Objects.equals(b.where, where) || Float.compare(b.progress, progress) != 0;
+        if (changed) {
+            b.pos = pos; b.where = where; b.progress = progress; b.opened = System.currentTimeMillis();
+            try {
+                JSONObject o = new JSONObject();
+                o.put("generation", generation); o.put("pos", pos); o.put("where", where);
+                o.put("progress", (double) progress); o.put("opened", b.opened);
+                SharedPreferences.Editor e = reading.edit().putString(b.id, o.toString());
+                if (durable) { if (!e.commit()) save(); } else e.apply();
+            } catch (Exception e) { e.printStackTrace(); save(); }
+        } else if (durable && !reading.edit().commit()) save(); // wait for any pending checkpoint
+    }
+
     public synchronized void save() {
         try {
             JSONArray a = new JSONArray();
+            String nextGeneration = UUID.randomUUID().toString();
             for (Book b : books) a.put(b.toJson());
+            if (a.length() > 0) a.getJSONObject(0).put("_saveGeneration", nextGeneration);
             File tmp = new File(file.getPath() + ".tmp");
             try (FileOutputStream o = new FileOutputStream(tmp)) {
                 o.write(a.toString().getBytes(StandardCharsets.UTF_8));
                 o.getFD().sync();
             }
-            tmp.renameTo(file);
+            if (!tmp.renameTo(file)) throw new IOException("Could not replace library index");
+            generation = nextGeneration;
+            reading.edit().clear().apply();
         } catch (Exception e) {
             e.printStackTrace();
         }

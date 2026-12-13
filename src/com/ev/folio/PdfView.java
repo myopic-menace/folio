@@ -31,7 +31,12 @@ public class PdfView extends View {
     int padTop, padBottom;
     float gap;
     boolean night;
-    int curPage = -1;
+    volatile int curPage = -1;
+    volatile int visibleFirst, visibleLast, renderGeneration;
+    float lastRequestY;
+    boolean forward = true, constrained;
+    long lastPowerCheck;
+    android.os.PowerManager power;
     int pendingPage = -1;
     float pendingOff;
     final Set<String> queued = Collections.synchronizedSet(new HashSet<String>());
@@ -57,6 +62,7 @@ public class PdfView extends View {
         book = b;
         listener = l;
         gap = Ui.dp(8);
+        power = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
         int mem = (int) Math.min(Runtime.getRuntime().maxMemory() / 4, 160L * 1024 * 1024);
         cache = new LruCache<String, Bitmap>(mem) {
             @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
@@ -89,27 +95,124 @@ public class PdfView extends View {
         worker.execute(new Runnable() { public void run() { openDoc(); } });
     }
 
+    // Exact geometry is cached against the current document's size and modification time.
+    // If a provider cannot supply either, do not reuse persistent geometry.
+    private android.util.AtomicFile geometryFile;
+    private long geometrySize, geometryModified;
+    private void geometryIdentity() {
+        try {
+            geometrySize = pfd.getStatSize();
+            String identity;
+            if (book.linked()) {
+                android.net.Uri u = android.net.Uri.parse(book.uri);
+                identity = book.uri;
+                try (android.database.Cursor c = getContext().getContentResolver().query(u,
+                        new String[]{android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
+                    if (c != null && c.moveToFirst() && !c.isNull(0)) geometryModified = c.getLong(0);
+                }
+            } else {
+                File f = new File(book.file); identity = f.getAbsolutePath(); geometryModified = f.lastModified();
+            }
+            if (geometrySize < 0 || geometryModified <= 0) return;
+            File dir = new File(getContext().getCacheDir(), "pdf-geometry");
+            if (!dir.exists() && !dir.mkdirs()) return;
+            String name = java.util.UUID.nameUUIDFromBytes(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+            geometryFile = new android.util.AtomicFile(new File(dir, name + ".bin"));
+        } catch (Exception ignored) {}
+    }
+
+    private boolean readGeometry(float[] w, float[] h) {
+        if (geometryFile == null) return false;
+        try (java.io.DataInputStream in = new java.io.DataInputStream(geometryFile.openRead())) {
+            if (in.readInt() != 1 || in.readLong() != geometrySize || in.readLong() != geometryModified || in.readInt() != w.length) return false;
+            for (int i = 0; i < w.length; i++) {
+                w[i] = in.readFloat(); h[i] = in.readFloat();
+                if (!(w[i] > 0 && h[i] > 0 && Float.isFinite(w[i]) && Float.isFinite(h[i]))) return false;
+            }
+            return true;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private void writeGeometry(float[] w, float[] h) {
+        if (geometryFile == null || closed) return;
+        java.io.FileOutputStream out = null;
+        try {
+            out = geometryFile.startWrite();
+            java.io.DataOutputStream d = new java.io.DataOutputStream(out);
+            d.writeInt(1); d.writeLong(geometrySize); d.writeLong(geometryModified); d.writeInt(w.length);
+            for (int i = 0; i < w.length; i++) { d.writeFloat(w[i]); d.writeFloat(h[i]); }
+            d.flush(); geometryFile.finishWrite(out);
+        } catch (Exception e) { if (out != null) geometryFile.failWrite(out); }
+    }
+
+    private void measurePage(int i, float[] w, float[] h) {
+        try (PdfRenderer.Page p = renderer.openPage(i)) { w[i] = p.getWidth(); h[i] = p.getHeight(); }
+    }
+
     void openDoc() {
         try {
             pfd = Docs.pfd(getContext(), book);
             renderer = new PdfRenderer(pfd);
             final int n = renderer.getPageCount();
+            if (closed) return;
+            if (n <= 0) throw new IllegalStateException("PDF has no pages");
             final float[] w = new float[n], h = new float[n];
-            for (int i = 0; i < n; i++) {
-                PdfRenderer.Page p = renderer.openPage(i);
-                w[i] = p.getWidth(); h[i] = p.getHeight();
-                p.close();
+            geometryIdentity();
+            final boolean cached = readGeometry(w, h);
+            if (!cached) {
+                int start = 0;
+                try { start = Math.max(0, Math.min(n - 1, Integer.parseInt(book.pos.split(":")[0]))); } catch (Exception ignored) {}
+                measurePage(start, w, h);
+                float ew = w[start], eh = h[start];
+                Arrays.fill(w, ew); Arrays.fill(h, eh);
+                for (int i = Math.max(0, start - 2); i <= Math.min(n - 1, start + 2); i++) measurePage(i, w, h);
             }
             main.post(new Runnable() { public void run() {
-                pw = w; ph = h; count = n;
+                if (closed) return;
+                // Worker arrays are separate so measuring the rest cannot race with drawing.
+                pw = w.clone(); ph = h.clone(); count = n;
                 relayout();
                 listener.onReady(n);
                 if (cropOn) setCrop(true);
+                if (!cached) measureRemaining(w, h, 0);
             } });
         } catch (Exception e) {
             e.printStackTrace();
-            main.post(new Runnable() { public void run() { listener.onError(); } });
+            main.post(new Runnable() { public void run() { if (!closed) listener.onError(); } });
         }
+    }
+
+    // Small batches yield to visible-page rendering on the same PdfRenderer thread.
+    void measureRemaining(final float[] w, final float[] h, final int start) {
+        if (closed) return;
+        worker.execute(new Runnable() { public void run() {
+            int end = Math.min(w.length, start + 48);
+            try {
+                for (int i = start; i < end; i++) { if (closed) return; measurePage(i, w, h); }
+            } catch (Exception e) { e.printStackTrace(); return; }
+            if (end == w.length) writeGeometry(w, h);
+            final int next = end;
+            main.post(new Runnable() { public void run() {
+                if (closed) return;
+                if (next < w.length) measureRemaining(w, h, next);
+                else applyExactGeometry(w, h);
+            } });
+        } });
+    }
+
+    private void applyExactGeometry(final float[] w, final float[] h) {
+        if (closed) return;
+        if (!scroller.isFinished() || scaling) {
+            main.postDelayed(new Runnable() { public void run() { applyExactGeometry(w, h); } }, 120);
+            return;
+        }
+        if (tops == null) { pw = w; ph = h; relayout(); return; }
+        int anchor = pageAt(sy / zoom);
+        float offset = (sy / zoom - tops[anchor]) / hs[anchor];
+        pw = w; ph = h;
+        rebuildGeometry();
+        sy = (tops[anchor] + offset * hs[anchor]) * zoom;
+        clamp(); changed();
     }
 
     public void setPads(int top, int bottom) { padTop = top; padBottom = bottom; relayout(); }
@@ -152,11 +255,11 @@ public class PdfView extends View {
     public void setCrop(boolean on) {
         cropOn = on;
         if (!on) { cl = ct = 0; cr = cb = 1; relayout(); return; }
-        if (renderer == null) return;   // measured once the document is open
+        if (renderer == null || count <= 0 || closed) return;   // measured once the document is open
         worker.execute(new Runnable() { public void run() {
             final float[] box = measureCrop();
             main.post(new Runnable() { public void run() {
-                if (!cropOn) return;
+                if (closed || !cropOn) return;
                 cl = box[0]; ct = box[1]; cr = box[2]; cb = box[3];
                 relayout();
                 if (onCropReady != null) onCropReady.run();
@@ -208,6 +311,13 @@ public class PdfView extends View {
         int keepPage = curPage >= 0 ? curPage : 0;
         float keepOff = curPage >= 0 ? pageOffset() : 0;
         if (pendingPage >= 0) { keepPage = pendingPage; keepOff = pendingOff; pendingPage = -1; }
+        rebuildGeometry();
+        renderGeneration++;
+        cache.evictAll();
+        goToPage(keepPage, keepOff);
+    }
+
+    private void rebuildGeometry() {
         float W = getWidth();
         tops = new float[count];
         hs = new float[count];
@@ -218,8 +328,6 @@ public class PdfView extends View {
             y += hs[i] + gap;
         }
         contentH = y - gap + padBottom;
-        cache.evictAll();
-        goToPage(keepPage, keepOff);
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) { relayout(); }
@@ -350,26 +458,43 @@ public class PdfView extends View {
     }
 
     void requestVisible() {
-        if (tops == null || renderer == null) return;
+        if (closed || tops == null || renderer == null || getWidth() <= 0 || count == 0) return;
         float top = sy / zoom, bottom = (sy + getHeight()) / zoom;
-        int first = Math.max(0, pageAt(top) - 1);
-        int want = tierWidth();
-        int base = getWidth();
-        for (int i = first; i < count && tops[i] < bottom + getHeight(); i++) {
-            request(i, base);           // quick low-res first
-            if (want != base && tops[i] < bottom && tops[i] + hs[i] > top) request(i, want);
+        int first = pageAt(top), last = pageAt(bottom);
+        visibleFirst = first; visibleLast = last;
+        int want = tierWidth(), base = getWidth();
+        for (int i = first; i <= last; i++) request(i, base);
+        if (want != base && scroller.isFinished() && !scaling)
+            for (int i = first; i <= last; i++) request(i, want);
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastPowerCheck == 0 || now - lastPowerCheck >= 1000L) {
+            lastPowerCheck = now;
+            constrained = power != null && (power.isPowerSaveMode() || (android.os.Build.VERSION.SDK_INT >= 29 && power.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE));
+        }
+        if (sy != lastRequestY) forward = sy > lastRequestY;
+        lastRequestY = sy;
+        if (!constrained) {
+            if (forward && last + 1 < count) request(last + 1, base);
+            if (!forward && first > 0) request(first - 1, base);
+            if (!forward && last + 1 < count) request(last + 1, base);
+            if (forward && first > 0) request(first - 1, base);
         }
     }
 
     void request(final int page, final int width) {
         final String key = page + "@" + width;
-        if (cache.get(key) != null || !queued.add(key)) return;
+        final int generation = renderGeneration;
+        final String ticket = generation + ":" + key;
+        if (cache.get(key) != null || !queued.add(ticket)) return;
         worker.execute(new Runnable() { public void run() {
+            boolean posted = false;
             try {
-                if (closed) return;
-                if (Math.abs(page - curPage) > 3) return;
+                if (closed || generation != renderGeneration) return;
+                if (page < visibleFirst - 1 || page > visibleLast + 1) return;
                 final float l = cl, t = ct, r = cr, b = cb;
-                float pwc = pw[page] * (r - l), phc = ph[page] * (b - t);
+                try (PdfRenderer.Page p = renderer.openPage(page)) {
+                float realW = p.getWidth(), realH = p.getHeight();
+                float pwc = realW * (r - l), phc = realH * (b - t);
                 int h = Math.round(width * phc / pwc);
                 if ((long) width * h > 9_000_000L) {
                     float s = (float) Math.sqrt(9_000_000.0 / ((long) width * h));
@@ -378,24 +503,26 @@ public class PdfView extends View {
                 int w = Math.round(h * pwc / phc);
                 final Bitmap bm = Bitmap.createBitmap(Math.max(1, w), Math.max(1, h), Bitmap.Config.ARGB_8888);
                 bm.eraseColor(Color.WHITE);
-                PdfRenderer.Page p = renderer.openPage(page);
                 Matrix m = null;
                 if (l > 0 || t > 0 || r < 1 || b < 1) {
                     // render only the cropped area, at full resolution
                     float sc = w / pwc;
                     m = new Matrix();
                     m.setScale(sc, sc);
-                    m.postTranslate(-l * pw[page] * sc, -t * ph[page] * sc);
+                    m.postTranslate(-l * realW * sc, -t * realH * sc);
                 }
                 p.render(bm, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                p.close();
                 main.post(new Runnable() { public void run() {
-                    if (l == cl && t == ct && r == cr && b == cb) { cache.put(key, bm); invalidate(); }
+                    queued.remove(ticket);
+                    if (!closed && generation == renderGeneration && l == cl && t == ct && r == cr && b == cb) { cache.put(key, bm); invalidate(); }
+                    else bm.recycle();
                 } });
+                posted = true;
+                }
             } catch (Throwable t) {
                 t.printStackTrace();
             } finally {
-                queued.remove(key);
+                if (!posted) queued.remove(ticket);
             }
         } });
     }

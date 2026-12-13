@@ -32,7 +32,11 @@ public class PdfView extends View {
     float gap;
     boolean night;
     volatile int curPage = -1;
-    volatile int visibleFirst, visibleLast;
+    volatile int visibleFirst, visibleLast, renderGeneration;
+    float lastRequestY;
+    boolean forward = true, constrained;
+    long lastPowerCheck;
+    android.os.PowerManager power;
     int pendingPage = -1;
     float pendingOff;
     final Set<String> queued = Collections.synchronizedSet(new HashSet<String>());
@@ -58,6 +62,7 @@ public class PdfView extends View {
         book = b;
         listener = l;
         gap = Ui.dp(8);
+        power = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
         int mem = (int) Math.min(Runtime.getRuntime().maxMemory() / 4, 160L * 1024 * 1024);
         cache = new LruCache<String, Bitmap>(mem) {
             @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
@@ -307,6 +312,7 @@ public class PdfView extends View {
         float keepOff = curPage >= 0 ? pageOffset() : 0;
         if (pendingPage >= 0) { keepPage = pendingPage; keepOff = pendingOff; pendingPage = -1; }
         rebuildGeometry();
+        renderGeneration++;
         cache.evictAll();
         goToPage(keepPage, keepOff);
     }
@@ -460,19 +466,30 @@ public class PdfView extends View {
         for (int i = first; i <= last; i++) request(i, base);
         if (want != base && scroller.isFinished() && !scaling)
             for (int i = first; i <= last; i++) request(i, want);
-        android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
-        if (pm == null || (!pm.isPowerSaveMode() && (android.os.Build.VERSION.SDK_INT < 29 || pm.getCurrentThermalStatus() < android.os.PowerManager.THERMAL_STATUS_MODERATE))) {
-            if (last + 1 < count) request(last + 1, base);
-            if (first > 0) request(first - 1, base);
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastPowerCheck == 0 || now - lastPowerCheck >= 1000L) {
+            lastPowerCheck = now;
+            constrained = power != null && (power.isPowerSaveMode() || (android.os.Build.VERSION.SDK_INT >= 29 && power.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE));
+        }
+        if (sy != lastRequestY) forward = sy > lastRequestY;
+        lastRequestY = sy;
+        if (!constrained) {
+            if (forward && last + 1 < count) request(last + 1, base);
+            if (!forward && first > 0) request(first - 1, base);
+            if (!forward && last + 1 < count) request(last + 1, base);
+            if (forward && first > 0) request(first - 1, base);
         }
     }
 
     void request(final int page, final int width) {
         final String key = page + "@" + width;
-        if (cache.get(key) != null || !queued.add(key)) return;
+        final int generation = renderGeneration;
+        final String ticket = generation + ":" + key;
+        if (cache.get(key) != null || !queued.add(ticket)) return;
         worker.execute(new Runnable() { public void run() {
+            boolean posted = false;
             try {
-                if (closed) return;
+                if (closed || generation != renderGeneration) return;
                 if (page < visibleFirst - 1 || page > visibleLast + 1) return;
                 final float l = cl, t = ct, r = cr, b = cb;
                 try (PdfRenderer.Page p = renderer.openPage(page)) {
@@ -496,14 +513,16 @@ public class PdfView extends View {
                 }
                 p.render(bm, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                 main.post(new Runnable() { public void run() {
-                    if (!closed && l == cl && t == ct && r == cr && b == cb) { cache.put(key, bm); invalidate(); }
+                    queued.remove(ticket);
+                    if (!closed && generation == renderGeneration && l == cl && t == ct && r == cr && b == cb) { cache.put(key, bm); invalidate(); }
                     else bm.recycle();
                 } });
+                posted = true;
                 }
             } catch (Throwable t) {
                 t.printStackTrace();
             } finally {
-                queued.remove(key);
+                if (!posted) queued.remove(ticket);
             }
         } });
     }

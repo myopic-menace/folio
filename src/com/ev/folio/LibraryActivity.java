@@ -278,6 +278,27 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         return visible(query.trim().toLowerCase(Locale.ROOT), searching ? null : activeKey(), st.hideFinished(), new HashSet<>(pendingRemove), SORT_KEYS[sortIdx()]);
     }
 
+    // Cached normalized metadata is invalidated when an edit or sync changes a field.
+    private final Map<Store.Book, SearchFields> searchFields = new WeakHashMap<>();
+    private static final class SearchFields {
+        final String[] raw, lower;
+        final List<String> subjects;
+        final List<String> lowerSubjects = new ArrayList<>();
+        SearchFields(Store.Book b) {
+            raw = fields(b); lower = new String[raw.length];
+            for (int i = 0; i < raw.length; i++) lower[i] = raw[i] == null ? "" : raw[i].toLowerCase(Locale.ROOT);
+            subjects = new ArrayList<>(b.subjects);
+            for (String subject : subjects) lowerSubjects.add(subject.toLowerCase(Locale.ROOT));
+        }
+        static String[] fields(Store.Book b) { return new String[]{b.title, b.author, b.series, b.publisher, b.isbn}; }
+        boolean current(Store.Book b) { return Arrays.equals(raw, fields(b)) && subjects.equals(b.subjects); }
+        boolean matches(String q) { for (String s : lower) if (s.contains(q)) return true; for (String s : lowerSubjects) if (s.contains(q)) return true; return false; }
+    }
+    private boolean matchesSearch(Store.Book b, String q) {
+        SearchFields fields = searchFields.get(b);
+        if (fields == null || !fields.current(b)) { fields = new SearchFields(b); searchFields.put(b, fields); }
+        return fields.matches(q) || (b.year > 0 && String.valueOf(b.year).equals(q));
+    }
     private List<Store.Book> visible(String q, String key, boolean hideFin, Set<Store.Book> excluded, final String sort) {
         List<Store.Book> out = new ArrayList<>();
         synchronized (st) {
@@ -285,10 +306,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 if (excluded.contains(b) || !b.shown()) continue;
                 if (!matches(b, key)) continue;
                 if (hideFin && b.finished && q.isEmpty()) continue;
-                if (!q.isEmpty() && !(b.title.toLowerCase(Locale.ROOT).contains(q)
-                        || (b.author != null && b.author.toLowerCase(Locale.ROOT).contains(q))
-                        || (b.series != null && b.series.toLowerCase(Locale.ROOT).contains(q))
-                        || has(b.publisher, q) || has(b.isbn, q) || (b.year > 0 && String.valueOf(b.year).equals(q)) || hasAny(b.subjects, q))) continue;
+                if (!q.isEmpty() && !matchesSearch(b, q)) continue;
                 out.add(b);
             }
         }

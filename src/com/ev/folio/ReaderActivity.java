@@ -82,6 +82,7 @@ public class ReaderActivity extends Activity {
 
     FrameLayout root;
     WebView web;
+    boolean readerActive;
     LinearLayout topBar, bottomBar;
     TextView footLeft, footRight, barTitle, barChapter, barPct;
     Slider slider;
@@ -776,6 +777,7 @@ public class ReaderActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        readerActive = false;
         h.removeCallbacks(saveLater);
         savePos(true);
         if (web != null) web.onPause();
@@ -784,6 +786,7 @@ public class ReaderActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        readerActive = true;
         if (web != null) web.onResume();
         updateTick();
         if (footRight != null) updateFooter();
@@ -852,6 +855,7 @@ public class ReaderActivity extends Activity {
         @JavascriptInterface public String params() { return paramsJson; }
         @JavascriptInterface public void onPos(final float f, final float end, final int pg, final int pgs) {
             h.post(new Runnable() { public void run() {
+                if (!readerActive || isDestroyed()) return;
                 secFrac = f; secEnd = end; page = pg; pages = pgs;
                 updateFooter();
                 if (barsShown) updateBars();

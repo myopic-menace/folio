@@ -149,7 +149,8 @@ public class PdfView extends View {
             pfd = Docs.pfd(getContext(), book);
             renderer = new PdfRenderer(pfd);
             final int n = renderer.getPageCount();
-            if (n <= 0 || closed) return;
+            if (closed) return;
+            if (n <= 0) throw new IllegalStateException("PDF has no pages");
             final float[] w = new float[n], h = new float[n];
             geometryIdentity();
             final boolean cached = readGeometry(w, h);
@@ -249,7 +250,7 @@ public class PdfView extends View {
     public void setCrop(boolean on) {
         cropOn = on;
         if (!on) { cl = ct = 0; cr = cb = 1; relayout(); return; }
-        if (renderer == null) return;   // measured once the document is open
+        if (renderer == null || count <= 0 || closed) return;   // measured once the document is open
         worker.execute(new Runnable() { public void run() {
             final float[] box = measureCrop();
             main.post(new Runnable() { public void run() {
@@ -460,7 +461,7 @@ public class PdfView extends View {
         if (want != base && scroller.isFinished() && !scaling)
             for (int i = first; i <= last; i++) request(i, want);
         android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
-        if (pm == null || !pm.isPowerSaveMode()) {
+        if (pm == null || (!pm.isPowerSaveMode() && (android.os.Build.VERSION.SDK_INT < 29 || pm.getCurrentThermalStatus() < android.os.PowerManager.THERMAL_STATUS_MODERATE))) {
             if (last + 1 < count) request(last + 1, base);
             if (first > 0) request(first - 1, base);
         }

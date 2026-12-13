@@ -8,13 +8,16 @@ permissions:
   contents: read
 jobs:
   compile:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Compile Java sources against Android API 34
         shell: bash
         run: |
-          sdkmanager "platforms;android-34"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ ! -f "$SDK/platforms/android-34/android.jar" ]; then
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34"
+          fi
           mkdir -p "$RUNNER_TEMP/java-classes"
           find src -name '*.java' > "$RUNNER_TEMP/java-sources.txt"
-          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$ANDROID_HOME/platforms/android-34/android.jar" -classpath "$ANDROID_HOME/platforms/android-34/android.jar" -d "$RUNNER_TEMP/java-classes" @"$RUNNER_TEMP/java-sources.txt"
+          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$SDK/platforms/android-34/android.jar" -classpath "$SDK/platforms/android-34/android.jar" -d "$RUNNER_TEMP/java-classes" @"$RUNNER_TEMP/java-sources.txt"

@@ -10,6 +10,7 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.LruCache;
 import android.view.View;
+import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -30,7 +31,10 @@ public class CoverView extends View {
     Store.Book book;
     String key;
     Bitmap bmp;
-    java.util.concurrent.Future<?> pending;
+    Load pending;
+    Bitmap blur;
+    private static final java.util.Map<String, Load> LOADS = new java.util.HashMap<>(); // main thread only
+    private static long lastPrune;
     float radius;
     boolean showProgress = true;
     /** Multi-select state: selecting = check circles shown; selected = this one is ticked. */
@@ -58,51 +62,116 @@ public class CoverView extends View {
         invalidate();
     }
 
+    private int targetSize() {
+        int size = Math.max(getWidth(), getHeight());
+        if (size <= 0) size = Ui.dp(250);
+        return size <= 256 ? 256 : size <= 512 ? 512 : size <= 1024 ? 1024 : 2048;
+    }
+
     public void setBook(final Store.Book b) {
         book = b;
-        final String path = b.cover;
-        // keyed by the file's timestamp too, so a re-extracted cover at the same path isn't served stale from cache
-        String next = path == null ? null : path + "@" + new java.io.File(path).lastModified();
-        if (next != null && next.equals(key) && (bmp != null || (pending != null && !pending.isDone()))) { invalidate(); return; }
-        if (pending != null) pending.cancel(false);
-        bmp = null; key = next;
+        loadCover();
+    }
+
+    private void loadCover() {
+        if (book == null) return;
+        String path = book.cover;
+        java.io.File file = path == null ? null : new java.io.File(path);
+        int target = targetSize();
+        String next = file == null ? null : path + "@" + file.lastModified() + ":" + file.length() + ":" + target;
+        if (next != null && next.equals(key) && ((bmp != null && blur != null) || pending != null)) { invalidate(); return; }
+        unsubscribe();
+        bmp = blur = null; key = next;
         if (key != null) {
-            Bitmap cached = CACHE.get(key);
-            if (cached != null) bmp = cached;
-            else {
-                final String k = key;
-                pending = IO.submit(new Runnable() {
-                    public void run() {
-                        BitmapFactory.Options o = new BitmapFactory.Options();
-                        o.inJustDecodeBounds = true;
-                        BitmapFactory.decodeFile(path, o);
-                        int sample = 1;
-                        while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= 1024) sample *= 2;
-                        o.inJustDecodeBounds = false; o.inSampleSize = sample;
-                        o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                        Bitmap existing = CACHE.get(k);
-                        final Bitmap bm = existing != null ? existing : BitmapFactory.decodeFile(path, o);
-                        if (bm == null) return;
-                        blurOf(k, bm);
-                        CACHE.put(k, bm);
-                        MAIN.post(new Runnable() {
-                            public void run() { if (k.equals(key)) { bmp = bm; invalidate(); } }
-                        });
-                    }
-                });
+            bmp = CACHE.get(key); blur = BLUR.get(key);
+            if ((bmp == null || blur == null) && isAttachedToWindow()) {
+                Load load = LOADS.get(key);
+                if (load == null) {
+                    load = new Load(key, path, target, getContext().getApplicationContext());
+                    LOADS.put(key, load);
+                    load.subscribers.add(new java.lang.ref.WeakReference<CoverView>(this));
+                    pending = load;
+                    load.future = IO.submit(load);
+                } else {
+                    load.subscribers.add(new java.lang.ref.WeakReference<CoverView>(this));
+                    pending = load;
+                }
             }
         }
         invalidate();
     }
 
-    @Override protected void onDetachedFromWindow() {
-        if (pending != null) { pending.cancel(false); pending = null; }
-        super.onDetachedFromWindow();
+    private void unsubscribe() {
+        if (pending == null) return;
+        Load load = pending; pending = null;
+        java.util.Iterator<java.lang.ref.WeakReference<CoverView>> i = load.subscribers.iterator();
+        while (i.hasNext()) { CoverView v = i.next().get(); if (v == null || v == this) i.remove(); }
+        if (load.subscribers.isEmpty()) {
+            if (LOADS.get(load.key) == load) LOADS.remove(load.key);
+            if (load.future != null) load.future.cancel(false);
+        }
     }
-    @Override protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        if (book != null && bmp == null) setBook(book);
+
+    private static final class Load implements Runnable {
+        final String key, path; final int target; final Context ctx;
+        final java.util.List<java.lang.ref.WeakReference<CoverView>> subscribers = new java.util.ArrayList<>();
+        java.util.concurrent.Future<?> future;
+        Load(String key, String path, int target, Context ctx) { this.key = key; this.path = path; this.target = target; this.ctx = ctx; }
+        public void run() {
+            Bitmap result = CACHE.get(key);
+            try {
+                if (result == null) {
+                    File dir = new File(ctx.getCacheDir(), "cover-thumbnails");
+                    File thumb = new File(dir, java.util.UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".webp");
+                    if (thumb.isFile()) result = BitmapFactory.decodeFile(thumb.getPath());
+                    if (result == null) {
+                        BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true;
+                        BitmapFactory.decodeFile(path, o);
+                        int sample = 1;
+                        while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= target) sample *= 2;
+                        o.inJustDecodeBounds = false; o.inSampleSize = sample; o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                        result = BitmapFactory.decodeFile(path, o);
+                        android.os.PowerManager pm = (android.os.PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                        if (result != null && sample > 1 && (pm == null || !pm.isPowerSaveMode()) && (dir.isDirectory() || dir.mkdirs())) {
+                            android.util.AtomicFile af = new android.util.AtomicFile(thumb);
+                            java.io.FileOutputStream out = null;
+                            try {
+                                out = af.startWrite();
+                                if (result.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 80, out)) af.finishWrite(out); else af.failWrite(out);
+                            } catch (Exception e) { if (out != null) af.failWrite(out); }
+                            prune(dir);
+                        }
+                    }
+                }
+                if (result != null) { blurOf(key, result); CACHE.put(key, result); }
+            } catch (Exception ignored) {}
+            final Bitmap image = result, bg = BLUR.get(key);
+            MAIN.post(new Runnable() { public void run() {
+                if (LOADS.get(key) == Load.this) LOADS.remove(key);
+                for (java.lang.ref.WeakReference<CoverView> ref : subscribers) {
+                    CoverView v = ref.get();
+                    if (v != null && v.pending == Load.this && key.equals(v.key)) {
+                        v.pending = null; v.bmp = image; v.blur = bg; v.invalidate();
+                    }
+                }
+                subscribers.clear();
+            } });
+        }
     }
+
+    private static synchronized void prune(File dir) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastPrune != 0 && now - lastPrune < 60000L) return;
+        lastPrune = now;
+        File[] files = dir.listFiles(); if (files == null) return;
+        java.util.Arrays.sort(files, new java.util.Comparator<File>() { public int compare(File a, File b) { return Long.compare(a.lastModified(), b.lastModified()); } });
+        long bytes = 0; for (File f : files) if (f.getName().endsWith(".webp")) bytes += f.length();
+        for (File f : files) if (bytes > 32L * 1024 * 1024 && f.getName().endsWith(".webp")) { long n = f.length(); if (f.delete()) bytes -= n; }
+    }
+
+    @Override protected void onDetachedFromWindow() { unsubscribe(); super.onDetachedFromWindow(); }
+    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); if (book != null) loadCover(); }
+    @Override protected void onSizeChanged(int w, int h, int ow, int oh) { super.onSizeChanged(w,h,ow,oh); if (book != null) loadCover(); }
 
     /** Draws the cover image into the slot according to FIT. */
     void drawArt(Canvas c, int w, int h) {
@@ -114,7 +183,7 @@ public class CoverView extends View {
         if (mode == 3) mode = r <= (1 + MAX_STRETCH) * (1 + SMART_CROP) ? 2 : 1;
         if (mode == 1 && r < 1.005f) mode = 0;
         if (mode == 1) {
-            Bitmap bl = blurOf(key, bmp);
+            Bitmap bl = blur;
             if (bl != null) {
                 float s = Math.max((float) w / bl.getWidth(), (float) h / bl.getHeight()) * 1.15f;
                 mx.setScale(s, s);

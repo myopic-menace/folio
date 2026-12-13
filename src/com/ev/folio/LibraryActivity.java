@@ -33,11 +33,22 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     Adapter adapter;
     String filterKey;
     String query = "";
+    final java.util.concurrent.ExecutorService searchWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    volatile int searchGeneration;
     final Runnable searchRefresh = new Runnable() { public void run() {
         if (!searching || isFinishing() || isDestroyed()) return;
-        List<Store.Book> found = visible();
-        if (found.equals(adapter.items)) return;
-        adapter.items = found; adapter.buildRows(); adapter.notifyDataSetChanged();
+        final int g = ++searchGeneration;
+        final String q = query.trim().toLowerCase(Locale.ROOT), sort = SORT_KEYS[sortIdx()];
+        final boolean hideFin = st.hideFinished();
+        final Set<Store.Book> excluded = new HashSet<>(pendingRemove);
+        searchWorker.execute(new Runnable() { public void run() {
+            if (g != searchGeneration) return;
+            final List<Store.Book> found = visible(q, null, hideFin, excluded, sort);
+            h.post(new Runnable() { public void run() {
+                if (g != searchGeneration || !searching || isFinishing() || isDestroyed() || found.equals(adapter.items)) return;
+                adapter.items = found; adapter.buildRows(); adapter.notifyDataSetChanged();
+            } });
+        } });
     } };
     boolean searching;
     EditText searchField;
@@ -151,7 +162,11 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         Backup.maybeAuto(this);
     }
 
-    @Override protected void onPause() { super.onPause(); h.removeCallbacks(searchRefresh); if (Sync.listener == this) Sync.setListener(null); }
+    @Override protected void onPause() { super.onPause(); ++searchGeneration; h.removeCallbacks(searchRefresh); if (Sync.listener == this) Sync.setListener(null); }
+
+    @Override protected void onDestroy() {
+        ++searchGeneration; h.removeCallbacks(searchRefresh); searchWorker.shutdownNow(); super.onDestroy();
+    }
 
     @Override protected void onStop() { super.onStop(); if (!pendingRemove.isEmpty()) { h.removeCallbacks(commitRemove); commitRemoval(); } }
 
@@ -260,13 +275,14 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     }
 
     List<Store.Book> visible() {
+        return visible(query.trim().toLowerCase(Locale.ROOT), searching ? null : activeKey(), st.hideFinished(), new HashSet<>(pendingRemove), SORT_KEYS[sortIdx()]);
+    }
+
+    private List<Store.Book> visible(String q, String key, boolean hideFin, Set<Store.Book> excluded, final String sort) {
         List<Store.Book> out = new ArrayList<>();
-        String q = query.trim().toLowerCase(Locale.ROOT);
-        String key = searching ? null : activeKey();
-        boolean hideFin = st.hideFinished();
         synchronized (st) {
             for (Store.Book b : st.books) {
-                if (pendingRemove.contains(b) || !b.shown()) continue;
+                if (excluded.contains(b) || !b.shown()) continue;
                 if (!matches(b, key)) continue;
                 if (hideFin && b.finished && q.isEmpty()) continue;
                 if (!q.isEmpty() && !(b.title.toLowerCase(Locale.ROOT).contains(q)
@@ -276,7 +292,6 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 out.add(b);
             }
         }
-        final String sort = SORT_KEYS[sortIdx()];
         Collections.sort(out, new Comparator<Store.Book>() {
             public int compare(Store.Book a, Store.Book b) {
                 switch (sort) {
@@ -329,6 +344,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
     /** header=true rebuilds the header (chips, search box); false only refreshes the grid and counts. */
     void refresh(boolean header) {
+        ++searchGeneration; h.removeCallbacks(searchRefresh);
         adapter.rebuild(header);
         updatePill();
     }
@@ -736,6 +752,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 public void onTextChanged(CharSequence s, int a, int b, int c) {}
                 public void afterTextChanged(Editable s) {
                     query = s.toString();
+                    ++searchGeneration;
                     h.removeCallbacks(searchRefresh);
                     h.postDelayed(searchRefresh, 100);
                 }

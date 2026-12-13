@@ -285,9 +285,9 @@ public final class Store {
                 o.put("generation", generation); o.put("pos", pos); o.put("where", where);
                 o.put("progress", (double) progress); o.put("opened", b.opened);
                 SharedPreferences.Editor e = reading.edit().putString(b.id, o.toString());
-                if (durable) e.commit(); else e.apply();
+                if (durable) { if (!e.commit()) save(); } else e.apply();
             } catch (Exception e) { e.printStackTrace(); save(); }
-        } else if (durable) reading.edit().commit(); // wait for any pending checkpoint
+        } else if (durable && !reading.edit().commit()) save(); // wait for any pending checkpoint
     }
 
     public synchronized void save() {

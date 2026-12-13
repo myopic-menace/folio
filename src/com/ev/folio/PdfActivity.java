@@ -198,6 +198,11 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         book.where = "Page " + (pdf.currentPage() + 1) + " of " + count;
         book.progress = pdf.progress();
         book.opened = System.currentTimeMillis();
+        // reaching the end of the last page finishes a PDF, as the last page of a book does
+        if (!book.finished && count > 1 && book.progress >= 0.999f) {
+            book.finished = true;
+            Ui.toast(this, "Finished — nice.");
+        }
         st.save();
     }
 

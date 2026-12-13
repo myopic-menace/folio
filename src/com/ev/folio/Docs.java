@@ -50,7 +50,8 @@ public final class Docs {
             if (r.length() > 0) { h.file = f; return h; }
         } catch (IOException ignored) {}
         h.close();
-        File tmp = new File(c.getCacheDir(), "open-" + b.id);
+        // unique per handle: the reader and a background scan may hold the same book at once
+        File tmp = new File(c.getCacheDir(), "open-" + b.id + "-" + System.nanoTime());
         try (InputStream in = stream(c, b); OutputStream out = new FileOutputStream(tmp)) {
             byte[] buf = new byte[65536];
             int n;

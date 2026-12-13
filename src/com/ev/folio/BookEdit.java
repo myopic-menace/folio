@@ -55,10 +55,23 @@ final class BookEdit {
     /** Technical cause of the last "couldn't be changed" failure (for the problem sheet), or null. */
     static volatile String lastDetail;
 
+    /** Reason given when another change to the same book is still running. */
+    static final String BUSY = "Folio is still changing this book — try again in a moment";
+    /** Books whose file is being changed right now: two changes at once would share the same work files. */
+    private static final java.util.Set<String> working = new java.util.HashSet<>();
+
+    static boolean claim(Store.Book b) { synchronized (working) { return working.add(b.id); } }
+    static void release(Store.Book b) { synchronized (working) { working.remove(b.id); } }
+
     static String apply(Context c, Store.Book b, Job job) {
         lastDetail = null;
         if (!"epub".equals(b.fmt)) return "only EPUB files can be changed";
         if (b.id.equals(ReaderActivity.OPEN_ID)) return "the book is open — close it first";
+        if (!claim(b)) return BUSY;
+        try { return applyClaimed(c, b, job); } finally { release(b); }
+    }
+
+    private static String applyClaimed(Context c, Store.Book b, Job job) {
         File orig = new File(c.getCacheDir(), "orig-" + b.id + ".epub");
         File out = new File(c.getCacheDir(), "edit-" + b.id + ".epub");
         try {
@@ -100,6 +113,11 @@ final class BookEdit {
 
     /** Puts the newest backup back. Returns null when done. */
     static String undo(Context c, Store.Book b) {
+        if (!claim(b)) return BUSY;
+        try { return undoClaimed(c, b); } finally { release(b); }
+    }
+
+    private static String undoClaimed(Context c, Store.Book b) {
         File prev = previous(c, b), first = original(c, b);
         File src = prev.exists() ? prev : first.exists() ? first : null;
         if (src == null) return "there is nothing to undo";
@@ -113,6 +131,11 @@ final class BookEdit {
 
     /** Puts the untouched original back and drops both backups. */
     static String restoreOriginal(Context c, Store.Book b) {
+        if (!claim(b)) return BUSY;
+        try { return restoreClaimed(c, b); } finally { release(b); }
+    }
+
+    private static String restoreClaimed(Context c, Store.Book b) {
         File first = original(c, b);
         if (!first.exists()) return "the original is no longer kept";
         int[] map = mapFromCurrent(c, b, first);
@@ -198,6 +221,11 @@ final class BookEdit {
             return rep[0].changed ? null : NO_CHANGE;
         } });
         EpubOptimizer.Report r = rep[0];
+        if (BUSY.equals(err)) {
+            // another change is running: leave the book's state alone so it is looked at again later
+            r = new EpubOptimizer.Report(); r.failure = err;
+            return r;
+        }
         if (r == null) { r = new EpubOptimizer.Report(); r.failure = err == null ? "it couldn't be read" : err; }
         else if (err != null && !NO_CHANGE.equals(err)) { r.changed = false; r.failure = err; }
         b.opt = EpubOptimizer.VERSION;

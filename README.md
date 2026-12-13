@@ -2,13 +2,13 @@
 
 Ev's e-reader (package `com.ev.folio`, no permissions, fully offline): EPUB, PDF, TXT, Markdown, Word, Excel and PowerPoint; linked folders read in place, shelves and series, highlights, search, footnotes, an EPUB Optimizer (junk pages, contents repair, image shrinking, metadata clean-up) and a full in-file metadata editor.
 
-**Latest release: 1.8.3 (versionCode 18).** Complete source.
+**Latest release: 2.2 (versionCode 21).** Complete source.
 
 Layout: `src/com/ev/folio/` (`LibraryActivity`, `ReaderActivity`, `Store`, `Sync`, `Importer`, `Epub`, Office readers, pure-Java EPUB tools `EpubOptimizer`/`EpubWriter`/`OpfMeta`, `BookEdit`), `assets/` reader JS/CSS, `res/`, `art/`, `test/` (see `test/README.md`). Notes and release history: [`docs/folio-notes.md`](docs/folio-notes.md).
 
 ## Build
 
-`TC=/home/claude/tc tools/toolchain.sh` (pinned downloads from GitHub and PyPI; the older `tools/setup-toolchain.sh` also works), restore the key, then `TC=... KEY=folio.p12 KEY_PASS=... VC=20 VN=2.1 ./build.sh` (output in `out/`). Sign only with the saved Folio key (certificate pinned in `signing-cert.sha256`); never create a new key, and if the saved one can't be found, stop and ask. No lambdas or method references (dx).
+`TC=/home/claude/tc tools/toolchain.sh` (pinned downloads from GitHub and PyPI; the older `tools/setup-toolchain.sh` also works), restore the key, then `TC=... KEY=folio.p12 KEY_PASS=... VC=21 VN=2.2 ./build.sh` (output in `out/`). Sign only with the saved Folio key (certificate pinned in `signing-cert.sha256`); never create a new key, and if the saved one can't be found, stop and ask. No lambdas or method references (dx).
 
 ## Signing key
 

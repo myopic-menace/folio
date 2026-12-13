@@ -122,6 +122,8 @@ public final class Sync {
                 Store.Book copy = null;
                 for (Store.Book x : st.books) if (!x.linked() && x.size == e.size && e.name.equals(x.srcName)) { copy = x; break; }
                 if (copy != null) {
+                    // the copy is open in the reader right now: swap it on a later scan, never under the reader
+                    if (copy.id.equals(ReaderActivity.OPEN_ID)) continue;
                     if (copy.file != null) {
                         File cf = new File(copy.file);
                         r.freed += cf.length();

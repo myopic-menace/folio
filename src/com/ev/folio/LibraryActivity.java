@@ -255,7 +255,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
     List<Store.Book> visible() {
         List<Store.Book> out = new ArrayList<>();
-        String q = query.trim().toLowerCase(Locale.ROOT);
+        String q = fold(query.trim());
         String key = searching ? null : activeKey();
         boolean hideFin = st.hideFinished();
         synchronized (st) {
@@ -263,9 +263,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 if (pendingRemove.contains(b) || !b.shown()) continue;
                 if (!matches(b, key)) continue;
                 if (hideFin && b.finished && q.isEmpty()) continue;
-                if (!q.isEmpty() && !(b.title.toLowerCase(Locale.ROOT).contains(q)
-                        || (b.author != null && b.author.toLowerCase(Locale.ROOT).contains(q))
-                        || (b.series != null && b.series.toLowerCase(Locale.ROOT).contains(q))
+                if (!q.isEmpty() && !(has(b.title, q) || has(b.author, q) || has(b.series, q)
                         || has(b.publisher, q) || has(b.isbn, q) || (b.year > 0 && String.valueOf(b.year).equals(q)) || hasAny(b.subjects, q))) continue;
                 out.add(b);
             }
@@ -274,10 +272,10 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         Collections.sort(out, new Comparator<Store.Book>() {
             public int compare(Store.Book a, Store.Book b) {
                 switch (sort) {
-                    case "title": return a.title.compareToIgnoreCase(b.title);
+                    case "title": return titleCmp(a, b);
                     case "author": {
                         int c = sortAuthor(a).compareToIgnoreCase(sortAuthor(b));
-                        return c != 0 ? c : a.title.compareToIgnoreCase(b.title);
+                        return c != 0 ? c : titleCmp(a, b);
                     }
                     case "series": {
                         boolean sa = a.series != null, sb = b.series != null;
@@ -288,18 +286,18 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                             c = Float.compare(a.seriesIndex, b.seriesIndex);
                             if (c != 0) return c;
                         }
-                        return a.title.compareToIgnoreCase(b.title);
+                        return titleCmp(a, b);
                     }
                     case "progress": {
                         float pa = a.finished ? 2 : a.progress, pb = b.finished ? 2 : b.progress;
                         int c = Float.compare(pb, pa);
-                        return c != 0 ? c : a.title.compareToIgnoreCase(b.title);
+                        return c != 0 ? c : titleCmp(a, b);
                     }
                     case "size": return Long.compare(b.size, a.size);
                     case "year": {
                         // oldest first; books without a year go last
                         int ya = a.year > 0 ? a.year : Integer.MAX_VALUE, yb = b.year > 0 ? b.year : Integer.MAX_VALUE;
-                        return ya != yb ? Integer.compare(ya, yb) : a.title.compareToIgnoreCase(b.title);
+                        return ya != yb ? Integer.compare(ya, yb) : titleCmp(a, b);
                     }
                     case "added": return Long.compare(b.added, a.added);
                     default: return Long.compare(Math.max(b.opened, b.added), Math.max(a.opened, a.added));
@@ -309,8 +307,50 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         return out;
     }
 
-    static boolean has(String s, String q) { return s != null && s.toLowerCase(Locale.ROOT).contains(q); }
-    static boolean hasAny(List<String> l, String q) { for (String s : l) if (s.toLowerCase(Locale.ROOT).contains(q)) return true; return false; }
+    static boolean has(String s, String q) { return s != null && fold(s).contains(q); }
+    static boolean hasAny(List<String> l, String q) { for (String s : l) if (has(s, q)) return true; return false; }
+
+    static final java.util.regex.Pattern MARKS = java.util.regex.Pattern.compile("\\p{M}+");
+    /** Lower case without accents, so "pokemon" finds "Pokémon" and "bronte" finds "Brontë". */
+    static String fold(String s) {
+        String l = s.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < l.length(); i++) if (l.charAt(i) > 0x7f) return MARKS.matcher(java.text.Normalizer.normalize(l, java.text.Normalizer.Form.NFD)).replaceAll("");
+        return l;
+    }
+
+    /** Title order as on a bookshop shelf: "The", "A" and "An" are skipped and numbers count up (2 before 10). */
+    static int titleCmp(Store.Book a, Store.Book b) { return natural(titleKey(a.title), titleKey(b.title)); }
+
+    static String titleKey(String t) {
+        String k = fold(t == null ? "" : t.trim());
+        for (String art : new String[]{"the ", "a ", "an "}) if (k.startsWith(art) && k.length() > art.length()) return k.substring(art.length()).trim();
+        return k;
+    }
+
+    static int natural(String a, String b) {
+        int i = 0, j = 0;
+        while (i < a.length() && j < b.length()) {
+            char x = a.charAt(i), y = b.charAt(j);
+            if (Character.isDigit(x) && Character.isDigit(y)) {
+                int si = i, sj = j;
+                while (si < a.length() && a.charAt(si) == '0') si++;
+                while (sj < b.length() && b.charAt(sj) == '0') sj++;
+                int ei = si, ej = sj;
+                while (ei < a.length() && Character.isDigit(a.charAt(ei))) ei++;
+                while (ej < b.length() && Character.isDigit(b.charAt(ej))) ej++;
+                if (ei - si != ej - sj) return (ei - si) - (ej - sj);
+                int c = a.substring(si, ei).compareTo(b.substring(sj, ej));
+                if (c != 0) return c;
+                i = ei; j = ej;
+                while (i < a.length() && Character.isDigit(a.charAt(i))) i++;
+                while (j < b.length() && Character.isDigit(b.charAt(j))) j++;
+                continue;
+            }
+            if (x != y) return x - y;
+            i++; j++;
+        }
+        return (a.length() - i) - (b.length() - j);
+    }
 
     static String sortAuthor(Store.Book b) {
         if (b.authorSort != null && !b.authorSort.trim().isEmpty()) return b.authorSort.trim();
@@ -2108,7 +2148,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     /** Explains, in a sheet that stays up, why something was kept in Folio instead of written into the book file. */
     void fileProblem(final Store.Book b, String what, String err) {
         String tip;
-        if (err.contains("isn't allowed") || err.contains("didn't allow")) tip = "Folio only has permission to read this folder. Open Settings → Linked folders and tap “Allow changes” under the folder, then try once more.";
+        if (err.equals(BookEdit.BUSY)) tip = "Another change to this book (probably Optimize, which runs when books are added) was still running. Wait a moment, then try again.";
+        else if (err.contains("isn't allowed") || err.contains("didn't allow")) tip = "Folio only has permission to read this folder. Open Settings → Linked folders and tap “Allow changes” under the folder, then try once more.";
         else if (err.contains("image couldn't be read")) tip = "Folio couldn't open that picture. Try a JPEG or PNG version of it.";
         else if (err.contains("open")) tip = "Close the book, then try again from the library.";
         else if (err.contains("only EPUB")) tip = "Only EPUB files can be changed. For this file type Folio keeps the change itself.";

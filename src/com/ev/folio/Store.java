@@ -208,14 +208,6 @@ public final class Store {
             if (b.optReport != null && b.optReport.contains("isn't allowed to change")) { b.optReport = null; b.opt = 0; }
             return b;
         }
-
-        /** Copies reading state (not identity) from another entry — used when a copy is replaced by its linked original. */
-        void takeStateFrom(Book o) {
-            progress = o.progress; pos = o.pos; where = o.where; finished = o.finished;
-            opened = o.opened; added = Math.min(added == 0 ? o.added : added, o.added);
-            bookmarks.clear(); bookmarks.addAll(o.bookmarks);
-            if (cover == null) cover = o.cover;
-        }
     }
 
     public static final class Folder { public String uri, name; public boolean scanned; }
@@ -246,28 +238,87 @@ public final class Store {
 
     synchronized void load() {
         books.clear();
-        if (!file.exists()) return;
-        try {
-            JSONArray a = new JSONArray(readText(file));
-            for (int i = 0; i < a.length(); i++) {
-                Book b = Book.fromJson(a.getJSONObject(i));
-                if (b.linked() || (b.file != null && new File(b.file).exists())) books.add(b);
+        File bak = new File(file.getPath() + ".bak");
+        if (file.exists()) {
+            try {
+                parse(readText(file));
+                // a known-good copy, so one damaged write can never empty the library
+                try { copyFile(file, bak); } catch (IOException ignored) {}
+                return;
+            } catch (Exception e) {
+                e.printStackTrace();
+                books.clear();
+                // keep the unreadable file for rescue instead of overwriting it with an empty library on the next save
+                file.renameTo(new File(file.getPath() + ".bad-" + System.currentTimeMillis()));
             }
-        } catch (Exception e) {
-            e.printStackTrace();
+        }
+        if (bak.exists()) {
+            try { parse(readText(bak)); } catch (Exception e) { e.printStackTrace(); books.clear(); }
         }
     }
 
-    public synchronized void save() {
+    private void parse(String json) throws JSONException {
+        JSONArray a = new JSONArray(json);
+        for (int i = 0; i < a.length(); i++) {
+            Book b = Book.fromJson(a.getJSONObject(i));
+            if (b.linked() || (b.file != null && new File(b.file).exists())) books.add(b);
+        }
+    }
+
+    static void copyFile(File from, File to) throws IOException {
+        try (InputStream in = new FileInputStream(from); OutputStream o = new FileOutputStream(to)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+        }
+    }
+
+    /** Disk writes happen here, one at a time, so a page turn never waits for the file system. */
+    private static final java.util.concurrent.ExecutorService WRITER = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final Object writeLock = new Object();
+    private String pendingJson;
+
+    /** Saves the library: the snapshot is taken now, the file is written in the background (newest snapshot wins). */
+    public void save() {
+        final String json = serialize();
+        if (json == null) return;
+        synchronized (writeLock) {
+            boolean queued = pendingJson != null;
+            pendingJson = json;
+            if (queued) return;
+        }
+        WRITER.execute(new Runnable() { public void run() {
+            String j;
+            synchronized (writeLock) { j = pendingJson; pendingJson = null; }
+            if (j != null) write(j);
+        } });
+    }
+
+    /** The library as JSON. Another thread may be changing a book's lists right now; if so, try again. */
+    private synchronized String serialize() {
+        for (int attempt = 0; attempt < 4; attempt++) {
+            try {
+                JSONArray a = new JSONArray();
+                for (Book b : books) a.put(b.toJson());
+                return a.toString();
+            } catch (ConcurrentModificationException e) {
+                Thread.yield();
+            } catch (Exception e) {
+                e.printStackTrace();
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private void write(String json) {
         try {
-            JSONArray a = new JSONArray();
-            for (Book b : books) a.put(b.toJson());
             File tmp = new File(file.getPath() + ".tmp");
             try (FileOutputStream o = new FileOutputStream(tmp)) {
-                o.write(a.toString().getBytes(StandardCharsets.UTF_8));
+                o.write(json.getBytes(StandardCharsets.UTF_8));
                 o.getFD().sync();
             }
-            tmp.renameTo(file);
+            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file); }
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -301,6 +352,7 @@ public final class Store {
             books.remove(b);
             if (b.file != null) new File(b.file).delete();
             if (b.cover != null) new File(b.cover).delete();
+            dropExtras(b);
         }
         save();
     }
@@ -310,7 +362,14 @@ public final class Store {
         books.remove(b);
         if (b.file != null) new File(b.file).delete();
         if (b.cover != null) new File(b.cover).delete();
+        dropExtras(b);
         save();
+    }
+
+    /** What Folio keeps about a book outside the index: Undo copies of its file, folded headings, zoom. */
+    void dropExtras(Book b) {
+        BookEdit.forget(ctx, b);
+        prefs.edit().remove("folds_" + b.id).remove("zoom_" + b.id).apply();
     }
 
     public synchronized void unhideAll() {
@@ -385,6 +444,7 @@ public final class Store {
             if (folderUri.equals(b.folder)) {
                 it.remove();
                 if (b.cover != null) new File(b.cover).delete();
+                dropExtras(b);
             }
         }
         save();

@@ -300,8 +300,8 @@ public class Sheet {
     }
 
     public static TextView label(Activity a, String s) {
-        TextView t = Ui.text(a, s.toUpperCase(java.util.Locale.ROOT), 11, Ui.TEXT3, Ui.MED);
-        t.setLetterSpacing(0.12f);
+        TextView t = Ui.text(a, s.toUpperCase(java.util.Locale.ROOT), 11, Ui.TEXT2, Ui.MONO);
+        t.setLetterSpacing(0.14f);
         t.setPadding(Ui.dp(24), Ui.dp(18), Ui.dp(22), Ui.dp(8));
         return t;
     }

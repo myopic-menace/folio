@@ -475,7 +475,7 @@ public class ReaderActivity extends Activity {
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xF20A0E15, 0xE60A0E15}));
+                new int[]{0xF5172136, 0xEB151F32}));
         View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         topBar.addView(back);
@@ -502,7 +502,7 @@ public class ReaderActivity extends Activity {
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[]{0xF20A0E15, 0xE60A0E15}));
+                new int[]{0xF5172136, 0xEB151F32}));
         LinearLayout info = new LinearLayout(this);
         info.setGravity(Gravity.CENTER_VERTICAL);
         barChapter = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
@@ -1286,13 +1286,13 @@ public class ReaderActivity extends Activity {
         r.setBackground(Ui.glass(16, Ui.GLASS, Ui.STROKE));
         r.setPadding(Ui.dp(14), Ui.dp(4), Ui.dp(14), Ui.dp(4));
         ImageView sun = new ImageView(this);
-        sun.setImageDrawable(new Ic(Ic.SUN, 0xFFFFB45C));
+        sun.setImageDrawable(new Ic(Ic.SUN, 0xFFE9D29C));
         r.addView(sun, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
         final TextView val = Ui.text(this, "", 13, Ui.TEXT2, Ui.MED);
         SeekBar sb = new SeekBar(this);
         sb.setMax(100);
         sb.setProgress(st.prefs.getInt("warm", 0));
-        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFB45C));
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFE9D29C));
         sb.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
         sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x40FFFFFF));
         val.setText(sb.getProgress() == 0 ? "Off" : sb.getProgress() + "%");

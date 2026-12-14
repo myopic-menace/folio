@@ -183,7 +183,7 @@ public class CoverView extends View {
             float ph = Math.max(Ui.dp(3), 3);
             paint.setColor(0x99000000);
             c.drawRect(0, h - ph, w, h, paint);
-            paint.setColor(book.finished ? 0xFF7CF2B5 : Ui.ACCENT);
+            paint.setColor(book.finished ? Ui.GREEN : Ui.ACCENT);
             c.drawRect(0, h - ph, w * (book.finished ? 1f : book.progress), h, paint);
         }
         if (showProgress && book.isNew() && !selecting) drawBadge(c, w);
@@ -239,27 +239,25 @@ public class CoverView extends View {
     }
 
     void drawGenerated(Canvas c, int w, int h) {
-        int hash = (book.title == null ? "" : book.title).hashCode();
-        float hue = ((hash & 0x7fffffff) % 360);
+        int hash = (book.title == null ? "" : book.title).hashCode() & 0x7fffffff;
         boolean note = book.isNote();
         boolean office = Office.is(book.fmt);
-        if (note) hue = 190 + (hash & 0x7fffffff) % 40;
-        if (office) {
-            int base = "docx".equals(book.fmt) ? 214 : "xlsx".equals(book.fmt) ? 146 : 16;
-            hue = (base + ((hash & 0x7fffffff) % 17) - 8 + 360) % 360;
-        }
-        int c1 = Color.HSVToColor(new float[]{hue, note ? .45f : office ? .62f : .6f, note ? .26f : office ? .36f : .38f});
-        int c2 = Color.HSVToColor(new float[]{(hue + 35) % 360, .65f, .12f});
-        paint.setShader(new LinearGradient(0, 0, w * .6f, h, c1, c2, Shader.TileMode.CLAMP));
+        // Frostline: books keep warm, distinct cover tones (dusk, ember, moss, clay); notes are slate and
+        // office files take the tile colours (docx blue, xlsx teal, pptx rose), so a shelf never turns neon
+        int tone = office ? ("docx".equals(book.fmt) ? 0xFF33507E : "xlsx".equals(book.fmt) ? 0xFF2F5A5D : 0xFF6A4562)
+                : note ? 0xFF3A4660 : Ui.COVER_TONES[hash % Ui.COVER_TONES.length];
+        int top = mix(tone, 0xFFFFFFFF, .10f), bottom = mix(tone, 0xFF0B1020, .48f);
+        paint.setShader(new LinearGradient(0, 0, w * .35f, h, top, bottom, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, paint);
-        paint.setShader(new RadialGradient(w * .85f, h * .1f, w * .9f, 0x2EFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        paint.setShader(new RadialGradient(w * .85f, h * .08f, w * .9f, 0x24FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, paint);
         paint.setShader(null);
+        if (!note && !office) drawMotif(c, w, h, hash);
         float pad = w * .11f;
         // accent rule
-        paint.setColor(note ? Ui.ACCENT : office ? Color.HSVToColor(new float[]{hue, .5f, 1f}) : 0xB3FFFFFF);
+        paint.setColor(note || office ? 0xB3D3EFF7 : 0xB3E9DBC0);
         c.drawRect(pad, pad, pad + w * .16f, pad + Math.max(2, w * .012f), paint);
-        tp.setColor(0xF2FFFFFF);
+        tp.setColor(note || office ? 0xF2F0F4FA : 0xF5F3EAD9);
         tp.setTypeface(note || office ? Ui.MED : Typeface.create("serif", Typeface.NORMAL));
         tp.setTextSize(w * (note || office ? .1f : .115f));
         int tw = (int) (w - pad * 2);
@@ -273,9 +271,48 @@ public class CoverView extends View {
         c.restore();
         tp.setTypeface(Ui.MED);
         tp.setTextSize(w * .068f);
-        tp.setColor(0x99FFFFFF);
+        tp.setColor(note || office ? 0x99F0F4FA : 0xA6E9DBC0);
         String foot = book.author != null && !book.author.isEmpty() ? book.author : book.kindLabel();
         foot = TextUtils.ellipsize(foot, tp, tw, TextUtils.TruncateAt.END).toString();
         c.drawText(foot, pad, h - pad, tp);
+    }
+
+    /** One quiet line drawing per cover (a ring, a leaf or a rising arc), so generated covers read as designed, not blank. */
+    void drawMotif(Canvas c, int w, int h, int hash) {
+        Paint m = new Paint(Paint.ANTI_ALIAS_FLAG);
+        m.setStyle(Paint.Style.STROKE);
+        m.setStrokeWidth(Math.max(1.5f, w * .012f));
+        m.setColor(0x38F3EAD9);
+        float cx = w * .5f, cy = h * .66f, r = w * .3f;
+        switch ((hash / 7) % 3) {
+            case 0:
+                c.drawCircle(cx, cy, r, m);
+                m.setColor(0x1FF3EAD9);
+                c.drawCircle(cx, cy, r * 1.32f, m);
+                break;
+            case 1: {
+                Path leaf = new Path();
+                leaf.moveTo(cx, cy - r * 1.15f);
+                leaf.cubicTo(cx + r * 1.05f, cy - r * .55f, cx + r * .7f, cy + r * .85f, cx, cy + r * 1.1f);
+                leaf.cubicTo(cx - r * .7f, cy + r * .85f, cx - r * 1.05f, cy - r * .55f, cx, cy - r * 1.15f);
+                c.drawPath(leaf, m);
+                m.setColor(0x1FF3EAD9);
+                c.drawLine(cx, cy - r * .8f, cx, cy + r * .95f, m);
+                break;
+            }
+            default: {
+                RectF arc = new RectF(cx - r * 1.4f, cy - r * .6f, cx + r * 1.4f, cy + r * 2.2f);
+                c.drawArc(arc, 200, 140, false, m);
+                m.setColor(0x1FF3EAD9);
+                arc.inset(-r * .3f, -r * .3f);
+                c.drawArc(arc, 205, 130, false, m);
+                c.drawCircle(cx + r * .55f, cy - r * .35f, r * .12f, m);
+            }
+        }
+    }
+
+    static int mix(int a, int b, float t) {
+        int ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255, br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+        return 0xFF000000 | (Math.round(ar + (br - ar) * t) << 16) | (Math.round(ag + (bg - ag) * t) << 8) | Math.round(ab + (bb - ab) * t);
     }
 }

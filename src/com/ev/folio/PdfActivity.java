@@ -37,7 +37,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         book = st.byId(getIntent().getStringExtra("id"));
         if (book == null) { finish(); return; }
         root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF05070B);
+        root.setBackgroundColor(0xFF0B1020);
         pdf = new PdfView(this, book, this);
         pdf.setNight(st.pdfNight());
         pdf.setWarmth(st.prefs.getInt("warm", 0) / 100f);
@@ -47,7 +47,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         root.addView(pdf, new FrameLayout.LayoutParams(-1, -1));
 
         pill = Ui.text(this, "", 13, Ui.TEXT, Ui.MED);
-        pill.setBackground(Ui.glass(16, 0xD9101520, Ui.STROKE));
+        pill.setBackground(Ui.frost(16));
         pill.setPadding(Ui.dp(14), Ui.dp(7), Ui.dp(14), Ui.dp(7));
         pill.setAlpha(0);
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -56,7 +56,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
 
         topBar = new LinearLayout(this);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF20A0E15, 0xE60A0E15}));
+        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF5172136, 0xEB151F32}));
         View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         topBar.addView(back);
@@ -86,7 +86,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
 
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF20A0E15, 0xE60A0E15}));
+        bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF5172136, 0xEB151F32}));
         barPage = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
         barPage.setPadding(Ui.dp(22), Ui.dp(14), Ui.dp(22), 0);
         bottomBar.addView(barPage);
@@ -376,13 +376,13 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         wr.setGravity(Gravity.CENTER_VERTICAL);
         wr.setPadding(Ui.dp(24), 0, Ui.dp(22), 0);
         ImageView sun = new ImageView(this);
-        sun.setImageDrawable(new Ic(Ic.SUN, 0xFFFFB45C));
+        sun.setImageDrawable(new Ic(Ic.SUN, 0xFFE9D29C));
         wr.addView(sun, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
         final TextView val = Ui.text(this, "", 13, Ui.TEXT2, Ui.MED);
         SeekBar sb = new SeekBar(this);
         sb.setMax(100);
         sb.setProgress(st.prefs.getInt("warm", 0));
-        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFB45C));
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFE9D29C));
         sb.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
         sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x40FFFFFF));
         val.setText(sb.getProgress() == 0 ? "Off" : sb.getProgress() + "%");

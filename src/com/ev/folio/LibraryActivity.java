@@ -372,9 +372,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     void updateCount() {
         if (countText == null) return;
         int n = shownCount();
-        String s = n == 0 ? "Nothing here yet" : n + (n == 1 ? " item" : " items");
-        if (Sync.isRunning()) s += "  ·  syncing";
-        countText.setText(s);
+        String s = n == 0 ? "On-device library" : n + (n == 1 ? " item" : " items") + " · on this phone";
+        if (Sync.isRunning()) s = (n == 0 ? "" : n + (n == 1 ? " item" : " items") + " · ") + "syncing";
+        countText.setText(s.toUpperCase(java.util.Locale.ROOT));
     }
 
     // ---------------- adapter ----------------
@@ -738,11 +738,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        TextView t = Ui.heading(this, "Library", 32);
-        titles.addView(t);
-        countText = Ui.text(this, "", 13, Ui.TEXT2, Ui.REG);
-        countText.setPadding(Ui.dp(2), Ui.dp(6), 0, 0);
+        // Frostline header: a quiet monospace kicker (how many, syncing) over the title
+        countText = Ui.kicker(this, "", true);
+        countText.setPadding(Ui.dp(2), 0, 0, Ui.dp(6));
         titles.addView(countText);
+        TextView t = Ui.heading(this, "Library", 30);
+        titles.addView(t);
         top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
         int n = shownCount();
         if (n > 0) {
@@ -780,13 +781,26 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             // tells the list to keep this exact row (and its focus) instead of recycling it when results change
             et.setHasTransientState(true);
             searchField = et;
+            // Frostline search: a frosted pill with the magnifier in muted ice
+            et.setBackground(null);
+            et.setPadding(Ui.dp(10), Ui.dp(14), Ui.dp(18), Ui.dp(14));
+            et.setTextSize(16);
+            LinearLayout pillBox = new LinearLayout(this);
+            pillBox.setGravity(Gravity.CENTER_VERTICAL);
+            pillBox.setMinimumHeight(Ui.dp(52));
+            pillBox.setPadding(Ui.dp(18), 0, Ui.dp(4), 0);
+            pillBox.setBackground(Ui.frost(26));
+            ImageView mag = new ImageView(this);
+            mag.setImageDrawable(new Ic(Ic.SEARCH, Ui.TEXT2));
+            pillBox.addView(mag, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
+            pillBox.addView(et, new LinearLayout.LayoutParams(0, -2, 1f));
             LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
             el.topMargin = Ui.dp(18);
-            hd.addView(et, el);
+            hd.addView(pillBox, el);
             et.requestFocus();
-            et.setAlpha(0f);
-            et.setTranslationY(-Ui.dp(8));
-            et.animate().alpha(1f).translationY(0).setDuration(260).setInterpolator(Ui.easeOut()).start();
+            pillBox.setAlpha(0f);
+            pillBox.setTranslationY(-Ui.dp(8));
+            pillBox.animate().alpha(1f).translationY(0).setDuration(260).setInterpolator(Ui.easeOut()).start();
             et.post(new Runnable() { public void run() {
                 ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
             } });

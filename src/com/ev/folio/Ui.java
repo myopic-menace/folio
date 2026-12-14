@@ -10,13 +10,13 @@ import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 
-/** Shared look: the Discovery look (night navy, solid cards with a fine edge, aqua accent), shared with Prism and Habits. */
+/** Shared look: Frostline (dark slate, solid cards with a 1px ice edge, frost only on floating controls, aqua accent), shared with every app. */
 public final class Ui {
     public static final int BG = 0xFF0F1626;
     /** Frostline surfaces: sunken (fields, unselected chips), solid card, tile, selected slate, and the 1px ice edge used for outlines. */
     public static final int VOID = 0xFF172136, CARD = 0xFF1F2B42, TILE = 0xFF1F2B42, RAISED = 0xFF37485C, DIVIDER = 0x29D3EFF7;
     /** Status colours, used only to say how something stands. */
-    public static final int GREEN = 0xFF5EDB8C, AMBER = 0xFFF2D3A0;
+    public static final int GREEN = 0xFF86DCCB, AMBER = 0xFFE9D29C;
     /** Accent is a runtime setting (same choices as Habits); init() loads it. */
     public static int ACCENT = 0xFFA8E4F2;
     public static int ACCENT_DIM = 0x33A8E4F2;
@@ -36,7 +36,7 @@ public final class Ui {
     public static final int STROKE = 0x29D3EFF7;
     public static final int PANEL = 0xFF212D44;
     public static final int BAR = 0xEB222848;
-    public static final int DANGER = 0xFFFFA09A;
+    public static final int DANGER = 0xFFEFA8C8;
 
     public static final Typeface REG = Typeface.create("sans-serif", Typeface.NORMAL);
     public static final Typeface MED = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -67,6 +67,16 @@ public final class Ui {
 
     /** A Frostline card: solid slate, 1px ice edge, 20dp corners. */
     public static GradientDrawable card() { return glass(20, CARD, STROKE); }
+
+    /** A Frostline kicker: small spaced capitals in monospace (aqua for a card's label, muted for a section). */
+    public static TextView kicker(Context c, String s, boolean quiet) {
+        TextView t = text(c, s.toUpperCase(java.util.Locale.ROOT), 11f, quiet ? TEXT2 : ACCENT, MONO);
+        t.setLetterSpacing(0.14f);
+        return t;
+    }
+
+    /** Frostline warm cover tones (dusk, ember, moss, clay): books stay warm and distinct from the slate UI. */
+    public static final int[] COVER_TONES = {0xFF635C71, 0xFF5F5951, 0xFF4F5E57, 0xFF6E5452};
 
     /**
      * Frostline glass for the few floating things (the Continue card, selection and undo bars): plum-tinted

@@ -10,42 +10,52 @@ import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 
-/** Shared look: Frostline (dark slate, solid cards with a 1px ice edge, frost only on floating controls, aqua accent), shared with every app. */
+/**
+ * Shared look: Aurora (Afterglow backdrop, Open style). Content sits straight on a teal-slate sky with no boxes,
+ * titles are big wide capitals, light marks what is active, and the thick teal-blue-violet aurora appears only on
+ * progress bars and sliders. Floating things (sheets, bars, the search pill) use the Afterglow glass panel.
+ */
 public final class Ui {
-    public static final int BG = 0xFF0F1626;
-    /** Frostline surfaces: sunken (fields, unselected chips), solid card, tile, selected slate, and the 1px ice edge used for outlines. */
-    public static final int VOID = 0xFF172136, CARD = 0xFF1F2B42, TILE = 0xFF1F2B42, RAISED = 0xFF37485C, DIVIDER = 0x29D3EFF7;
+    public static final int BG = 0xFF0B1421;
+    /** Aurora surfaces: sunken (fields), panel fill, tile, a lit slate, the hairline used between rows, and the edge of floating panels. */
+    public static final int VOID = 0xFF0F1A27, CARD = 0xFF152532, TILE = 0xFF152532, RAISED = 0xFF253B4B, DIVIDER = 0x14FFFFFF;
+    /** The aurora itself: teal, blue, violet (the sleep-stage colours). */
+    public static final int TEAL = 0xFF5EE9D4, BLUE = 0xFF7AA7FF, VIOLET = 0xFFA78BFA;
+    public static final int[] AURORA = {TEAL, BLUE, VIOLET};
+    public static final float[] AURORA_STOPS = {0f, 0.55f, 1f};
     /** Status colours, used only to say how something stands. */
-    public static final int GREEN = 0xFF86DCCB, AMBER = 0xFFE9D29C;
+    public static final int GREEN = 0xFF5EE9D4, AMBER = 0xFFE9D29C;
     /** Accent is a runtime setting (same choices as Habits); init() loads it. */
-    public static int ACCENT = 0xFFA8E4F2;
-    public static int ACCENT_DIM = 0x33A8E4F2;
+    public static int ACCENT = TEAL;
+    public static int ACCENT_DIM = 0x335EE9D4;
     /** Text / icon colour that reads well on top of the accent (dark for light accents, white for dark ones). */
-    public static int ON_ACCENT = 0xFF0F1626;
+    public static int ON_ACCENT = 0xFF06181D;
     /** Second / third background glow colors that go with the accent. */
-    public static int ORB2 = 0xFFB3A4E8, ORB3 = 0xFF86DCCB;
+    public static int ORB2 = BLUE, ORB3 = VIOLET;
     public static String accentKey = "cyan";
     public static final String[] ACCENTS = {"cyan", "violet", "coral", "mint", "mono", "you"};   // + "custom" (colour picker)
-    public static final String[] ACCENT_NAMES = {"Aqua", "Violet", "Coral", "Mint", "Mono", "You"};
-    public static final int TEXT = 0xFFF0F4FA;
-    public static final int TEXT2 = 0xFFA9B5C8;
-    public static final int TEXT3 = 0xFF7F8BA0;
-    /** Kept names from the glass look; they hold the Frostline solid surfaces (glass is only frost(), for floating controls). */
+    public static final String[] ACCENT_NAMES = {"Aurora", "Violet", "Coral", "Mint", "Mono", "You"};
+    public static final int TEXT = 0xFFEEF3FA;
+    public static final int TEXT2 = 0xFFB4C0D1;
+    public static final int TEXT3 = 0xFF93A1B5;
+    /** Kept names from the older looks; they hold the Aurora surfaces. */
     public static final int GLASS = TILE;
     public static final int GLASS_HI = RAISED;
-    public static final int STROKE = 0x29D3EFF7;
-    public static final int PANEL = 0xFF212D44;
-    public static final int BAR = 0xEB222848;
+    public static final int STROKE = 0x26A0D7E1;
+    public static final int PANEL = 0xFF132230;
+    public static final int BAR = 0xF0132230;
     public static final int DANGER = 0xFFEFA8C8;
 
     public static final Typeface REG = Typeface.create("sans-serif", Typeface.NORMAL);
     public static final Typeface MED = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     public static final Typeface LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL);
-    /** Kickers: small spaced capitals in the phone's monospace face. */
-    public static final Typeface MONO = Typeface.create("monospace", Typeface.BOLD);
-    /** Headings. The phone's own font, medium and tightly spaced; switch this one line to use a bundled face instead. */
+    /** Small capitals in the wide display face (kept name from the monospace kickers). */
+    public static Typeface MONO = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    /** Headings: the phone's own font, medium and tightly spaced. */
     public static final Typeface DISPLAY = MED;
-    public static final float DISPLAY_SPACING = -0.02f;
+    public static final float DISPLAY_SPACING = -0.01f;
+    /** Wide display face (Michroma, bundled) for screen titles, the app name and section labels; init() loads it. */
+    public static Typeface WIDE = Typeface.create("sans-serif", Typeface.NORMAL);
 
     /** A heading in the display face. */
     public static TextView heading(Context c, CharSequence s, float sp) {
@@ -54,47 +64,185 @@ public final class Ui {
         return t;
     }
 
-    /** The one main action on a screen: an aqua pill with dark text. */
+    /** A screen title: big wide capitals, spaced out (Open style). */
+    public static TextView title(Context c, CharSequence s, float sp) {
+        TextView t = text(c, s.toString().toUpperCase(java.util.Locale.ROOT), sp, 0xFFF6F9FC, WIDE);
+        t.setLetterSpacing(0.16f);
+        t.setSingleLine(true);
+        return t;
+    }
+
+    /** The one main action on a screen, Open style: no box, white label over a teal hairline that fades out. */
     public static TextView primary(Context c, String s) {
-        TextView t = text(c, s, 14.5f, ON_ACCENT, MED);
+        TextView t = text(c, s, 15.5f, TEXT, MED);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(18), dp(10), dp(18), dp(10));
-        t.setBackground(ripple(glass(999, ACCENT, 0), 999));
+        t.setPadding(dp(18), dp(12), dp(18), dp(12));
+        openPrimary(t);
         t.setClickable(true);
         pressable(t);
         return t;
     }
 
-    /** A Frostline card: solid slate, 1px ice edge, 20dp corners. */
-    public static GradientDrawable card() { return glass(20, CARD, STROKE); }
+    /** Turns a button into the Open primary: white label, teal underline that fades to the right. */
+    public static void openPrimary(TextView t) {
+        t.setTextColor(0xFFF6F9FC);
+        t.setBackground(ripple(underline(), 14));
+    }
 
-    /** A Frostline kicker: small spaced capitals in monospace (aqua for a card's label, muted for a section). */
+    /** A 1.5dp teal line along the bottom edge, fading from full teal to faint. */
+    public static Drawable underline() {
+        GradientDrawable line = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{ACCENT, alpha(ACCENT, 0x26)});
+        LayerDrawable ld = new LayerDrawable(new Drawable[]{line});
+        ld.setLayerHeight(0, Math.max(2, dp(1.5f)));
+        ld.setLayerGravity(0, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL);
+        return ld;
+    }
+
+    /** Open style has no boxes: a "card" is see-through, so content sits straight on the sky. */
+    public static GradientDrawable card() { return glass(20, 0, 0); }
+
+    /** A section label: small wide capitals, generously spaced (teal for a label that names a thing, soft white for a section). */
     public static TextView kicker(Context c, String s, boolean quiet) {
-        TextView t = text(c, s.toUpperCase(java.util.Locale.ROOT), 11f, quiet ? TEXT2 : ACCENT, MONO);
-        t.setLetterSpacing(0.14f);
+        TextView t = text(c, s.toUpperCase(java.util.Locale.ROOT), 9.5f, quiet ? 0xFFE3E9F2 : ACCENT, WIDE);
+        t.setLetterSpacing(0.3f);
         return t;
     }
 
-    /** Frostline warm cover tones (dusk, ember, moss, clay): books stay warm and distinct from the slate UI. */
+    /** A section heading row, Open style: wide spaced label on the left, a quiet note on the right, a hairline under both. */
+    public static LinearLayout section(Context c, String label, CharSequence right) {
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView l = kicker(c, label, true);
+        l.setSingleLine(true);
+        l.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(l, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView r = text(c, right == null ? "" : right, 12.5f, TEXT2, REG);
+        r.setSingleLine(true);
+        row.addView(r);
+        box.addView(row);
+        View line = new View(c);
+        line.setBackgroundColor(DIVIDER);
+        LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
+        ll.topMargin = dp(10);
+        box.addView(line, ll);
+        return box;
+    }
+
+    /** The aurora mark: sixteen short rays in teal, long and short in turn (the app bar's emblem). */
+    public static class Mark extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        public Mark(Context c) { super(c); p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); }
+        @Override protected void onDraw(Canvas c) {
+            float s = Math.min(getWidth(), getHeight()) / 24f, cx = getWidth() / 2f, cy = getHeight() / 2f;
+            p.setColor(TEAL);
+            p.setStrokeWidth(1.25f * s);
+            for (int i = 0; i < 16; i++) {
+                double a = i / 16.0 * Math.PI * 2;
+                float r0 = 1.6f * s, r1 = (i % 2 == 1 ? 7.2f : 10.2f) * s;
+                c.drawLine(cx + (float) Math.cos(a) * r0, cy + (float) Math.sin(a) * r0, cx + (float) Math.cos(a) * r1, cy + (float) Math.sin(a) * r1, p);
+            }
+        }
+    }
+
+    /** Aurora gradient across a span (teal, blue, violet). */
+    public static LinearGradient auroraShader(float x0, float y0, float x1, float y1) {
+        return new LinearGradient(x0, y0, x1, y1, AURORA, AURORA_STOPS, Shader.TileMode.CLAMP);
+    }
+
+    /** Thick aurora progress bar (Vivid's bar on the Open base): a faint track with a glowing teal-blue-violet fill. */
+    public static class AuroraBar extends View {
+        float value;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final RectF rf = new RectF();
+        final float thick;
+        public AuroraBar(Context c, float thickDp) { super(c); thick = dp(thickDp); setLayerType(LAYER_TYPE_SOFTWARE, null); }
+        public void setValue(float v) { value = Math.max(0f, Math.min(1f, v)); invalidate(); }
+        @Override protected void onMeasure(int w, int h) {
+            setMeasuredDimension(MeasureSpec.getSize(w), Math.round(thick + dp(16)));
+        }
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), cy = getHeight() / 2f, r = thick / 2f;
+            p.setShader(null);
+            p.clearShadowLayer();
+            p.setColor(0x1FFFFFFF);
+            rf.set(0, cy - r, w, cy + r);
+            c.drawRoundRect(rf, r, r, p);
+            if (value <= 0f) return;
+            float fw = Math.max(thick, w * value);
+            rf.set(0, cy - r, fw, cy + r);
+            p.setShader(auroraShader(0, 0, fw, 0));
+            p.setShadowLayer(dp(6), 0, 0, alpha(BLUE, 0x8C));
+            c.drawRoundRect(rf, r, r, p);
+            p.clearShadowLayer();
+        }
+    }
+
+    /** Thick aurora slider: a 6dp track with the aurora fill and a lit white knob with a violet halo. Pass colors to tint it (e.g. warmth). */
+    public static void styleSlider(SeekBar sb, int[] colors) {
+        int h = dp(6);
+        GradientDrawable track = new GradientDrawable();
+        track.setColor(0x1FFFFFFF);
+        track.setCornerRadius(h / 2f);
+        GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, colors == null ? AURORA : colors);
+        fill.setCornerRadius(h / 2f);
+        ClipDrawable clip = new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL);
+        LayerDrawable ld = new LayerDrawable(new Drawable[]{track, clip});
+        ld.setId(0, android.R.id.background);
+        ld.setId(1, android.R.id.progress);
+        for (int i = 0; i < 2; i++) { ld.setLayerHeight(i, h); ld.setLayerGravity(i, Gravity.CENTER_VERTICAL | Gravity.FILL_HORIZONTAL); }
+        sb.setProgressTintList(null);
+        sb.setProgressBackgroundTintList(null);
+        sb.setThumbTintList(null);
+        sb.setProgressDrawable(ld);
+        int halo = colors == null ? VIOLET : colors[colors.length - 1];
+        GradientDrawable knob = new GradientDrawable();
+        knob.setShape(GradientDrawable.OVAL);
+        knob.setColor(0xFFF4F1FF);
+        knob.setStroke(dp(3), alpha(halo, 0x66));
+        knob.setSize(dp(21), dp(21));
+        sb.setThumb(knob);
+        sb.setSplitTrack(false);
+        sb.setMinHeight(h);
+        sb.setMaxHeight(h);
+    }
+
+    /** A selected/unselected choice in a row of options: teal-lit when chosen (tint, edge, teal label), a hairline outline when not. */
+    public static void styleChoice(TextView t, boolean on, float radiusDp) {
+        t.setTextColor(on ? ACCENT : TEXT2);
+        t.setBackground(ripple(on ? glass(radiusDp, alpha(ACCENT, 0x1A), alpha(ACCENT, 0x80)) : glass(radiusDp, 0, STROKE), radiusDp));
+    }
+
+    /** Warm cover tones (dusk, ember, moss, clay): books stay warm and distinct from the slate UI. */
     public static final int[] COVER_TONES = {0xFF635C71, 0xFF5F5951, 0xFF4F5E57, 0xFF6E5452};
 
     /**
-     * Frostline glass for the few floating things (the Continue card, selection and undo bars): plum-tinted
-     * navy with a soft sheen from the top left and a 1px ice edge. Android can't blur what is behind a view
-     * on every phone, so the fill is nearly opaque.
+     * Afterglow glass for the few floating things (selection and undo bars, the search pill): the deep teal-slate
+     * of the Discovery OS window, lighter at the top left, with a soft sheen and a faint ice edge. Android can't
+     * blur what is behind a view on every phone, so the fill is nearly opaque.
      */
     public static Drawable frost(float radiusDp) {
-        GradientDrawable base = glass(radiusDp, 0xF0262846, 0);
-        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0x1AFFFFFF, 0x05FFFFFF, 0x00FFFFFF});
+        GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xF51B2E3A, 0xF5132230, 0xF50C1522});
+        base.setCornerRadius(dp(radiusDp));
+        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0x0FFFFFFF, 0x03FFFFFF, 0x00FFFFFF});
         sheen.setCornerRadius(dp(radiusDp));
         sheen.setStroke(Math.max(1, dp(1)), STROKE);
         return new android.graphics.drawable.LayerDrawable(new Drawable[]{base, sheen});
+    }
+
+    static int blend(int a, int b, float t) {
+        int r = Math.round(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t);
+        int g = Math.round(((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t);
+        int bl = Math.round((a & 255) * (1 - t) + (b & 255) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
     }
 
     static float density = 3f;
 
     public static void init(Context c) {
         density = c.getResources().getDisplayMetrics().density;
+        try { WIDE = Typeface.createFromAsset(c.getAssets(), "fonts/Michroma-Regular.ttf"); MONO = WIDE; } catch (RuntimeException e) { /* keep the system face */ }
         String key = c.getSharedPreferences("folio", Context.MODE_PRIVATE).getString("accent", "cyan");
         accentKey = key;
         ACCENT = accentColor(c, key);
@@ -114,7 +262,7 @@ public final class Ui {
                 ORB3 = Color.HSVToColor(new float[]{(hsv[0] + 310) % 360, Math.max(0.35f, hsv[1]), Math.max(0.7f, hsv[2])});
                 break;
             }
-            default: ORB2 = 0xFFB3A4E8; ORB3 = 0xFF86DCCB; break;
+            default: ORB2 = BLUE; ORB3 = VIOLET; break;
         }
     }
 
@@ -126,7 +274,7 @@ public final class Ui {
             case "mono": return 0xFFE4E9F2;
             case "you": return Build.VERSION.SDK_INT >= 31 ? c.getColor(android.R.color.system_accent1_200) : 0xFF3DDCFF;
             case "custom": return 0xFF000000 | c.getSharedPreferences("folio", Context.MODE_PRIVATE).getInt("accent_custom", 0xFF3DDCFF);
-            default: return 0xFFA8E4F2;   // "cyan" key kept so saved choices still load; it is Discovery aqua now
+            default: return TEAL;   // "cyan" key kept so saved choices still load; it is the aurora teal now
         }
     }
 
@@ -140,7 +288,7 @@ public final class Ui {
     static float ch(int v) { float x = v / 255f; return x <= 0.03928f ? x / 12.92f : (float) Math.pow((x + 0.055f) / 1.055f, 2.4f); }
 
     /** Dark ink on light colours, white on dark ones. */
-    public static int onColor(int c) { return luminance(c) > 0.33f ? 0xFF0F1626 : 0xFFFFFFFF; }
+    public static int onColor(int c) { return luminance(c) > 0.33f ? 0xFF06181D : 0xFFFFFFFF; }
 
     /** Lift a colour toward white until it reads on the near-black background. */
     public static int readableOnDark(int c) {
@@ -223,14 +371,14 @@ public final class Ui {
 
     public static View iconButton(Context c, int icon, int iconColor, int fill) {
         FrameLayout f = new FrameLayout(c);
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        boolean solid = fill == ACCENT;
-        g.setColor(solid ? fill : 0x00000000);
-        if (!solid) g.setStroke(Math.max(1, dp(1)), DIVIDER);
-        f.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30FFFFFF), g, null));
+        // Open style: no circle. The main action (accent fill asked for) shows as a teal icon instead.
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(0xFFFFFFFF);
+        f.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30FFFFFF), null, mask));
+        boolean main = fill == ACCENT;
         ImageView iv = new ImageView(c);
-        iv.setImageDrawable(new Ic(icon, iconColor));
+        iv.setImageDrawable(new Ic(icon, main ? ACCENT : iconColor == TEXT ? 0xFFDFE6F0 : iconColor));
         f.addView(iv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
         f.setLayoutParams(new ViewGroup.LayoutParams(dp(44), dp(44)));
         f.setClickable(true);
@@ -254,7 +402,7 @@ public final class Ui {
     }
 
     public static TextView pill(Context c, String s, boolean on) {
-        TextView t = text(c, s, 13.5f, on ? ON_ACCENT : 0xFFCAD4E5, MED);
+        TextView t = text(c, s, 13.5f, on ? ACCENT : 0xFFCAD4E5, MED);
         t.setPadding(dp(14), dp(8), dp(14), dp(8));
         t.setGravity(Gravity.CENTER);
         stylePill(t, on);
@@ -262,9 +410,9 @@ public final class Ui {
     }
 
     public static void stylePill(TextView t, boolean on) {
-        // Frostline chip: aqua fill with dark text when chosen, sunken with an ice edge when not
-        t.setTextColor(on ? ON_ACCENT : 0xFFCAD4E5);
-        t.setBackground(ripple(glass(12, on ? ACCENT : VOID, on ? 0 : DIVIDER), 12));
+        // Open chip: no fill. Chosen = teal label with a lit hairline edge; not chosen = soft label, faint edge
+        t.setTextColor(on ? ACCENT : 0xFFC3CEDC);
+        t.setBackground(ripple(glass(999, on ? alpha(ACCENT, 0x14) : 0, on ? alpha(ACCENT, 0x8C) : STROKE), 999));
     }
 
     public static void edgeToEdge(Activity a) {
@@ -294,22 +442,50 @@ public final class Ui {
 
     public static void toast(Context c, String s) { Toast.makeText(c, s, Toast.LENGTH_SHORT).show(); }
 
-    /** Frostline backdrop: dark slate with a faint teal glow top left and a plum glow bottom right. */
+    /**
+     * Afterglow backdrop: teal-slate at the top (lighter at the top left) fading to night blue, with one soft,
+     * out-of-focus band of aurora light across the upper third: teal on the left, blue and violet to the right.
+     * Painted once per size into a bitmap, so scrolling costs nothing.
+     */
     public static class BgDrawable extends Drawable {
-        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         int lw, lh;
-        RadialGradient teal, plum;
+        Bitmap cache;
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
-            if (b.width() != lw || b.height() != lh) {
+            if (b.width() <= 0 || b.height() <= 0) return;
+            if (cache == null || b.width() != lw || b.height() != lh) {
                 lw = b.width(); lh = b.height();
-                float r = Math.max(lw, lh) * .62f;
-                teal = new RadialGradient(0, 0, r, 0x5C487A8C, 0x00487A8C, Shader.TileMode.CLAMP);
-                plum = new RadialGradient(lw, lh, r, 0x5C624A86, 0x00624A86, Shader.TileMode.CLAMP);
+                // paint at half size and scale up: the backdrop is all soft gradients
+                int w = Math.max(1, lw / 2), h = Math.max(1, lh / 2);
+                if (cache != null) cache.recycle();
+                cache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                paint(new Canvas(cache), w, h);
             }
-            p.setShader(null); p.setColor(BG); c.drawRect(b, p);
-            p.setShader(teal); c.drawRect(b, p);
-            p.setShader(plum); c.drawRect(b, p);
+            p.setShader(null);
+            c.drawBitmap(cache, null, b, p);
+        }
+        static void paint(Canvas c, int w, int h) {
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+            p.setShader(new LinearGradient(0, 0, 0, h * 0.82f, new int[]{0xFF172A38, 0xFF122030, 0xFF0B1421}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, w, h, p);
+            // the lighter teal-slate corner at the top left
+            glow(c, p, 0, 0, w * 0.95f, h * 0.32f, 0xFF1D323E, 0.85f);
+            // the band of light
+            glow(c, p, w * 0.22f, h * 0.30f, w * 0.80f, h * 0.15f, TEAL, 0.22f);
+            glow(c, p, w * 0.55f, h * 0.27f, w * 0.70f, h * 0.10f, blend(TEAL, BLUE, 0.45f), 0.12f);
+            glow(c, p, w * 0.92f, h * 0.29f, w * 0.70f, h * 0.15f, blend(BLUE, VIOLET, 0.55f), 0.20f);
+            glow(c, p, w * 0.45f, h * 0.36f, w * 0.55f, h * 0.08f, TEAL, 0.07f);
+        }
+        /** A soft elliptical glow (radial gradient stretched to rx by ry). */
+        static void glow(Canvas c, Paint p, float x, float y, float rx, float ry, int color, float gain) {
+            int a = Math.round(255 * gain);
+            p.setShader(new RadialGradient(0, 0, 1f, new int[]{alpha(color, a), alpha(color, Math.round(a * 0.45f)), alpha(color, 0)}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+            c.save();
+            c.translate(x, y);
+            c.scale(rx, ry);
+            c.drawCircle(0, 0, 1f, p);
+            c.restore();
         }
         @Override public void setAlpha(int a) {}
         @Override public void setColorFilter(ColorFilter cf) {}

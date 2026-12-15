@@ -180,11 +180,14 @@ public class CoverView extends View {
             drawGenerated(c, w, h);
         }
         if (showProgress && (book.progress > 0.001f || book.finished)) {
-            float ph = Math.max(Ui.dp(3), 3);
+            float ph = Math.max(Ui.dp(4), 4);
             paint.setColor(0x99000000);
             c.drawRect(0, h - ph, w, h, paint);
-            paint.setColor(book.finished ? Ui.GREEN : Ui.ACCENT);
-            c.drawRect(0, h - ph, w * (book.finished ? 1f : book.progress), h, paint);
+            // the aurora (teal, blue, violet) on progress, like every progress bar in the Aurora look
+            float pw = w * (book.finished ? 1f : book.progress);
+            paint.setShader(Ui.auroraShader(0, 0, Math.max(pw, 1), 0));
+            c.drawRect(0, h - ph, pw, h, paint);
+            paint.setShader(null);
         }
         if (showProgress && book.isNew() && !selecting) drawBadge(c, w);
         if (selecting) {

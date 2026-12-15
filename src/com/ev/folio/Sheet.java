@@ -45,7 +45,13 @@ public class Sheet {
         scrim.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismiss(); } });
         panel = new DragPanel();
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Ui.glassTop(24, Ui.PANEL, Ui.STROKE));
+        // Afterglow panel: the deep teal-slate of the Discovery OS window, lighter at the top left
+        android.graphics.drawable.GradientDrawable pg = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{0xFF1B2E3A, 0xFF132230, 0xFF0C1522});
+        float pr = Ui.dp(26);
+        pg.setCornerRadii(new float[]{pr, pr, pr, pr, 0, 0, 0, 0});
+        pg.setStroke(Math.max(1, Ui.dp(0.8f)), Ui.STROKE);
+        panel.setBackground(pg);
         panel.setClickable(true);
         int navBottom = 0;
         WindowInsets wi = host.getRootWindowInsets();
@@ -269,20 +275,24 @@ public class Sheet {
         }
         @Override protected void onDraw(android.graphics.Canvas c) {
             float w = getWidth(), h = getHeight(), r = h / 2;
-            // Discovery switch: void with a divider edge when off, solid aqua when on
-            int track = blend(Ui.VOID, Ui.ACCENT, pos);
+            // Open switch: an empty track with a faint edge when off; lit when on (teal tint, teal edge, glowing teal knob)
+            int track = blend(0x00000000, Ui.alpha(Ui.ACCENT, 0x26), pos);
             p.setStyle(android.graphics.Paint.Style.FILL);
             p.setColor(track);
             c.drawRoundRect(0, 0, w, h, r, r, p);
             float sw = Math.max(1, Ui.dp(1));
             p.setStyle(android.graphics.Paint.Style.STROKE);
             p.setStrokeWidth(sw);
-            p.setColor(blend(Ui.DIVIDER, Ui.ACCENT, pos));
+            p.setColor(blend(Ui.STROKE, Ui.ACCENT, pos));
             c.drawRoundRect(sw / 2, sw / 2, w - sw / 2, h - sw / 2, r - sw / 2, r - sw / 2, p);
             p.setStyle(android.graphics.Paint.Style.FILL);
             float knobR = r - Ui.dp(3);
             float x = r + (w - 2 * r) * pos;
-            p.setColor(blend(0xFFA9B5CA, Ui.ON_ACCENT, pos));
+            if (pos > 0.01f) {
+                p.setColor(Ui.alpha(Ui.ACCENT, Math.round(0x40 * pos)));
+                c.drawCircle(x, r, knobR + Ui.dp(2.5f), p);
+            }
+            p.setColor(blend(0xFFA9B5CA, Ui.ACCENT, pos));
             c.drawCircle(x, r, knobR, p);
         }
         static int blend(int a, int b, float t) {
@@ -300,8 +310,8 @@ public class Sheet {
     }
 
     public static TextView label(Activity a, String s) {
-        TextView t = Ui.text(a, s.toUpperCase(java.util.Locale.ROOT), 11, Ui.TEXT2, Ui.MONO);
-        t.setLetterSpacing(0.14f);
+        TextView t = Ui.text(a, s.toUpperCase(java.util.Locale.ROOT), 9.5f, 0xFFE3E9F2, Ui.MONO);
+        t.setLetterSpacing(0.3f);
         t.setPadding(Ui.dp(24), Ui.dp(18), Ui.dp(22), Ui.dp(8));
         return t;
     }

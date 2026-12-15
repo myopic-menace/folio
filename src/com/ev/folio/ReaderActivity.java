@@ -475,7 +475,7 @@ public class ReaderActivity extends Activity {
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                new int[]{0xF51B2E3A, 0xF2132230, 0xF00F1A27}));
+                new int[]{0xF5222D44, 0xF21B243B, 0xF0131A2E}));
         View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         topBar.addView(back);
@@ -502,7 +502,7 @@ public class ReaderActivity extends Activity {
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[]{0xF50C1522, 0xF2132230, 0xF0172A38}));
+                new int[]{0xF50F1528, 0xF2182138, 0xF0222D44}));
         LinearLayout info = new LinearLayout(this);
         info.setGravity(Gravity.CENTER_VERTICAL);
         barChapter = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);

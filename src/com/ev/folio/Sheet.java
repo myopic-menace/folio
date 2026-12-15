@@ -45,9 +45,10 @@ public class Sheet {
         scrim.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismiss(); } });
         panel = new DragPanel();
         panel.setOrientation(LinearLayout.VERTICAL);
-        // Afterglow panel: the deep teal-slate of the Discovery OS window, lighter at the top left
+        // Northlight blue glass: the panel blues at 65%, over the blurred screen behind (opaque where Android can't blur)
+        int ga = Build.VERSION.SDK_INT >= 31 && blurTarget != null ? Ui.GLASS_A : 0xF5;
         android.graphics.drawable.GradientDrawable pg = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{0xFF1B2E3A, 0xFF132230, 0xFF0C1522});
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{Ui.alpha(0xFF222D44, ga), Ui.alpha(0xFF182138, ga), Ui.alpha(0xFF0F1528, ga)});
         float pr = Ui.dp(26);
         pg.setCornerRadii(new float[]{pr, pr, pr, pr, 0, 0, 0, 0});
         pg.setStroke(Math.max(1, Ui.dp(0.8f)), Ui.STROKE);
@@ -92,7 +93,7 @@ public class Sheet {
         panel.animate().translationY(0).setDuration(420).setInterpolator(Ui.easeOut()).start();
         cascade(content);
         if (blurTarget != null && Build.VERSION.SDK_INT >= 31)
-            blurTarget.setRenderEffect(RenderEffect.createBlurEffect(Ui.dp(10), Ui.dp(10), Shader.TileMode.CLAMP));
+            blurTarget.setRenderEffect(RenderEffect.createBlurEffect(Ui.dp(24), Ui.dp(24), Shader.TileMode.CLAMP));
         if (Build.VERSION.SDK_INT >= 33) {
             OnBackInvokedCallback cb = new OnBackInvokedCallback() { public void onBackInvoked() { dismiss(); } };
             backCb = cb;

@@ -41,6 +41,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     // resume pill
     LinearLayout pill;
     Store.Book pillBook;
+    /** Aurora: "Continue reading" sits in the header (Open style) instead of a floating card. */
+    Store.Book heroBook;
+    LinearLayout heroBox;
     boolean pillHidden;
     // pending removal (undo)
     final List<Store.Book> pendingRemove = new ArrayList<>();
@@ -372,9 +375,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     void updateCount() {
         if (countText == null) return;
         int n = shownCount();
-        String s = n == 0 ? "On-device library" : n + (n == 1 ? " item" : " items") + " · on this phone";
-        if (Sync.isRunning()) s = (n == 0 ? "" : n + (n == 1 ? " item" : " items") + " · ") + "syncing";
-        countText.setText(s.toUpperCase(java.util.Locale.ROOT));
+        String s = n + (n == 1 ? " book" : " books");
+        if (Sync.isRunning()) s += " · syncing";
+        countText.setText(s);
     }
 
     // ---------------- adapter ----------------
@@ -465,17 +468,18 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 if (s == null) {
                     s = new LinearLayout(LibraryActivity.this);
                     s.setTag("section");
-                    s.setGravity(Gravity.BOTTOM);
-                    s.setPadding(Ui.dp(2), Ui.dp(10), 0, Ui.dp(14));
-                    TextView l = Ui.heading(LibraryActivity.this, "", 17);
+                    s.setGravity(Gravity.CENTER_VERTICAL);
+                    s.setPadding(0, Ui.dp(14), 0, Ui.dp(16));
+                    // Open style: a wide-capitals label with a quiet count
+                    TextView l = Ui.kicker(LibraryActivity.this, "", true);
                     l.setSingleLine(true);
                     l.setEllipsize(TextUtils.TruncateAt.END);
                     s.addView(l, new LinearLayout.LayoutParams(0, -2, 1f));
-                    TextView c = Ui.text(LibraryActivity.this, "", 12.5f, Ui.TEXT3, Ui.REG);
-                    c.setPadding(Ui.dp(10), 0, 0, Ui.dp(1));
+                    TextView c = Ui.text(LibraryActivity.this, "", 12.5f, Ui.TEXT2, Ui.REG);
+                    c.setPadding(Ui.dp(10), 0, 0, 0);
                     s.addView(c);
                 }
-                ((TextView) s.getChildAt(0)).setText(r.label);
+                ((TextView) s.getChildAt(0)).setText(r.label.toUpperCase(Locale.ROOT));
                 ((TextView) s.getChildAt(1)).setText(r.sub);
                 return s;
             }
@@ -582,9 +586,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         c.addView(hint);
         final EditText et = field("e.g. Sacred texts", st.seriesSub(series));
         c.addView(et);
-        TextView save = Ui.text(this, "Save", 15, Ui.ON_ACCENT, Ui.MED);
+        TextView save = Ui.text(this, "Save", 15, Ui.TEXT, Ui.MED);
         save.setGravity(Gravity.CENTER);
-        save.setBackground(Ui.ripple(Ui.glass(20, Ui.ACCENT, 0), 20));
+        save.setBackground(Ui.ripple(Ui.underline(), 14));
         save.setPadding(Ui.dp(24), Ui.dp(13), Ui.dp(24), Ui.dp(13));
         save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             st.setSeriesSub(series, et.getText().toString());
@@ -734,35 +738,38 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         hd.setOrientation(LinearLayout.VERTICAL);
         hd.setPadding(0, 0, 0, Ui.dp(6));
 
+        // Aurora app bar (Open style): the aurora mark and the app name in wide capitals, then bare icons
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        // Frostline header: a quiet monospace kicker (how many, syncing) over the title
-        countText = Ui.kicker(this, "", true);
-        countText.setPadding(Ui.dp(2), 0, 0, Ui.dp(6));
-        titles.addView(countText);
-        TextView t = Ui.heading(this, "Library", 30);
-        titles.addView(t);
-        top.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
+        top.addView(new Ui.Mark(this), new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
+        TextView brand = Ui.text(this, "FOLIO", 10.5f, Ui.TEXT, Ui.WIDE);
+        brand.setLetterSpacing(0.36f);
+        brand.setPadding(Ui.dp(13), 0, 0, 0);
+        top.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
+        countText = null;
         int n = shownCount();
         if (n > 0) {
             View search = Ui.iconButton(this, Ic.SEARCH, Ui.TEXT, Ui.GLASS);
             search.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleSearch(); } });
             Ui.pressable(search);
             top.addView(search);
-            top.addView(new View(this), new LinearLayout.LayoutParams(Ui.dp(10), 1));
         }
         View gear = Ui.iconButton(this, Ic.GEAR, Ui.TEXT, Ui.GLASS);
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsSheet(); } });
         Ui.pressable(gear);
         top.addView(gear);
-        top.addView(new View(this), new LinearLayout.LayoutParams(Ui.dp(10), 1));
         View add = Ui.iconButton(this, Ic.PLUS, Ui.ON_ACCENT, Ui.ACCENT);
         add.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { addSheet(); } });
         Ui.pressable(add);
         top.addView(add);
-        hd.addView(top);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
+        tl.rightMargin = -Ui.dp(10);
+        hd.addView(top, tl);
+        // the screen title: big wide capitals
+        TextView t = Ui.title(this, "Library", 30);
+        LinearLayout.LayoutParams ttl = new LinearLayout.LayoutParams(-1, -2);
+        ttl.topMargin = Ui.dp(14);
+        hd.addView(t, ttl);
 
         if (searching) {
             final EditText et = field("Search titles, authors, series", query);
@@ -795,7 +802,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             pillBox.addView(mag, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
             pillBox.addView(et, new LinearLayout.LayoutParams(0, -2, 1f));
             LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
-            el.topMargin = Ui.dp(18);
+            el.topMargin = Ui.dp(20);
             hd.addView(pillBox, el);
             et.requestFocus();
             pillBox.setAlpha(0f);
@@ -849,11 +856,83 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             view.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { viewSheet(); } });
             chips.addView(view);
             LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
-            cl.topMargin = Ui.dp(22);
-            cl.bottomMargin = Ui.dp(18);
+            cl.topMargin = Ui.dp(26);
             hd.addView(chips, cl);
+            // Open section heading: SHELF, the count on the right, a hairline under both
+            LinearLayout sec = Ui.section(this, searching ? "Results" : "Shelf", "");
+            countText = (TextView) ((LinearLayout) sec.getChildAt(0)).getChildAt(1);
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+            sl.topMargin = Ui.dp(24);
+            sl.bottomMargin = Ui.dp(18);
+            hd.addView(sec, sl);
         }
+        heroBox = new LinearLayout(this);
+        heroBox.setOrientation(LinearLayout.VERTICAL);
+        hd.addView(heroBox, Math.min(hd.getChildCount(), searching ? 3 : 2), new LinearLayout.LayoutParams(-1, -2));
+        fillHero();
         return hd;
+    }
+
+    /** Continue reading, Open style: a big cover, a teal label, the title, and the thick aurora progress bar. No card. */
+    void fillHero() {
+        if (heroBox == null) return;
+        heroBox.removeAllViews();
+        final Store.Book b = searching || selecting ? null : heroBook;
+        if (b == null) { heroBox.setVisibility(View.GONE); return; }
+        heroBox.setVisibility(View.VISIBLE);
+        final LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(22), 0, 0);
+        final CoverView cv = new CoverView(this);
+        cv.setRadius(5);
+        cv.setShowProgress(false);
+        cv.setBook(b);
+        cv.setOutlineProvider(new ViewOutlineProvider() {
+            public void getOutline(View v, android.graphics.Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), Ui.dp(5)); }
+        });
+        cv.setElevation(Ui.dp(14));
+        row.addView(cv, new LinearLayout.LayoutParams(Ui.dp(88), Ui.dp(128)));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(20), 0, 0, 0);
+        TextView lab = Ui.kicker(this, "Continue reading", false);
+        lab.setTextSize(8.5f);
+        lab.setLetterSpacing(0.26f);
+        lab.setSingleLine(true);
+        col.addView(lab);
+        TextView tt = Ui.text(this, b.title, 21, 0xFFF6F9FC, Ui.MED);
+        tt.setMaxLines(2);
+        tt.setEllipsize(TextUtils.TruncateAt.END);
+        tt.setPadding(0, Ui.dp(10), 0, 0);
+        col.addView(tt);
+        String who = b.author != null && !b.author.isEmpty() ? b.author : b.kindLabel();
+        TextView au = Ui.text(this, who, 13.5f, Ui.TEXT2, Ui.REG);
+        au.setSingleLine(true);
+        au.setEllipsize(TextUtils.TruncateAt.END);
+        au.setPadding(0, Ui.dp(3), 0, 0);
+        col.addView(au);
+        Ui.AuroraBar bar = new Ui.AuroraBar(this, 5);
+        bar.setValue(b.finished ? 1f : b.progress);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
+        bl.topMargin = Ui.dp(8);
+        col.addView(bar, bl);
+        LinearLayout foot = new LinearLayout(this);
+        TextView pct = Ui.text(this, Math.round((b.finished ? 1f : b.progress) * 100) + "%", 11.5f, Ui.TEXT2, Ui.REG);
+        foot.addView(pct, new LinearLayout.LayoutParams(0, -2, 1f));
+        String where = b.where != null && !b.where.isEmpty() && !b.where.equals(b.title) ? b.where : "";
+        TextView wh = Ui.text(this, where, 11.5f, Ui.TEXT2, Ui.REG);
+        wh.setSingleLine(true);
+        wh.setEllipsize(TextUtils.TruncateAt.END);
+        wh.setGravity(Gravity.END);
+        wh.setMaxWidth(Ui.dp(150));
+        foot.addView(wh);
+        col.addView(foot);
+        row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.setBackground(Ui.ripple(null, 14));
+        row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(b, cv); } });
+        row.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { bookActions(b); return true; } });
+        Ui.pressable(row);
+        heroBox.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
     EditText field(String hint, String value) {
@@ -880,7 +959,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setBackground(Ui.glass(28, Ui.GLASS, Ui.STROKE));
+        card.setBackground(null);   // Open style: no box, the message sits on the sky
         card.setPadding(Ui.dp(26), Ui.dp(34), Ui.dp(26), Ui.dp(30));
         ImageView iv = new ImageView(this);
         iv.setImageDrawable(new Ic(filtered ? Ic.SEARCH : syncing ? Ic.REFRESH : Ic.BOOK, Ui.ACCENT));
@@ -898,8 +977,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         d.setLineSpacing(Ui.dp(4), 1f);
         card.addView(d, new LinearLayout.LayoutParams(-1, -2));
         if (!filtered && !syncing) {
-            TextView btn = Ui.text(this, "Link a folder", 15, Ui.ON_ACCENT, Ui.MED);
-            btn.setBackground(Ui.ripple(Ui.glass(22, Ui.ACCENT, 0), 22));
+            TextView btn = Ui.text(this, "Link a folder", 15, Ui.TEXT, Ui.MED);
+            btn.setBackground(Ui.ripple(Ui.underline(), 14));
             btn.setPadding(Ui.dp(26), Ui.dp(13), Ui.dp(26), Ui.dp(13));
             btn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickFolder(); } });
             Ui.pressable(btn);
@@ -1089,6 +1168,10 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         Store.Book b = searching || selecting || !st.showPill() ? null : st.lastOpened();
         if (b != null && pendingRemove.contains(b)) b = null;
         if (b != null && (b.id + ":" + b.opened).equals(st.prefs.getString("pill_dismissed", ""))) b = null;
+        // Aurora: the floating card is retired; the header shows Continue reading instead
+        heroBook = b;
+        fillHero();
+        b = null;
         boolean had = pillBook != null;
         pillBook = b;
         applyListPadding();
@@ -1450,8 +1533,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             for (int i = 0; i < seg.getChildCount(); i++) {
                 TextView t = (TextView) seg.getChildAt(i);
                 boolean on = days[i] == st.keepOriginals();
-                t.setTextColor(on ? Ui.ON_ACCENT : Ui.TEXT2);
-                t.setBackground(Ui.ripple(on ? Ui.glass(18, Ui.ACCENT, 0) : Ui.glass(18, Ui.GLASS, Ui.STROKE), 18));
+                Ui.styleChoice(t, on, 18);
             }
         } };
         for (int i = 0; i < 3; i++) {
@@ -1502,8 +1584,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             for (int i = 0; i < seg.getChildCount(); i++) {
                 TextView t = (TextView) seg.getChildAt(i);
                 boolean on = i == cur;
-                t.setTextColor(on ? Ui.ON_ACCENT : Ui.TEXT2);
-                t.setBackground(Ui.ripple(on ? Ui.glass(18, Ui.ACCENT, 0) : Ui.glass(18, Ui.GLASS, Ui.STROKE), 18));
+                Ui.styleChoice(t, on, 18);
             }
             hint.setText(FIT_HINTS[cur]);
             sliderRow.setVisibility(cur == 2 || cur == 3 ? View.VISIBLE : View.GONE);
@@ -1528,9 +1609,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         SeekBar sb = new SeekBar(this);
         sb.setMax(15);
         sb.setProgress(st.maxStretch());
-        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
-        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
-        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x40FFFFFF));
+        Ui.styleSlider(sb, null);
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int v, boolean user) {
                 if (!user) return;
@@ -1688,8 +1767,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             btns.addView(del);
         }
         btns.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView ok = Ui.text(this, id == null ? "Create" : "Save", 15, Ui.ON_ACCENT, Ui.MED);
-        ok.setBackground(Ui.ripple(Ui.glass(20, Ui.ACCENT, 0), 20));
+        TextView ok = Ui.text(this, id == null ? "Create" : "Save", 15, Ui.TEXT, Ui.MED);
+        ok.setBackground(Ui.ripple(Ui.underline(), 14));
         ok.setPadding(Ui.dp(24), Ui.dp(12), Ui.dp(24), Ui.dp(12));
         ok.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { save.run(); } });
         Ui.pressable(ok);
@@ -1774,8 +1853,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         et.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int a, KeyEvent e) { save.run(); return true; }
         });
-        TextView ok = Ui.text(this, "Create", 15, Ui.ON_ACCENT, Ui.MED);
-        ok.setBackground(Ui.ripple(Ui.glass(20, Ui.ACCENT, 0), 20));
+        TextView ok = Ui.text(this, "Create", 15, Ui.TEXT, Ui.MED);
+        ok.setBackground(Ui.ripple(Ui.underline(), 14));
         ok.setPadding(Ui.dp(24), Ui.dp(12), Ui.dp(24), Ui.dp(12));
         ok.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { save.run(); } });
         LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(-2, -2);
@@ -2045,8 +2124,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             for (int i = 0; i < seg.getChildCount(); i++) {
                 TextView t = (TextView) seg.getChildAt(i);
                 boolean on = gk[i].equals(genre[0]);
-                t.setTextColor(on ? Ui.ON_ACCENT : Ui.TEXT2);
-                t.setBackground(Ui.ripple(on ? Ui.glass(18, Ui.ACCENT, 0) : Ui.glass(18, Ui.GLASS, Ui.STROKE), 18));
+                Ui.styleChoice(t, on, 18);
             }
         } };
         for (int i = 0; i < 3; i++) {
@@ -2063,9 +2141,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         paint.run();
         c.addView(seg);
 
-        TextView save = Ui.text(this, "Save", 15, Ui.ON_ACCENT, Ui.MED);
+        TextView save = Ui.text(this, "Save", 15, Ui.TEXT, Ui.MED);
         save.setGravity(Gravity.CENTER);
-        save.setBackground(Ui.ripple(Ui.glass(20, Ui.ACCENT, 0), 20));
+        save.setBackground(Ui.ripple(Ui.underline(), 14));
         save.setPadding(Ui.dp(24), Ui.dp(13), Ui.dp(24), Ui.dp(13));
         save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             final OpfMeta now = old.copy();
@@ -2307,8 +2385,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         for (final Store.Book b : books) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(Ui.glass(18, Ui.GLASS, Ui.STROKE));
-            card.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
+            card.setBackground(null);   // Open style: no box
+            card.setPadding(Ui.dp(2), Ui.dp(12), Ui.dp(2), Ui.dp(12));
             LinearLayout head = new LinearLayout(this);
             head.setGravity(Gravity.CENTER_VERTICAL);
             TextView tt = Ui.text(this, b.title, 15, Ui.TEXT, Ui.MED);

@@ -474,8 +474,8 @@ public class ReaderActivity extends Activity {
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xF5172136, 0xEB151F32}));
+        topBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[]{0xF51B2E3A, 0xF2132230, 0xF00F1A27}));
         View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         topBar.addView(back);
@@ -502,7 +502,7 @@ public class ReaderActivity extends Activity {
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[]{0xF5172136, 0xEB151F32}));
+                new int[]{0xF50C1522, 0xF2132230, 0xF0172A38}));
         LinearLayout info = new LinearLayout(this);
         info.setGravity(Gravity.CENTER_VERTICAL);
         barChapter = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
@@ -1143,7 +1143,7 @@ public class ReaderActivity extends Activity {
         // size
         LinearLayout size = new LinearLayout(this);
         size.setGravity(Gravity.CENTER_VERTICAL);
-        size.setBackground(Ui.glass(18, Ui.GLASS, Ui.STROKE));
+        size.setBackground(Ui.glass(18, 0, Ui.STROKE));
         final TextView sizeVal = Ui.text(this, "", 15, Ui.TEXT, Ui.MED);
         sizeVal.setGravity(Gravity.CENTER);
         TextView minus = Ui.text(this, "A", 14, Ui.TEXT, Typeface.create("serif", Typeface.NORMAL));
@@ -1238,7 +1238,7 @@ public class ReaderActivity extends Activity {
 
     View segmented(final String[] names, int sel, final Pick pick) {
         final LinearLayout seg = new LinearLayout(this);
-        seg.setBackground(Ui.glass(16, Ui.GLASS, Ui.STROKE));
+        seg.setBackground(Ui.glass(16, 0, Ui.STROKE));
         seg.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
         final TextView[] tvs = new TextView[names.length];
         for (int i = 0; i < names.length; i++) {
@@ -1283,7 +1283,7 @@ public class ReaderActivity extends Activity {
     View warmSlider() {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setBackground(Ui.glass(16, Ui.GLASS, Ui.STROKE));
+        r.setBackground(Ui.glass(16, 0, Ui.STROKE));
         r.setPadding(Ui.dp(14), Ui.dp(4), Ui.dp(14), Ui.dp(4));
         ImageView sun = new ImageView(this);
         sun.setImageDrawable(new Ic(Ic.SUN, 0xFFE9D29C));
@@ -1292,9 +1292,7 @@ public class ReaderActivity extends Activity {
         SeekBar sb = new SeekBar(this);
         sb.setMax(100);
         sb.setProgress(st.prefs.getInt("warm", 0));
-        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFE9D29C));
-        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
-        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x40FFFFFF));
+        Ui.styleSlider(sb, new int[]{0xFFE9D29C, 0xFFF2B38A});
         val.setText(sb.getProgress() == 0 ? "Off" : sb.getProgress() + "%");
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int v, boolean user) {
@@ -1409,7 +1407,7 @@ public class ReaderActivity extends Activity {
         noteEt.setMaxLines(6);
         noteEt.setGravity(Gravity.TOP);
         noteEt.setText(hl.note == null ? "" : hl.note);
-        noteEt.setBackground(Ui.glass(16, Ui.GLASS, Ui.STROKE));
+        noteEt.setBackground(Ui.glass(16, 0, Ui.STROKE));
         noteEt.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
         LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, -2);
         nl.topMargin = Ui.dp(12);
@@ -1430,8 +1428,8 @@ public class ReaderActivity extends Activity {
         } });
         acts.addView(share);
         acts.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView save = Ui.text(this, "Save note", 15, Ui.ON_ACCENT, Ui.MED);
-        save.setBackground(Ui.ripple(Ui.glass(20, Ui.ACCENT, 0), 20));
+        TextView save = Ui.text(this, "Save note", 15, Ui.TEXT, Ui.MED);
+        Ui.openPrimary(save);
         save.setPadding(Ui.dp(22), Ui.dp(12), Ui.dp(22), Ui.dp(12));
         save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             String n = noteEt.getText().toString().trim();
@@ -1585,7 +1583,7 @@ public class ReaderActivity extends Activity {
         et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         et.setText(lastQuery);
         et.setSelection(lastQuery.length());
-        et.setBackground(Ui.glass(20, Ui.GLASS, Ui.STROKE));
+        et.setBackground(Ui.glass(20, 0, Ui.STROKE));
         et.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
         Ic sic = new Ic(Ic.SEARCH, Ui.TEXT2);
         sic.setBounds(0, 0, Ui.dp(18), Ui.dp(18));
@@ -1881,14 +1879,14 @@ public class ReaderActivity extends Activity {
         }
     }
 
-    /** Progress scrubber with a glowing thumb. */
+    /** Progress scrubber: the thick aurora bar (teal, blue, violet) with a lit white knob in a violet halo. */
     class Slider extends View {
         float value, drag = -1;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         Slider() {
             super(ReaderActivity.this);
-            glow.setColor(Ui.ACCENT);
+            glow.setColor(Ui.alpha(Ui.VIOLET, 0xCC));
             glow.setMaskFilter(new BlurMaskFilter(Ui.dp(8), BlurMaskFilter.Blur.NORMAL));
             setLayerType(LAYER_TYPE_SOFTWARE, null);
         }
@@ -1896,8 +1894,9 @@ public class ReaderActivity extends Activity {
         float pad() { return Ui.dp(14); }
         @Override protected void onDraw(Canvas c) {
             float v = drag >= 0 ? drag : value;
-            float l = pad(), r = getWidth() - pad(), cy = getHeight() / 2f, th = Ui.dp(4);
-            p.setColor(0x26FFFFFF);
+            float l = pad(), r = getWidth() - pad(), cy = getHeight() / 2f, th = Ui.dp(6);
+            p.setShader(null);
+            p.setColor(0x1FFFFFFF);
             c.drawRoundRect(l, cy - th / 2, r, cy + th / 2, th, th, p);
             // chapter ticks
             if (sections.size() > 1 && sections.size() < 80) {
@@ -1908,11 +1907,16 @@ public class ReaderActivity extends Activity {
                 }
             }
             float x = l + (r - l) * v;
-            p.setColor(Ui.ACCENT);
-            c.drawRoundRect(l, cy - th / 2, x, cy + th / 2, th, th, p);
-            c.drawCircle(x, cy, Ui.dp(9), glow);
-            p.setColor(0xFFFFFFFF);
-            c.drawCircle(x, cy, Ui.dp(drag >= 0 ? 10 : 8), p);
+            p.setShader(Ui.auroraShader(l, 0, Math.max(x, l + th), 0));
+            p.setShadowLayer(Ui.dp(6), 0, 0, Ui.alpha(Ui.BLUE, 0x8C));
+            c.drawRoundRect(l, cy - th / 2, Math.max(x, l + th), cy + th / 2, th, th, p);
+            p.clearShadowLayer();
+            p.setShader(null);
+            c.drawCircle(x, cy, Ui.dp(11), glow);
+            p.setColor(Ui.alpha(Ui.VIOLET, 0x59));
+            c.drawCircle(x, cy, Ui.dp(drag >= 0 ? 13 : 11.5f), p);
+            p.setColor(0xFFF4F1FF);
+            c.drawCircle(x, cy, Ui.dp(drag >= 0 ? 10 : 8.5f), p);
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
             float v = Math.max(0, Math.min(1, (e.getX() - pad()) / (getWidth() - 2 * pad())));

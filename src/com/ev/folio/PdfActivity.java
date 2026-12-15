@@ -56,7 +56,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
 
         topBar = new LinearLayout(this);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF5172136, 0xEB151F32}));
+        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF51B2E3A, 0xF2132230}));
         View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         topBar.addView(back);
@@ -86,14 +86,12 @@ public class PdfActivity extends Activity implements PdfView.Listener {
 
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF5172136, 0xEB151F32}));
+        bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF51B2E3A, 0xF2132230}));
         barPage = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
         barPage.setPadding(Ui.dp(22), Ui.dp(14), Ui.dp(22), 0);
         bottomBar.addView(barPage);
         seek = new SeekBar(this);
-        seek.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
-        seek.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
-        seek.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x55FFFFFF));
+        Ui.styleSlider(seek, null);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { pdf.goToPage(p, 0); } }
             public void onStartTrackingTouch(SeekBar s) {}
@@ -382,9 +380,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         SeekBar sb = new SeekBar(this);
         sb.setMax(100);
         sb.setProgress(st.prefs.getInt("warm", 0));
-        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFE9D29C));
-        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
-        sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x40FFFFFF));
+        Ui.styleSlider(sb, new int[]{0xFFE9D29C, 0xFFF2B38A});
         val.setText(sb.getProgress() == 0 ? "Off" : sb.getProgress() + "%");
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int v, boolean user) {

@@ -11,23 +11,25 @@ import android.view.*;
 import android.widget.*;
 
 /**
- * Shared look: Aurora (Afterglow backdrop, Open style). Content sits straight on a teal-slate sky with no boxes,
+ * Shared look: Northlight (the finished Aurora: Open style on blue frosted glass, soft teal accent). Content sits straight on a teal-slate sky with no boxes,
  * titles are big wide capitals, light marks what is active, and the thick teal-blue-violet aurora appears only on
  * progress bars and sliders. Floating things (sheets, bars, the search pill) use the Afterglow glass panel.
  */
 public final class Ui {
-    public static final int BG = 0xFF0B1421;
+    public static final int BG = 0xFF0E1427;
     /** Aurora surfaces: sunken (fields), panel fill, tile, a lit slate, the hairline used between rows, and the edge of floating panels. */
-    public static final int VOID = 0xFF0F1A27, CARD = 0xFF152532, TILE = 0xFF152532, RAISED = 0xFF253B4B, DIVIDER = 0x14FFFFFF;
-    /** The aurora itself: teal, blue, violet (the sleep-stage colours). */
+    public static final int VOID = 0xFF131A2E, CARD = 0xFF1B243B, TILE = 0xFF1B243B, RAISED = 0xFF2A3654, DIVIDER = 0x14FFFFFF;
+    /** The aurora itself: teal, blue, violet (the sleep-stage colours). The thick aurora keeps full-strength teal. */
     public static final int TEAL = 0xFF5EE9D4, BLUE = 0xFF7AA7FF, VIOLET = 0xFFA78BFA;
     public static final int[] AURORA = {TEAL, BLUE, VIOLET};
     public static final float[] AURORA_STOPS = {0f, 0.55f, 1f};
     /** Status colours, used only to say how something stands. */
     public static final int GREEN = 0xFF5EE9D4, AMBER = 0xFFE9D29C;
     /** Accent is a runtime setting (same choices as Habits); init() loads it. */
-    public static int ACCENT = TEAL;
-    public static int ACCENT_DIM = 0x335EE9D4;
+    /** Northlight soft teal: what is active or done. */
+    public static final int SOFT_TEAL = 0xFF8DE3D4;
+    public static int ACCENT = SOFT_TEAL;
+    public static int ACCENT_DIM = 0x338DE3D4;
     /** Text / icon colour that reads well on top of the accent (dark for light accents, white for dark ones). */
     public static int ON_ACCENT = 0xFF06181D;
     /** Second / third background glow colors that go with the accent. */
@@ -41,9 +43,12 @@ public final class Ui {
     /** Kept names from the older looks; they hold the Aurora surfaces. */
     public static final int GLASS = TILE;
     public static final int GLASS_HI = RAISED;
-    public static final int STROKE = 0x26A0D7E1;
-    public static final int PANEL = 0xFF132230;
-    public static final int BAR = 0xF0132230;
+    /** Edge of blue glass: #ADCDFC at 12%. */
+    public static final int STROKE = 0x1FADCDFC;
+    public static final int PANEL = 0xFF182138;
+    public static final int BAR = 0xF0182138;
+    /** Northlight blue glass strength: surfaces at 65% over a blurred, brighter copy of what is behind. */
+    public static final int GLASS_A = 0xA6;
     public static final int DANGER = 0xFFEFA8C8;
 
     public static final Typeface REG = Typeface.create("sans-serif", Typeface.NORMAL);
@@ -136,7 +141,7 @@ public final class Ui {
         public Mark(Context c) { super(c); p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); }
         @Override protected void onDraw(Canvas c) {
             float s = Math.min(getWidth(), getHeight()) / 24f, cx = getWidth() / 2f, cy = getHeight() / 2f;
-            p.setColor(TEAL);
+            p.setColor(ACCENT);
             p.setStrokeWidth(1.25f * s);
             for (int i = 0; i < 16; i++) {
                 double a = i / 16.0 * Math.PI * 2;
@@ -223,7 +228,7 @@ public final class Ui {
      * blur what is behind a view on every phone, so the fill is nearly opaque.
      */
     public static Drawable frost(float radiusDp) {
-        GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xF51B2E3A, 0xF5132230, 0xF50C1522});
+        GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xEB222D44, 0xEB1B243B, 0xEB131A2E});
         base.setCornerRadius(dp(radiusDp));
         GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0x0FFFFFFF, 0x03FFFFFF, 0x00FFFFFF});
         sheen.setCornerRadius(dp(radiusDp));
@@ -274,7 +279,7 @@ public final class Ui {
             case "mono": return 0xFFE4E9F2;
             case "you": return Build.VERSION.SDK_INT >= 31 ? c.getColor(android.R.color.system_accent1_200) : 0xFF3DDCFF;
             case "custom": return 0xFF000000 | c.getSharedPreferences("folio", Context.MODE_PRIVATE).getInt("accent_custom", 0xFF3DDCFF);
-            default: return TEAL;   // "cyan" key kept so saved choices still load; it is the aurora teal now
+            default: return SOFT_TEAL;   // "cyan" key kept so saved choices still load; it is Northlight's soft teal now
         }
     }
 
@@ -467,15 +472,25 @@ public final class Ui {
         }
         static void paint(Canvas c, int w, int h) {
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-            p.setShader(new LinearGradient(0, 0, 0, h * 0.82f, new int[]{0xFF172A38, 0xFF122030, 0xFF0B1421}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+            // Northlight blue: #243149 at the top left, #171F38 at the top right, night blue #0E1427 below
+            p.setShader(new LinearGradient(0, 0, 0, h * 0.82f, new int[]{0xFF1E2841, 0xFF171F38, 0xFF0E1427}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
             c.drawRect(0, 0, w, h, p);
-            // the lighter teal-slate corner at the top left
-            glow(c, p, 0, 0, w * 0.95f, h * 0.32f, 0xFF1D323E, 0.85f);
-            // the band of light
-            glow(c, p, w * 0.22f, h * 0.30f, w * 0.80f, h * 0.15f, TEAL, 0.22f);
-            glow(c, p, w * 0.55f, h * 0.27f, w * 0.70f, h * 0.10f, blend(TEAL, BLUE, 0.45f), 0.12f);
-            glow(c, p, w * 0.92f, h * 0.29f, w * 0.70f, h * 0.15f, blend(BLUE, VIOLET, 0.55f), 0.20f);
-            glow(c, p, w * 0.45f, h * 0.36f, w * 0.55f, h * 0.08f, TEAL, 0.07f);
+            // the lighter corner at the top left
+            glow(c, p, 0, 0, w * 0.95f, h * 0.32f, 0xFF243149, 0.85f);
+            // the band of light, scattered wide as if seen through frosted glass
+            glow(c, p, w * 0.22f, h * 0.30f, w * 0.95f, h * 0.19f, TEAL, 0.20f);
+            glow(c, p, w * 0.55f, h * 0.27f, w * 0.85f, h * 0.13f, blend(TEAL, BLUE, 0.45f), 0.11f);
+            glow(c, p, w * 0.92f, h * 0.29f, w * 0.85f, h * 0.19f, blend(BLUE, VIOLET, 0.55f), 0.19f);
+            glow(c, p, w * 0.45f, h * 0.36f, w * 0.65f, h * 0.10f, TEAL, 0.06f);
+            // light from behind the glass, low on the screen: blue-violet at the right, teal-blue at the left
+            glow(c, p, w * 0.88f, h * 0.92f, w * 0.64f, h * 0.25f, blend(BLUE, VIOLET, 0.3f), 0.08f);
+            glow(c, p, 0, h * 0.71f, w * 0.42f, h * 0.28f, blend(TEAL, BLUE, 0.75f), 0.035f);
+            // the frost lifts the top a little
+            p.setShader(new LinearGradient(0, 0, 0, h * 0.34f, new int[]{0x12B4C8FF, 0x03B4C8FF}, null, Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, w, h * 0.34f, p);
+            p.setShader(null);
+            p.setColor(0x03B4C8FF);
+            c.drawRect(0, h * 0.34f, w, h, p);
         }
         /** A soft elliptical glow (radial gradient stretched to rx by ry). */
         static void glow(Canvas c, Paint p, float x, float y, float rx, float ry, int color, float gain) {

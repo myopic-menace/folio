@@ -56,7 +56,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
 
         topBar = new LinearLayout(this);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF51B2E3A, 0xF2132230}));
+        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF5222D44, 0xF21B243B}));
         View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         topBar.addView(back);
@@ -86,7 +86,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
 
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF51B2E3A, 0xF2132230}));
+        bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF5222D44, 0xF21B243B}));
         barPage = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
         barPage.setPadding(Ui.dp(22), Ui.dp(14), Ui.dp(22), 0);
         bottomBar.addView(barPage);

@@ -80,18 +80,28 @@ public final class Backup {
         JSONArray pending = new JSONArray();
         int matched = 0;
         if (books != null) {
-            Map<String, Store.Book> byKey = new HashMap<>();
-            for (Store.Book b : st.snapshot()) byKey.put(key(b), b);
+            // by file name and size, where the size may be from before or after Folio changed the file (2.5.1)
+            List<Store.Book> lib = st.snapshot();
+            List<BookMatch.Cand> have = new ArrayList<>(), want = new ArrayList<>();
+            for (Store.Book b : lib) have.add(b.cand());
+            for (int i = 0; i < books.length(); i++) want.add(cand(books.getJSONObject(i)));
+            int[] to = BookMatch.assign(have, want);
             for (int i = 0; i < books.length(); i++) {
                 JSONObject j = books.getJSONObject(i);
-                Store.Book b = byKey.get(j.optString("key"));
-                if (b != null) { apply(st, b, j); matched++; }
+                if (to[i] >= 0) { apply(st, lib.get(to[i]), j); matched++; }
                 else pending.put(j);
             }
         }
         st.prefs.edit().putString("pending_restore", pending.toString()).apply();
         st.save();
         return matched;
+    }
+
+    /** A backup entry as a match candidate (entries from before 2.5.1 have no srcSize). */
+    static BookMatch.Cand cand(JSONObject j) {
+        String name = j.optString("src");
+        if (name.isEmpty()) name = j.optString("title");
+        return new BookMatch.Cand(name, j.optString("fmt"), j.optLong("size"), j.optLong("srcSize"));
     }
 
     static void apply(Store st, Store.Book b, JSONObject j) {
@@ -113,11 +123,13 @@ public final class Backup {
         if (raw == null || raw.length() < 3) return;
         try {
             JSONArray a = new JSONArray(raw), rest = new JSONArray();
-            String k = key(b);
+            List<BookMatch.Cand> want = new ArrayList<>();
+            for (int i = 0; i < a.length(); i++) want.add(cand(a.getJSONObject(i)));
+            int[] to = BookMatch.assign(Collections.singletonList(b.cand()), want);
             boolean hit = false;
             for (int i = 0; i < a.length(); i++) {
                 JSONObject j = a.getJSONObject(i);
-                if (!hit && k.equals(j.optString("key"))) { apply(st, b, j); hit = true; }
+                if (!hit && to[i] == 0) { apply(st, b, j); hit = true; }
                 else rest.put(j);
             }
             if (hit) st.prefs.edit().putString("pending_restore", rest.toString()).apply();

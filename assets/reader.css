@@ -1,4 +1,4 @@
-html { background: {BG} !important; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html { background: {BG} !important; font-size: {SIZE}px !important; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { color: {TEXT} !important; }
 html.folio-wait body { visibility: hidden; }
 body {
@@ -100,6 +100,8 @@ mark.folio-hl.has-note { border-bottom: 2px dotted {TEXT2} !important; border-ra
 mark.folio-hit { background: rgba({ACC}, 0.55) !important; color: inherit !important; border-radius: 3px; box-shadow: 0 0 0 2px rgba({ACC}, 0.35); animation: folioHit 1.2s ease-out 1; }
 @keyframes folioHit { 0% { box-shadow: 0 0 0 10px rgba({ACC}, 0); } 30% { box-shadow: 0 0 0 4px rgba({ACC}, 0.55); } 100% { box-shadow: 0 0 0 2px rgba({ACC}, 0.35); } }
 img { filter: {IMGFILTER}; }
+/* dark line drawings on a see-through background (marked by Optimize): light lines on dark themes */
+img.folio-ink { filter: {INKFILTER} !important; }
 
 /* ---------- footnote popup (lives outside the paged body) ---------- */
 .folio-pop { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483000; display: flex; align-items: flex-end;

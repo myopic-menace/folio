@@ -19,6 +19,20 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 2.5: Northlight, the finished Aurora look: blue surfaces (Ui BG/CARD/PANEL, backdrop base #243149/#171F38/#0E1427), sheets as blue glass at 65% (`Ui.GLASS_A`) over a 24dp blur, soft teal accent #8DE3D4 (`Ui.SOFT_TEAL`); the thick aurora keeps #5EE9D4.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 2.6 — Optimize, version 2 (`EpubOptimizer.VERSION` 2)
+Ev said Optimize "has not worked as well as I had hoped" (no details). Measured on a 12-book set (`test/make_testset.py`, `test/measure.py`): 2.5.1 already did the big picture wins (pictures over 1600×2560 or 300 KB), but it refused any book with a page that isn't valid XHTML, never touched fonts, markup or text sizes, and left dark line art invisible in dark themes.
+- Repair (`XhtmlRepair`): pages that aren't well-formed are rebuilt the way a browser parses them (implied `</p>`/`</li>`, void tags, stray end tags, quoted attributes, bare `&`/`<`, Office `o:`/`v:`/`w:` tags dropped with text kept, `mso-` declarations dropped). Kept only if every word is the same (`XhtmlRepair.words`); otherwise flagged as before. Checked in Chromium: identical `textContent`.
+- Pictures (`shrinkImages`): JPEG APP1/APP13/COM/APP3–12/APP15 dropped losslessly (ICC and Adobe APP14 kept); JPEGs over 96 KB and opaque photo PNGs (≥1500 colours in a sample) re-encoded at q85 when that saves ≥15% and ≥16 KB; PNG artwork stays PNG; EXIF-turned JPEGs untouched (BitmapFactory ignores orientation). `Images.look` gives colours, transparency and ink share.
+- Fonts (`EpubTune.unusedFonts`): an `@font-face` whose family no `font-family`/`font`/`<font face>` names is removed, then its file (and its `encryption.xml` entry).
+- Text sizes (`EpubTune.fixedSizes`): `font-size`/`line-height` in pt/px become rem (12pt = 16px = 1rem); the reader sets the root size to the user's text size (`html { font-size: {SIZE}px }`), so proportions stay and the setting works. `@page` untouched.
+- Spans (`EpubTune.idleSpans`): `<span>`s with no attributes, or only classes that no CSS uses or that only say `font-size: 1em`/`display: inline`, are unwrapped; skipped entirely when any selector styles `span` by type.
+- Dark themes: SVGs drawn only in dark grey/black (no picture inside) and PNGs that are dark ink on transparency get `class="folio-ink"`; reader.css inverts them in Night/Black (`{INKFILTER}`).
+- Zip written at deflate level 9.
+- Text of every page stays identical, and the spine is untouched by the new steps, so `pos`/bookmarks/highlights (section + character offset) need no mapping.
+- Version marker now carries the number; unforced runs skip only books at the current version; Importer reads the number; "Optimize whole library" offers every EPUB below the current version (including ones flagged by version 1).
+- Tests: `test/XT.java` (run by the release build), measured numbers in the 2.6 PR.
+- Not done (possible next steps): font subsetting, SVG path precision (Standard Ebooks illustrated books are 14 MB of vector line art), splitting one-giant-page books (would need highlight offset mapping).
+
 ## 1.8
 ### Optimize (EPUB only) — `EpubOptimizer` (pure Java), run on the phone through `BookEdit.optimize`
 - When: automatically for new EPUBs (imported, or found in a linked folder; Settings → Optimize → "Optimize new books", on by default); book menu → Optimize; selection bar → Optimize; View options → "Optimize whole library".

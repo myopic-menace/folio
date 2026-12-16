@@ -2450,12 +2450,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     /** Asks before optimizing every EPUB that hasn't been through it yet. */
     void confirmOptimizeAll() {
         final List<Store.Book> all = new ArrayList<>();
-        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && "epub".equals(b.fmt) && b.attention == null) all.add(b); }
-        if (all.isEmpty()) { Ui.toast(this, "No EPUB books to optimize"); return; }
+        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && "epub".equals(b.fmt) && b.opt < EpubOptimizer.VERSION) all.add(b); }
+        if (all.isEmpty()) { Ui.toast(this, "Every EPUB is already optimized"); return; }
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.addView(Sheet.title(this, "Optimize " + all.size() + (all.size() == 1 ? " book?" : " books?")));
-        TextView msg = Ui.text(this, "Removes junk pages, fixes the contents list, shrinks oversized images and tidies details in every EPUB. Each original is backed up first, and you get a report with Undo. Books already optimized are skipped. This can take a while.", 14, Ui.TEXT2, Ui.REG);
+        TextView msg = Ui.text(this, "Removes junk pages, fixes the contents list and broken pages, shrinks pictures, drops unused fonts, makes fixed text sizes follow your setting and line drawings readable in dark themes, and tidies details. Each original is backed up first, and you get a report with Undo. Your place, bookmarks and highlights stay put. Books already done by this version are skipped. This can take a while.", 14, Ui.TEXT2, Ui.REG);
         msg.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
         c.addView(msg);
         c.addView(Sheet.row(this, Ic.SPARK, "Optimize", Ui.ACCENT, new View.OnClickListener() {

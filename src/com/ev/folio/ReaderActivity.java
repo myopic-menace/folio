@@ -383,6 +383,7 @@ public class ReaderActivity extends Activity {
                 .replace("{CALLOUTBG}", t[5]).replace("{CALLOUTBORDER}", t[4])
                 .replace("{HLA}", st.theme() >= 2 ? "0.42" : "0.30").replace("{POPBG}", t[6]).replace("{POPBOTTOM}", "18")
                 .replace("{IMGFILTER}", st.prefs.getInt("warm", 0) > 0 ? "sepia(" + (st.prefs.getInt("warm", 0) * 0.004f) + ")" : "none")
+                .replace("{INKFILTER}", st.theme() >= 2 ? (st.prefs.getInt("warm", 0) > 0 ? "sepia(" + (st.prefs.getInt("warm", 0) * 0.004f) + ")" : "none") : "invert(0.86) hue-rotate(180deg)")
                 .replace("{SIZE}", String.valueOf(st.fontSize())).replace("{LH}", lh)
                 .replace("{BODYFONT}", fontRule).replace("{FONT}", fontRule).replace("{HFONT}", fontRule).replace("{DOCFONT}", "")
                 .replace("{JUSTIFY}", st.justify() ? "text-align: justify !important; hyphens: auto; -webkit-hyphens: auto;" : "")

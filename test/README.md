@@ -8,6 +8,7 @@ The EPUB optimizer and editor are pure Java, so they run on the JVM against real
     java -cp /tmp/ft com.ev.folio.ET in.epub out.epub meta             # edit every detail field and read it back
     java -cp /tmp/ft com.ev.folio.ET in.epub out.epub cover new.jpg    # cover swap
 
+- `MT.java` checks how a file is matched to a book already in the library and to a backup entry (`BookMatch`): `javac -d /tmp/mt ../src/com/ev/folio/BookMatch.java MT.java && java -cp /tmp/mt com.ev.folio.MT`. The release build runs it.
 - `RT.java` opens a book with the reader's own `Epub` class (needs `tools/setup-toolchain.sh` for kxml2; compile with `-cp /home/claude/tc/jvmxml` plus `stub/Store.java`).
 - `make_samples.py` builds the store-style junk EPUB, the broken-contents EPUB and six "needs attention" files from Standard Ebooks text (paths inside point at `/home/claude/samples`).
 - `report.py` produces the before/after data (`pip install epubcheck`). Real samples: build Standard Ebooks repos from GitHub with `pip install standardebooks; se build`, and the IDPF `epub3-samples` release files.

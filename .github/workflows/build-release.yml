@@ -53,6 +53,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+      - name: Book matching tests
+        run: mkdir -p "$RUNNER_TEMP/mt" && javac -nowarn -d "$RUNNER_TEMP/mt" src/com/ev/folio/BookMatch.java test/MT.java && java -cp "$RUNNER_TEMP/mt" com.ev.folio.MT
+
       - name: Set up the toolchain (before the key is on the runner)
         run: TC="$RUNNER_TEMP/tc" tools/toolchain.sh
 

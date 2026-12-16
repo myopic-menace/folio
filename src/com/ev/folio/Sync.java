@@ -112,7 +112,7 @@ public final class Sync {
                 }
                 // Moved or renamed folder: same file name + size as a linked book that went missing.
                 Store.Book moved = null;
-                for (Store.Book x : st.books) if (x.linked() && x.missing && x.size == e.size && e.name.equals(x.srcName)) { moved = x; break; }
+                for (Store.Book x : st.books) if (x.linked() && x.missing && x.sameFile(e.name, e.size)) { moved = x; break; }
                 if (moved != null) {
                     moved.uri = e.uri; moved.folder = e.folder; moved.missing = false; moved.mtime = e.mtime; moved.sub = e.sub;
                     r.reattached++; r.changed = true;
@@ -120,7 +120,7 @@ public final class Sync {
                 }
                 // Already imported as a copy: point that entry at the original and delete the copy (keeps progress).
                 Store.Book copy = null;
-                for (Store.Book x : st.books) if (!x.linked() && x.size == e.size && e.name.equals(x.srcName)) { copy = x; break; }
+                for (Store.Book x : st.books) if (!x.linked() && x.sameFile(e.name, e.size)) { copy = x; break; }
                 if (copy != null) {
                     // the copy is open in the reader right now: swap it on a later scan, never under the reader
                     if (copy.id.equals(ReaderActivity.OPEN_ID)) continue;
@@ -162,7 +162,7 @@ public final class Sync {
             }
             Store.Book b = new Store.Book();
             b.id = Importer.newId(); b.fmt = e.fmt; b.uri = e.uri; b.folder = e.folder;
-            b.srcName = e.name; b.size = e.size; b.mtime = e.mtime; b.sub = e.sub; b.fresh = e.fresh;
+            b.srcName = e.name; b.size = e.size; b.srcSize = e.size; b.mtime = e.mtime; b.sub = e.sub; b.fresh = e.fresh;
             b.added = now - i;   // keep folder order stable when sorting by date added
             b.title = Importer.prettyName(e.name); b.author = "";
             try { Importer.describe(c, b); } catch (Throwable t) { t.printStackTrace(); }

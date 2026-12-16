@@ -40,6 +40,8 @@ public final class Store {
         /** Linked document (content:// URI) and the linked folder it came from. */
         public String uri, folder;
         public long size, added, opened, mtime;
+        /** Size of the file when it came in, before any change Folio made to it (0 = not known). */
+        public long srcSize;
         public float progress;
         public String pos = "";
         /** Where you are, in words ("Chapter 5", "Page 12") for the resume pill. */
@@ -111,6 +113,9 @@ public final class Store {
         static String nz(String s) { return s == null ? "" : s; }
 
         public boolean linked() { return uri != null && !uri.isEmpty(); }
+        /** Whether this file (original name and size) is this book, before or after Folio changed it. */
+        public boolean sameFile(String name, long fileSize) { return BookMatch.sameFile(name, fileSize, srcName, size, srcSize); }
+        public BookMatch.Cand cand() { return new BookMatch.Cand(srcName != null && !srcName.isEmpty() ? srcName : title, fmt, size, srcSize); }
         public boolean isNote() { return "md".equals(fmt); }
         public boolean shown() { return !hidden && !missing; }
         public boolean isNew() { return fresh && opened == 0 && !finished && System.currentTimeMillis() - added < 7L * 86400000L; }
@@ -139,7 +144,7 @@ public final class Store {
             o.put("fmt", fmt); o.put("file", file == null ? "" : file); o.put("cover", cover == null ? "" : cover);
             o.put("uri", uri == null ? "" : uri); o.put("folder", folder == null ? "" : folder);
             o.put("src", srcName == null ? "" : srcName);
-            o.put("size", size); o.put("added", added); o.put("opened", opened); o.put("mtime", mtime);
+            o.put("size", size); o.put("srcSize", srcSize); o.put("added", added); o.put("opened", opened); o.put("mtime", mtime);
             o.put("progress", (double) progress); o.put("pos", pos); o.put("where", where == null ? "" : where);
             o.put("finished", finished); o.put("hidden", hidden); o.put("missing", missing);
             JSONArray bm = new JSONArray();
@@ -175,7 +180,7 @@ public final class Store {
             b.uri = emptyNull(o.optString("uri"));
             b.folder = emptyNull(o.optString("folder"));
             b.srcName = o.optString("src");
-            b.size = o.optLong("size"); b.added = o.optLong("added"); b.opened = o.optLong("opened"); b.mtime = o.optLong("mtime");
+            b.size = o.optLong("size"); b.srcSize = o.optLong("srcSize"); b.added = o.optLong("added"); b.opened = o.optLong("opened"); b.mtime = o.optLong("mtime");
             b.progress = (float) o.optDouble("progress", 0); b.pos = o.optString("pos"); b.where = o.optString("where");
             b.finished = o.optBoolean("finished"); b.hidden = o.optBoolean("hidden"); b.missing = o.optBoolean("missing");
             JSONArray bm = o.optJSONArray("bookmarks");
@@ -261,6 +266,11 @@ public final class Store {
         JSONArray a = new JSONArray(json);
         for (int i = 0; i < a.length(); i++) {
             Book b = Book.fromJson(a.getJSONObject(i));
+            if (b.srcSize <= 0) {
+                // from before 2.5.1: the size it came in with is the Undo original's, if Folio changed it and still keeps that
+                File orig = BookEdit.original(ctx, b);
+                b.srcSize = orig.exists() ? orig.length() : b.size;
+            }
             if (b.linked() || (b.file != null && new File(b.file).exists())) books.add(b);
         }
     }
@@ -336,7 +346,7 @@ public final class Store {
 
     /** A book already in the library with this original file name and size (imported or linked). */
     public synchronized Book findDuplicate(String srcName, long size) {
-        for (Book b : books) if (b.size == size && srcName != null && srcName.equals(b.srcName) && !b.missing) return b;
+        for (Book b : books) if (!b.missing && b.sameFile(srcName, size)) return b;
         return null;
     }
 

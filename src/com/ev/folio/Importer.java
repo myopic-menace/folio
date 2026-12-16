@@ -56,7 +56,7 @@ public final class Importer {
         if (dup != null) { dst.delete(); r.book = dup; r.existed = true; return r; }
 
         Store.Book b = new Store.Book();
-        b.id = id; b.fmt = fmt; b.file = dst.getPath(); b.srcName = name; b.size = size;
+        b.id = id; b.fmt = fmt; b.file = dst.getPath(); b.srcName = name; b.size = size; b.srcSize = size;
         b.added = System.currentTimeMillis();
         b.title = prettyName(name);
         b.author = "";

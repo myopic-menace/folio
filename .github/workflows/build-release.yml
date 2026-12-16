@@ -56,6 +56,12 @@ jobs:
       - name: Book matching tests
         run: mkdir -p "$RUNNER_TEMP/mt" && javac -nowarn -d "$RUNNER_TEMP/mt" src/com/ev/folio/BookMatch.java test/MT.java && java -cp "$RUNNER_TEMP/mt" com.ev.folio.MT
 
+      - name: Optimizer tests
+        run: |
+          S=src/com/ev/folio; mkdir -p "$RUNNER_TEMP/xt"
+          javac -nowarn -encoding UTF-8 -d "$RUNNER_TEMP/xt" $S/Xh.java $S/OpfMeta.java $S/EpubPkg.java $S/EpubWriter.java $S/ImageInfo.java $S/Genre.java $S/XhtmlRepair.java $S/EpubTune.java $S/EpubOptimizer.java test/XT.java test/UT.java
+          java -cp "$RUNNER_TEMP/xt" com.ev.folio.XT && java -cp "$RUNNER_TEMP/xt" com.ev.folio.UT
+
       - name: Set up the toolchain (before the key is on the runner)
         run: TC="$RUNNER_TEMP/tc" tools/toolchain.sh
 

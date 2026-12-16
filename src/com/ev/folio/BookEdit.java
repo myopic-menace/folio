@@ -352,6 +352,28 @@ final class BookEdit {
                 return true;       // unsure: treat as see-through so it isn't flattened
             }
         }
+
+        @Override public int[] look(byte[] src) {
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(src, 0, src.length, o);
+                int sample = 1;
+                while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= 400) sample *= 2;
+                o = new BitmapFactory.Options();
+                o.inSampleSize = sample;
+                o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                Bitmap bm = BitmapFactory.decodeByteArray(src, 0, src.length, o);
+                if (bm == null) return null;
+                int w = bm.getWidth(), h = bm.getHeight();
+                int[] px = new int[w * h];
+                bm.getPixels(px, 0, w, 0, 0, w, h);
+                bm.recycle();
+                return EpubTune.look(px);
+            } catch (Throwable t) {
+                return null;
+            }
+        }
     };
 
     // ---------------- small helpers ----------------

@@ -23,6 +23,14 @@ public class OT {
         for (int y = 0; y < im.getHeight(); y += 3) for (int x = 0; x < im.getWidth(); x += 3) if ((im.getRGB(x, y) >>> 24) < 250) return true; return false;
       } catch (Exception e) { return false; }
     }
+    public int[] look(byte[] src) {
+      try { BufferedImage im = ImageIO.read(new ByteArrayInputStream(src)); if (im == null) return null;
+        int sample = 1; while (Math.max(im.getWidth(), im.getHeight()) / (sample * 2) >= 400) sample *= 2;
+        int w = im.getWidth() / sample, h = im.getHeight() / sample; int[] px = new int[w * h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) px[y * w + x] = im.getRGB(x * sample, y * sample);
+        return EpubTune.look(px);
+      } catch (Exception e) { return null; }
+    }
   }
   public static void main(String[] a) throws Exception {
     File in = new File(a[0]), out = new File(a[1]);

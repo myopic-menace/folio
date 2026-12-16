@@ -221,6 +221,7 @@ final class EpubPkg implements Closeable {
     // ---------------- save ----------------
     void save(File out) throws IOException {
         try (ZipOutputStream zo = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(out)))) {
+            zo.setLevel(9);                     // smallest file; costs a little time once, nothing when reading
             Set<String> done = new HashSet<>();
             byte[] mt = "application/epub+zip".getBytes(StandardCharsets.US_ASCII);
             EpubWriter.stored(zo, "mimetype", mt);

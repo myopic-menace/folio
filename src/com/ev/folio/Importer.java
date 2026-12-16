@@ -90,7 +90,7 @@ public final class Importer {
                     try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(h.file)) {
                         String opf = Xh.decode(EpubWriter.bytes(z, z.getEntry(EpubWriter.opfPath(z))))[0];
                         m = OpfMeta.read(opf);
-                        if (opf.contains("folio:optimized")) b.opt = EpubOptimizer.VERSION;
+                        if (opf.contains("folio:optimized")) b.opt = EpubOptimizer.marker(opf);
                     } catch (Throwable ignored) {}
                     if (!b.edited) {
                         if (m != null) {

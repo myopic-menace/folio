@@ -30,6 +30,10 @@ public class XT { static int bad = 0;
     repair("svg keeps its case", "<html><body><svg viewBox='0 0 10 10'><linearGradient id=g></linearGradient><rect width=10 height=10/></svg><p>after</body></html>");
     repair("script and style", "<html><head><style>p > a { color: red }</style><script>if (a < b && c) {}</script></head><body><p>x</p></body></html>");
     repair("unterminated tag", "<html><body><p class=\"a\"<b>bold</b></p></body></html>");
+    // 2.6.1: an odd number of quotes makes a tag run on past its own '>'; this used to loop forever
+    repair("doubled quote in a tag", "<html><body><p class=\"a\"\">One</p><p>Two <a href=\"x\">link</a></p></body></html>");
+    repair("stray > among attributes", "<html><body><svg viewBox='0 0 1 1'><path d=\"M0 0\" alt=\"\"\"/></svg><p>after</p></body></html>");
+    repair("apostrophe in an unquoted value", "<html><body><p><a href=it's>link</a> and 'more' text</p></body></html>");
     String svg = XhtmlRepair.repair("<html><body><svg viewBox='0 0 10 10'><linearGradient id=g/></svg></body></html>");
     ok(svg != null && svg.contains("<linearGradient") && svg.contains("viewBox="), "svg element and attribute names keep their case");
     String word = XhtmlRepair.repair("<html><body><p style='mso-bidi-font-family:Arial;color:red'>x</p><span style='mso-ansi-language:EN'>y</span></body></html>");
@@ -120,7 +124,7 @@ public class XT { static int bad = 0;
     System.out.println(bad == 0 ? "optimizer 2.6 tests: all ok" : bad + " FAILED");
     if (bad > 0) System.exit(1);
   }
-  // ---- 2.6.1: the faster ways of reading CSS rules and finding ids must give exactly what the patterns gave
+  // ---- 2.6.2: the faster ways of reading CSS rules and finding ids must give exactly what the patterns gave
   static String rulesByPattern(String c) {
     StringBuilder sb = new StringBuilder();
     java.util.regex.Matcher m = EpubTune.RULE.matcher(c);

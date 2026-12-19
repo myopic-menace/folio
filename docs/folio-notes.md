@@ -19,9 +19,9 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 2.5: Northlight, the finished Aurora look: blue surfaces (Ui BG/CARD/PANEL, backdrop base #243149/#171F38/#0E1427), sheets as blue glass at 65% (`Ui.GLASS_A`) over a 24dp blur, soft teal accent #8DE3D4 (`Ui.SOFT_TEAL`); the thick aurora keeps #5EE9D4.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
-## 2.6.1 — a quicker Optimize (same results)
+## 2.6.2 — a quicker Optimize (same results)
 
-- Text side of Optimize only; output is identical to 2.6 on the 12-book test set (same entries, sizes and checksums, same report).
+- Text side of Optimize only; output is identical to 2.6.1 on the 12-book test set (same entries, sizes and checksums, same report).
 - `EpubPkg.items()` keeps the parsed manifest until the OPF text changes (it was re-read for every `item(id)`), `Xh.attr` keeps one compiled pattern per attribute name, `EpubTune.rules` walks the braces instead of running `RULE` (which went quadratic on some stylesheets), `Xh.hasId` looks for the value first, and patterns that were compiled per call are static.
 - Measured on a desktop JVM with pictures left alone: Word conversion 492 → 84 ms, Moby-Dick 1017 → 504 ms, Frankenstein 328 → 245 ms. Picture-heavy books barely move; not timed on a phone.
 - Tried and dropped: jumping ahead with `Matcher.region()` and letting the pattern check each candidate. It is fast on the JVM, but on Android `region()`, `reset()` and `find(int)` copy the whole text into the native matcher on every call, so it would have been slower on the phone. Don't call those in a loop over a large text.

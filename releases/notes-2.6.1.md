@@ -1,4 +1,3 @@
-Folio 2.6.1: a quicker Optimize
+Folio 2.6.1: Optimize no longer gets stuck
 
-- Optimize spends less time on the text of a book. Books made from Word documents and books with a lot of styling gain the most (the Word-made test book went about six times faster), and a long novel with many chapters about twice as fast. Books that are mostly pictures change little, because their time goes on the pictures.
-- Nothing about the result changes: all twelve test books come out exactly as they did with 2.6, file for file.
+- Optimize could run forever on a book with a stray quote in one of its tags: a doubled quote, such as `<p class="a"">`, or an apostrophe in an unquoted link, such as `href=it's`. The repair step went round in circles on it and never finished. It now steps over the stray quote, repairs the page and keeps every word.

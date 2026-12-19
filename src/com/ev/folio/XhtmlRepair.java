@@ -157,15 +157,20 @@ final class XhtmlRepair {
 
     static boolean isNameChar(char c) { return Character.isLetterOrDigit(c) || c == '-' || c == '_' || c == ':' || c == '.'; }
 
-    /** Index of the '>' that ends a tag, skipping quoted attribute values. */
+    /**
+     * Index of the '>' that ends a tag, skipping quoted attribute values. A quote only opens a value right after
+     * "=", the way attrs() reads them: a stray one (<p class="a"">, href=it's) is left alone, or the tag would run
+     * on to the next quote on the page and take the words in between with it.
+     */
     static int tagEnd(String s, int i) {
-        char q = 0;
+        char q = 0, before = 0;
         for (int n = s.length(); i < n; i++) {
             char c = s.charAt(i);
             if (q != 0) { if (c == q) q = 0; }
-            else if (c == '"' || c == '\'') q = c;
+            else if ((c == '"' || c == '\'') && before == '=') q = c;
             else if (c == '>') return i;
             else if (c == '<') return i;          // a new tag starts: this one was never closed
+            if (!Character.isWhitespace(c)) before = c;
         }
         return -1;
     }
@@ -241,6 +246,9 @@ final class XhtmlRepair {
             int a = i;
             while (i < n && !Character.isWhitespace(s.charAt(i)) && s.charAt(i) != '=' && s.charAt(i) != '/' && s.charAt(i) != '>') i++;
             String name = s.substring(a, i);
+            // A stray '>' where a name should start (a doubled quote, <p class="a"">, makes the tag run on past
+            // its own end): step over it. Without this the loop never moved on and Optimize never finished.
+            if (i == a && s.charAt(i) == '>') { i++; continue; }
             while (i < n && Character.isWhitespace(s.charAt(i))) i++;
             String val = null;
             if (i < n && s.charAt(i) == '=') {

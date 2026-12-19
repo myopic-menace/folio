@@ -19,6 +19,15 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 2.5: Northlight, the finished Aurora look: blue surfaces (Ui BG/CARD/PANEL, backdrop base #243149/#171F38/#0E1427), sheets as blue glass at 65% (`Ui.GLASS_A`) over a 24dp blur, soft teal accent #8DE3D4 (`Ui.SOFT_TEAL`); the thick aurora keeps #5EE9D4.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 2.6.1 — a quicker Optimize (same results)
+
+- Text side of Optimize only; output is identical to 2.6 on the 12-book test set (same entries, sizes and checksums, same report).
+- `EpubPkg.items()` keeps the parsed manifest until the OPF text changes (it was re-read for every `item(id)`), `Xh.attr` keeps one compiled pattern per attribute name, `EpubTune.rules` walks the braces instead of running `RULE` (which went quadratic on some stylesheets), `Xh.hasId` looks for the value first, and patterns that were compiled per call are static.
+- Measured on a desktop JVM with pictures left alone: Word conversion 492 → 84 ms, Moby-Dick 1017 → 504 ms, Frankenstein 328 → 245 ms. Picture-heavy books barely move; not timed on a phone.
+- Tried and dropped: jumping ahead with `Matcher.region()` and letting the pattern check each candidate. It is fast on the JVM, but on Android `region()`, `reset()` and `find(int)` copy the whole text into the native matcher on every call, so it would have been slower on the phone. Don't call those in a loop over a large text.
+- What still takes the time on big books: the level 9 zip of every entry in `EpubPkg.save`, and the whole-file patterns over very large SVG drawings (`Xh.refs`, `EpubTune.svgInk`).
+- Tests: `test/XT.java` checks `rules` and `hasId` against the patterns they replace.
+
 ## 2.6 — Optimize, version 2 (`EpubOptimizer.VERSION` 2)
 Ev said Optimize "has not worked as well as I had hoped" (no details). Measured on a 12-book set (`test/make_testset.py`, `test/measure.py`): 2.5.1 already did the big picture wins (pictures over 1600×2560 or 300 KB), but it refused any book with a page that isn't valid XHTML, never touched fonts, markup or text sizes, and left dark line art invisible in dark themes.
 - Repair (`XhtmlRepair`): pages that aren't well-formed are rebuilt the way a browser parses them (implied `</p>`/`</li>`, void tags, stray end tags, quoted attributes, bare `&`/`<`, Office `o:`/`v:`/`w:` tags dropped with text kept, `mso-` declarations dropped). Kept only if every word is the same (`XhtmlRepair.words`); otherwise flagged as before. Checked in Chromium: identical `textContent`.

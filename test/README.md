@@ -4,7 +4,7 @@ The EPUB optimizer and editor are pure Java, so they run on the JVM against real
 
     S=../src/com/ev/folio; mkdir -p /tmp/ft && javac -nowarn -d /tmp/ft $S/Xh.java $S/OpfMeta.java $S/EpubPkg.java $S/EpubWriter.java $S/ImageInfo.java $S/Genre.java $S/XhtmlRepair.java $S/EpubTune.java $S/EpubOptimizer.java OT.java ET.java UT.java XT.java
     java -cp /tmp/ft com.ev.folio.UT                                   # unit tests (labels, names, titles, paths)
-    java -cp /tmp/ft com.ev.folio.XT                                   # Optimize 2.6: repair, sizes, spans, line art, JPEG data, version marker (the release build runs it)
+    java -cp /tmp/ft com.ev.folio.XT                                   # Optimize 2.6: repair, sizes, spans, line art, JPEG data, version marker, and the 2.6.1 fast paths against the patterns they replace (the release build runs it)
     java -cp /tmp/ft com.ev.folio.OT in.epub out.epub "File name.epub" # optimize one book, print the report (4th arg "force" ignores the marker)
     java -cp /tmp/ft com.ev.folio.ET in.epub out.epub meta             # edit every detail field and read it back
     java -cp /tmp/ft com.ev.folio.ET in.epub out.epub cover new.jpg    # cover swap

@@ -115,7 +115,20 @@ final class EpubPkg implements Closeable {
     }
 
     // ---------------- OPF model (always parsed from the current text) ----------------
+    private String itemsOf;             // the OPF text itemsRead was read from
+    private List<Item> itemsRead;
+
+    /** The manifest. Read again only when the OPF text has changed: it is asked for hundreds of times a book. */
     List<Item> items() {
+        if (itemsRead == null || itemsOf != opf) {      // the same String object is the same text
+            String now = opf;
+            itemsRead = readItems();
+            itemsOf = now;
+        }
+        return new ArrayList<>(itemsRead);              // callers get their own list; an Item is never changed once read
+    }
+
+    private List<Item> readItems() {
         List<Item> out = new ArrayList<>();
         Matcher m = Pattern.compile("<(?:[\\w-]+:)?item\\b[^>]*>", Xh.F).matcher(manifestBlock());
         while (m.find()) {

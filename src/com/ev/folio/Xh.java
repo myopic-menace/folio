@@ -177,9 +177,16 @@ final class Xh {
         return n;
     }
 
+    private static final Map<String, Pattern> ATTR = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** Attribute value from one tag's text, or null. */
     static String attr(String tag, String name) {
-        Matcher m = Pattern.compile("[\\s<\"']" + Pattern.quote(name) + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", Pattern.CASE_INSENSITIVE).matcher(tag);
+        Pattern p = ATTR.get(name);
+        if (p == null) {
+            p = Pattern.compile("[\\s<\"']" + Pattern.quote(name) + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", Pattern.CASE_INSENSITIVE);
+            if (ATTR.size() < 200) ATTR.put(name, p);      // a handful of names, asked for thousands of times a book
+        }
+        Matcher m = p.matcher(tag);
         if (!m.find()) return null;
         return unescape(m.group(2) != null ? m.group(2) : m.group(3));
     }
@@ -216,8 +223,35 @@ final class Xh {
         return null;
     }
 
+    private static final Pattern ID_OPEN = Pattern.compile("[\\s\"'](?:id|name|xml:id)\\s*=\\s*[\"']\\z");
+
+    /**
+     * True when the page has id="…", name="…" or xml:id="…" with this value: the same answer as searching the
+     * page for [\s"'](?:id|name|xml:id)\s*=\s*["']ID["']. It looks for the value itself first and then checks
+     * the few characters in front of it, because a page is asked about every contents entry and link that
+     * points into it, and building and running a pattern over the whole page each time was slow.
+     */
     static boolean hasId(String html, String id) {
-        return Pattern.compile("[\\s\"'](?:id|name|xml:id)\\s*=\\s*[\"']" + Pattern.quote(id) + "[\"']").matcher(html).find();
+        int n = html.length(), len = id.length();
+        if (len == 0) return Pattern.compile("[\\s\"'](?:id|name|xml:id)\\s*=\\s*[\"'][\"']").matcher(html).find();
+        for (int i = html.indexOf(id); i >= 0; i = html.indexOf(id, i + 1)) {
+            if (i == 0 || i + len >= n || !quote(html.charAt(i - 1)) || !quote(html.charAt(i + len))) continue;
+            int e = i - 1;                                     // the opening quote
+            while (e > 0 && maybeSpace(html.charAt(e - 1))) e--;
+            if (e == 0 || html.charAt(e - 1) != '=') continue;
+            e--;
+            while (e > 0 && maybeSpace(html.charAt(e - 1))) e--;
+            // e is where the attribute name ends; the longest opening is one character and then "xml:id"
+            if (ID_OPEN.matcher(html.substring(Math.max(0, e - 7), i)).find()) return true;
+        }
+        return false;
+    }
+
+    private static boolean quote(char c) { return c == '"' || c == '\''; }
+
+    /** Anything a pattern's \s could take, on the JVM or on Android (where \s also takes Unicode spaces). */
+    private static boolean maybeSpace(char c) {
+        return c == ' ' || (c >= 9 && c <= 13) || (c >= 0x80 && (c == 0x85 || Character.isSpaceChar(c) || Character.isWhitespace(c)));
     }
 
     // ---------------- paths / references ----------------
@@ -272,6 +306,8 @@ final class Xh {
     static final Pattern REF = Pattern.compile("(\\b(?:href|src|xlink:href|poster|data)\\s*=\\s*)(\"([^\"]*)\"|'([^']*)')", Pattern.CASE_INSENSITIVE);
     static final Pattern CSSURL = Pattern.compile("(url\\(\\s*)(\"([^\"]*)\"|'([^']*)'|([^)\"'\\s]+))(\\s*\\))", Pattern.CASE_INSENSITIVE);
 
+    static final Pattern IMPORT = Pattern.compile("@import\\s+[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+
     /** Every local file a page or stylesheet refers to. */
     static Set<String> refs(String text, String baseDir) {
         Set<String> out = new LinkedHashSet<>();
@@ -283,7 +319,7 @@ final class Xh {
             String t = target(baseDir, v);
             if (t != null) out.add(t);
         }
-        m = Pattern.compile("@import\\s+[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE).matcher(text);
+        m = IMPORT.matcher(text);
         while (m.find()) { String t = target(baseDir, m.group(1)); if (t != null) out.add(t); }
         return out;
     }

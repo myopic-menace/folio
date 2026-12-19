@@ -33,6 +33,8 @@ final class EpubTune {
     static final Pattern STYLE_BLOCK = Pattern.compile("(<style\\b[^>]*>)(.*?)(</style\\s*>)", F);
     static final Pattern STYLE_ATTR = Pattern.compile("(\\sstyle\\s*=\\s*)(\"[^\"]*\"|'[^']*')", F);
 
+    static final Pattern FONT_TAG = Pattern.compile("<font\\b[^>]*\\sface\\s*=\\s*(\"[^\"]*\"|'[^']*')", F);
+
     static List<String> pages(EpubPkg p) {
         List<String> l = new ArrayList<>();
         for (EpubPkg.Item it : p.items()) if (it.xhtml() && p.exists(it.path)) l.add(it.path);
@@ -50,7 +52,7 @@ final class EpubTune {
             while (m.find()) sb.append(m.group(2)).append('\n');
             m = STYLE_ATTR.matcher(s);
             while (m.find()) sb.append(m.group(2)).append(";\n");
-            m = Pattern.compile("<font\\b[^>]*\\sface\\s*=\\s*(\"[^\"]*\"|'[^']*')", F).matcher(s);
+            m = FONT_TAG.matcher(s);
             while (m.find()) sb.append("font-family:").append(m.group(1)).append(";\n");
         }
         return sb.toString();
@@ -236,17 +238,16 @@ final class EpubTune {
         String c = css.replaceAll("(?s)/\\*.*?\\*/", " ");
         c = FONT_FACE.matcher(c).replaceAll(" ");
         Set<String> busy = new HashSet<>(), simple = new HashSet<>();
-        Matcher m = RULE.matcher(c);
-        while (m.find()) {
-            String sels = m.group(1), decls = m.group(2);
+        for (String[] rule : rules(c)) {
+            String sels = rule[0], decls = rule[1];
             if (sels.trim().startsWith("@")) continue;
             boolean noop = noop(decls);
             for (String sel : sels.split(",")) {
                 String s = sel.trim();
                 if (s.isEmpty()) continue;
-                if (Pattern.compile("(^|[\\s>+~(])span\\b", Pattern.CASE_INSENSITIVE).matcher(s).find()) return null;   // span styled by type
-                Matcher k = Pattern.compile("\\.([\\w-]+)").matcher(s);
-                boolean only = s.matches("\\.[\\w-]+");
+                if (SPAN_TYPE.matcher(s).find()) return null;   // span styled by type
+                Matcher k = DOT_CLASS.matcher(s);
+                boolean only = ONE_CLASS.matcher(s).matches();
                 while (k.find()) {
                     if (only && noop) simple.add(k.group(1));
                     else busy.add(k.group(1));
@@ -256,6 +257,36 @@ final class EpubTune {
         Set<String> idle = new HashSet<>();
         for (String u : used) if (!busy.contains(u)) idle.add(u);
         return idle;
+    }
+
+    static final Pattern SPAN_TYPE = Pattern.compile("(^|[\\s>+~(])span\\b", Pattern.CASE_INSENSITIVE);
+    static final Pattern DOT_CLASS = Pattern.compile("\\.([\\w-]+)");
+    static final Pattern ONE_CLASS = Pattern.compile("\\.[\\w-]+");
+
+    /**
+     * Each match of RULE, ([^{}]+)\{([^{}]*)\}, as {selectors, declarations}, found by walking the braces. The
+     * pattern itself starts over at every character of a stretch that turns out not to be a rule, which took
+     * most of Optimize's time on some stylesheets.
+     */
+    static List<String[]> rules(String c) {
+        List<String[]> out = new ArrayList<>();
+        int at = 0, n = c.length();
+        while (at < n) {
+            int open = brace(c, at);
+            if (open < 0) break;
+            if (open == at || c.charAt(open) == '}') { at = open + 1; continue; }
+            int close = brace(c, open + 1);
+            if (close < 0) break;
+            if (c.charAt(close) == '{') { at = open + 1; continue; }
+            out.add(new String[]{c.substring(at, open), c.substring(open + 1, close)});
+            at = close + 1;
+        }
+        return out;
+    }
+
+    private static int brace(String s, int from) {
+        for (int i = from, n = s.length(); i < n; i++) { char ch = s.charAt(i); if (ch == '{' || ch == '}') return i; }
+        return -1;
     }
 
     static boolean noop(String decls) {
@@ -335,10 +366,14 @@ final class EpubTune {
 
     // =====================================================================================
     // line drawings in dark themes
+    static final Pattern SVG_PAINTED = Pattern.compile("<(?:[\\w-]+:)?(image|foreignObject|linearGradient|radialGradient|pattern)\\b", F);
+    static final Pattern SVG_INK = Pattern.compile("(?:fill|stroke|stop-color|color)\\s*[:=]\\s*[\"']?\\s*([#\\w(),.%\\s]+?)\\s*[\"';}]", F);
+    static final Pattern SVG_TITLE = Pattern.compile("(?s)<title.*?</title>|<desc.*?</desc>");
+
     /** True when an SVG is drawn in dark ink with nothing behind it (so it vanishes on a dark page). */
     static boolean svgInk(String svg) {
-        if (svg == null || Pattern.compile("<(?:[\\w-]+:)?(image|foreignObject|linearGradient|radialGradient|pattern)\\b", F).matcher(svg).find()) return false;
-        Matcher m = Pattern.compile("(?:fill|stroke|stop-color|color)\\s*[:=]\\s*[\"']?\\s*([#\\w(),.%\\s]+?)\\s*[\"';}]", F).matcher(svg.replaceAll("(?s)<title.*?</title>|<desc.*?</desc>", ""));
+        if (svg == null || SVG_PAINTED.matcher(svg).find()) return false;
+        Matcher m = SVG_INK.matcher(SVG_TITLE.matcher(svg).replaceAll(""));
         int dark = 0;
         while (m.find()) {
             String v = m.group(1).trim().toLowerCase(Locale.ROOT);

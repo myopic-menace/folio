@@ -119,8 +119,56 @@ public class XT { static int bad = 0;
     EpubOptimizer.Report r3 = EpubOptimizer.run(out, again, o, null);
     ok(!r3.changed, "a forced second run finds nothing more to change: " + r3.lines());
 
+    fastPaths();
+
     System.out.println(bad == 0 ? "optimizer 2.6 tests: all ok" : bad + " FAILED");
     if (bad > 0) System.exit(1);
   }
+  // ---- 2.6.2: the faster ways of reading CSS rules and finding ids must give exactly what the patterns gave
+  static String rulesByPattern(String c) {
+    StringBuilder sb = new StringBuilder();
+    java.util.regex.Matcher m = EpubTune.RULE.matcher(c);
+    while (m.find()) sb.append(m.group(1)).append('\u0001').append(m.group(2)).append('\u0002');
+    return sb.toString();
+  }
+  static String rulesByWalk(String c) {
+    StringBuilder sb = new StringBuilder();
+    for (String[] r : EpubTune.rules(c)) sb.append(r[0]).append('\u0001').append(r[1]).append('\u0002');
+    return sb.toString();
+  }
+  static boolean hasIdByPattern(String html, String id) {
+    return java.util.regex.Pattern.compile("[\\s\"'](?:id|name|xml:id)\\s*=\\s*[\"']" + java.util.regex.Pattern.quote(id) + "[\"']").matcher(html).find();
+  }
+  /** Empty when both fast paths agree with their patterns on this text, else which one doesn't. */
+  static String differs(String t, String[] ids) {
+    if (!rulesByPattern(t).equals(rulesByWalk(t))) return "css rules";
+    for (String id : ids) if (hasIdByPattern(t, id) != Xh.hasId(t, id)) return "id \"" + id + "\"";
+    return "";
+  }
+  static void fastPaths() {
+    String[] ids = {"a", "ch1", "id", "x.y", "", "n\u00e9", "="};
+    String[] fixed = {
+      "", "a", "{", "}", "a{", "a}b{}", "a{b}c{d}", "{a}b{c}d", "a{b{c}d}e", "}}a{{b}}c{", "@media x { a{b:c} d{e:f} } g{}", "p { margin: 0 }\n.x, span.y { font-size: 1em }\n",
+      "<p id=\"a\"/> <a name='ch1'> <q xml:id = \"x.y\"> \"id='id' id=\"\" data-id=\"a\" xid=\"a\" id=\"aa\" id=a id=\"n\u00e9\"", "id=\u00a0\"a\"", "ID=\"a\" Name=\"ch1\"", "\tid\n=\n'x.y'",
+      "id=\"a\"", " id=\"a", "'id='a'", "<a id =\u000b\"a\">", "<a\u00a0id=\"a\">", "<a\u2003name\u2003=\u2003'ch1'>", " id=\"=\"", " xml:id=\"ch1\"", "axml:id=\"ch1\"", " id=\"a\"\"a\"", " id = = \"a\""
+    };
+    String first = "";
+    for (String t : fixed) { String d = differs(t, ids); if (first.isEmpty() && !d.isEmpty()) first = d + " in: " + t; }
+    ok(first.isEmpty(), "CSS rules and id lookups match the patterns on " + fixed.length + " written cases " + first);
+    String[] bits = {"id", "name", "xml:id", "xml:", "ID", "=", "=", "\"", "\"", "'", " ", " ", "\n", "\t", "\u000b", "\u00a0", "\u2003", "\u0085", "a", "ch1", "x.y", "n\u00e9", "<", ">", "{", "{", "}", "}", ",", ".", ";", ":", "p", "@media"};
+    Random rnd = new Random(261);
+    int tried = 0;
+    for (; tried < 150000 && first.isEmpty(); tried++) {
+      StringBuilder sb = new StringBuilder();
+      int n = 1 + rnd.nextInt(16);
+      for (int i = 0; i < n; i++) sb.append(bits[rnd.nextInt(bits.length)]);
+      String t = sb.toString(), d = differs(t, ids);
+      if (!d.isEmpty()) first = d + " in: " + t.replace("\n", "\\n");
+    }
+    ok(first.isEmpty(), "CSS rules and id lookups match the patterns on " + tried + " made-up texts " + first);
+    ok("x".equals(Xh.attr("<a href=\"x\" HREF='y'>", "href")) && "y".equals(Xh.attr("<a b='y'>", "b")) && Xh.attr("<a nhref=\"x\">", "href") == null && "1".equals(Xh.attr("<a a.b=\"1\" axb=\"2\">", "a.b")),
+        "attribute values read the same on a repeated ask");
+  }
+
   static void put(ZipOutputStream z, String n, String s) throws IOException { z.putNextEntry(new ZipEntry(n)); z.write(s.getBytes("UTF-8")); z.closeEntry(); }
 }

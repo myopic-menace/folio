@@ -95,6 +95,10 @@ public class Sheet {
             panel.animate().translationY(0).setDuration(Ui.SLIDE + 50).setInterpolator(Ui.floaty()).start();
         }
         cascade(content);
+        // the screen underneath holds still while the sheet is up (no shimmer or glare to blur again every frame);
+        // the sheet's own glass glares once as it arrives
+        if (blurTarget != null) Fx.freeze(blurTarget);
+        Fx.glareOnce();
         if (blurTarget != null && Build.VERSION.SDK_INT >= 31)
             blurTarget.setRenderEffect(RenderEffect.createBlurEffect(Ui.dp(38), Ui.dp(38), Shader.TileMode.CLAMP));
         if (Build.VERSION.SDK_INT >= 33) {
@@ -174,6 +178,7 @@ public class Sheet {
         if (Build.VERSION.SDK_INT >= 33 && backCb != null)
             act.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCb);
         if (blurTarget != null && Build.VERSION.SDK_INT >= 31) blurTarget.setRenderEffect(null);
+        if (blurTarget != null && Fx.isFrozen(blurTarget)) Fx.freeze(null);
     }
 
     void finish() {

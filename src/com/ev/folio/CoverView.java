@@ -26,6 +26,10 @@ public class CoverView extends View {
     static final float SMART_CROP = 0.06f;
     static final ExecutorService IO = Executors.newFixedThreadPool(2);
     static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** Covers being read right now, so a list refreshed mid-load doesn't read the same file twice. */
+    static final java.util.Set<String> LOADING = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    /** Covers that could not be read: they keep the generated cover instead of a blank slot. */
+    static final java.util.Set<String> FAILED = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
 
     Store.Book book;
     String key;
@@ -40,6 +44,10 @@ public class CoverView extends View {
     final Path clip = new Path();
     final RectF rf = new RectF();
     final Matrix mx = new Matrix();
+    /** True while the cover file is being read: the slot shows a quiet glass tile, not the generated cover. */
+    boolean waiting;
+    LinearGradient sheen;
+    int sheenW, sheenH;
 
     public CoverView(Context c) {
         super(c);
@@ -58,31 +66,74 @@ public class CoverView extends View {
     }
 
     public void setBook(final Store.Book b) {
-        book = b;
-        bmp = null;
         final String path = b.cover;
         // keyed by the file's timestamp too, so a re-extracted cover at the same path isn't served stale from cache
-        key = path == null ? null : path + "@" + new java.io.File(path).lastModified();
-        if (key != null) {
-            Bitmap cached = CACHE.get(key);
-            if (cached != null) bmp = cached;
-            else {
-                final String k = key;
-                IO.execute(new Runnable() {
-                    public void run() {
-                        BitmapFactory.Options o = new BitmapFactory.Options();
-                        o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                        final Bitmap bm = BitmapFactory.decodeFile(path, o);
-                        if (bm == null) return;
-                        CACHE.put(k, bm);
-                        MAIN.post(new Runnable() {
-                            public void run() { if (k.equals(key)) { bmp = bm; invalidate(); } }
-                        });
-                    }
-                });
-            }
+        String k = path == null ? null : keyOf(path);
+        Bitmap cached = k == null ? null : CACHE.get(k);
+        if (getAlpha() < 1f) { animate().cancel(); setAlpha(1f); }
+        book = b;
+        key = k;
+        bmp = cached;
+        waiting = false;
+        if (k != null && cached == null && !FAILED.contains(k)) {
+            waiting = true;
+            load(path, k, new Runnable() { public void run() {
+                if (!k.equals(key)) return;
+                Bitmap bm = CACHE.get(k);
+                waiting = false;
+                if (bm != null) {
+                    bmp = bm;
+                    // the picture fades in over the quiet tile instead of popping in
+                    if (Fx.motion() && isShown()) { setAlpha(0.35f); animate().alpha(1f).setDuration(220).setInterpolator(Ui.floaty()).start(); }
+                }
+                invalidate();
+            } });
         }
         invalidate();
+    }
+
+    static String keyOf(String path) { return path + "@" + new java.io.File(path).lastModified(); }
+
+    /** Reads a cover into the cache on a background thread, then runs done on the main thread (if given). */
+    static void load(final String path, final String k, final Runnable done) {
+        if (!LOADING.add(k)) {
+            // already being read: check back once it has had time to land
+            if (done != null) MAIN.postDelayed(new Runnable() { public void run() {
+                if (LOADING.contains(k)) MAIN.postDelayed(this, 60); else done.run();
+            } }, 60);
+            return;
+        }
+        IO.execute(new Runnable() {
+            public void run() {
+                Bitmap bm = null;
+                try {
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                    bm = BitmapFactory.decodeFile(path, o);
+                } catch (Throwable ignored) {}
+                if (bm != null) {
+                    bm.prepareToDraw();   // upload to the GPU now, not on the frame that first shows it
+                    CACHE.put(k, bm);
+                } else FAILED.add(k);
+                LOADING.remove(k);
+                if (done != null) MAIN.post(done);
+            }
+        });
+    }
+
+    /** Reads the covers of the first books on a screen ahead of time, so scrolling finds them ready. */
+    static void prefetch(final java.util.List<Store.Book> books, final int max) {
+        final java.util.List<String> paths = new java.util.ArrayList<>();
+        for (Store.Book b : books) { if (paths.size() >= max) break; if (b.cover != null) paths.add(b.cover); }
+        if (paths.isEmpty()) return;
+        IO.execute(new Runnable() { public void run() {
+            for (String p : paths) {
+                // never push the covers already on screen out of the cache to make room for ones further down
+                if (CACHE.size() > CACHE.maxSize() * 3L / 4) break;
+                String k = keyOf(p);
+                if (CACHE.get(k) == null && !FAILED.contains(k)) load(p, k, null);
+            }
+        } });
     }
 
     /** Draws the cover image into the slot according to FIT. */
@@ -173,9 +224,17 @@ public class CoverView extends View {
         if (bmp != null) {
             drawArt(c, w, h);
             // gentle sheen
-            paint.setShader(new LinearGradient(0, 0, w, h, 0x18FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+            if (sheen == null || sheenW != w || sheenH != h) { sheen = new LinearGradient(0, 0, w, h, 0x18FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP); sheenW = w; sheenH = h; }
+            paint.setShader(sheen);
             c.drawRect(rf, paint);
             paint.setShader(null);
+        } else if (waiting) {
+            // the picture is on its way: a quiet glass tile, so a generated cover doesn't flash up first
+            paint.setColor(Ui.alpha(Ui.PANEL_RGB, 0xCC));
+            c.drawRect(rf, paint);
+            paint.setColor(0x0FFFFFFF);
+            c.drawRect(rf, paint);
+            paint.setColor(0xFFFFFFFF);
         } else {
             drawGenerated(c, w, h);
         }

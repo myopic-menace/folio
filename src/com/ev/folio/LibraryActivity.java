@@ -93,6 +93,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         list.setLayoutAnimation(new LayoutAnimationController(in, Ui.STAGGER / (float) Ui.RISE));
         adapter = new Adapter();
         list.setAdapter(adapter);
+        // the sky's moving parts (twinkling stars, moons, comets) sit just above the window background, under the list
+        root.addView(new Backdrop.Motion(this), new FrameLayout.LayoutParams(-1, -1));
         root.addView(list, new FrameLayout.LayoutParams(-1, -1));
         buildPtr();
         buildPill();
@@ -316,12 +318,19 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             }
         }
         final String sort = SORT_KEYS[sortIdx()];
+        // each book's title and author keys are worked out once, not again for every comparison
+        final java.util.IdentityHashMap<Store.Book, String> tk = new java.util.IdentityHashMap<>(), ak = new java.util.IdentityHashMap<>();
+        for (Store.Book b : out) {
+            tk.put(b, titleKey(b.title));
+            if (sort.equals("author")) ak.put(b, sortAuthor(b));
+        }
         Collections.sort(out, new Comparator<Store.Book>() {
+            int titleCmp(Store.Book a, Store.Book b) { return natural(tk.get(a), tk.get(b)); }
             public int compare(Store.Book a, Store.Book b) {
                 switch (sort) {
                     case "title": return titleCmp(a, b);
                     case "author": {
-                        int c = sortAuthor(a).compareToIgnoreCase(sortAuthor(b));
+                        int c = ak.get(a).compareToIgnoreCase(ak.get(b));
                         return c != 0 ? c : titleCmp(a, b);
                     }
                     case "series": {
@@ -358,10 +367,20 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     static boolean hasAny(List<String> l, String q) { for (String s : l) if (has(s, q)) return true; return false; }
 
     static final java.util.regex.Pattern MARKS = java.util.regex.Pattern.compile("\\p{M}+");
+    /** Folded text by original, so typing in search doesn't fold every title, author and subject again per letter. */
+    static final java.util.LinkedHashMap<String, String> FOLDED = new java.util.LinkedHashMap<String, String>(256, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, String> e) { return size() > 6000; }
+    };
+
     /** Lower case without accents, so "pokemon" finds "Pokémon" and "bronte" finds "Brontë". */
     static String fold(String s) {
+        synchronized (FOLDED) {
+            String f = FOLDED.get(s);
+            if (f != null) return f;
+        }
         String l = s.toLowerCase(Locale.ROOT);
-        for (int i = 0; i < l.length(); i++) if (l.charAt(i) > 0x7f) return MARKS.matcher(java.text.Normalizer.normalize(l, java.text.Normalizer.Form.NFD)).replaceAll("");
+        for (int i = 0; i < l.length(); i++) if (l.charAt(i) > 0x7f) { l = MARKS.matcher(java.text.Normalizer.normalize(l, java.text.Normalizer.Form.NFD)).replaceAll(""); break; }
+        synchronized (FOLDED) { FOLDED.put(s, l); }
         return l;
     }
 
@@ -440,6 +459,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
         void rebuild(boolean rebuildHeader) {
             items = visible();
+            CoverView.prefetch(items, 24);
             int wdp = getResources().getConfiguration().screenWidthDp;
             cols = Math.max(3, Math.min(8, (wdp - 36) / 125));
             boolean has = shownCount() > 0;
@@ -814,6 +834,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         return l;
     }
 
+    /** The filter chips' strip in the current header. */
+    HorizontalScrollView chipStrip;
+
     View buildHeader() {
         LinearLayout hd = new LinearLayout(this);
         hd.setOrientation(LinearLayout.VERTICAL);
@@ -860,7 +883,16 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         if (n > 0) {
             LinearLayout chips = new LinearLayout(this);
             chips.setGravity(Gravity.CENTER_VERTICAL);
-            HorizontalScrollView hs = new HorizontalScrollView(this);
+            final HorizontalScrollView hs = new HorizontalScrollView(this);
+            // the header is rebuilt on return from a book: the chips stay where you had scrolled them
+            final int keepX = chipStrip != null ? chipStrip.getScrollX() : 0;
+            chipStrip = hs;
+            if (keepX > 0) hs.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                    hs.removeOnLayoutChangeListener(this);
+                    hs.scrollTo(keepX, 0);
+                }
+            });
             hs.setHorizontalScrollBarEnabled(false);
             hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
             hs.setFadingEdgeLength(Ui.dp(18));
@@ -932,8 +964,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     /** Continue reading as the Skyglass hero card: the cover, the title and where you are, and the glowing ring. */
     void fillHero() {
         if (heroBox == null) return;
-        heroBox.removeAllViews();
         final Store.Book b = searching || selecting ? null : heroBook;
+        // a refresh that changes nothing on the card leaves it alone (syncs refresh the list every few books)
+        String sig = b == null ? "" : b.id + "\u0001" + b.title + "\u0001" + b.where + "\u0001" + b.author + "\u0001" + b.progress + "\u0001" + b.finished + "\u0001" + (b.cover == null ? "" : CoverView.keyOf(b.cover));
+        if (heroBox.getChildCount() > 0 && sig.equals(heroBox.getTag())) return;
+        heroBox.setTag(sig);
+        heroBox.removeAllViews();
         if (b == null) { heroBox.setVisibility(View.GONE); return; }
         heroBox.setVisibility(View.VISIBLE);
         final LinearLayout row = new LinearLayout(this);
@@ -1489,7 +1525,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
             public void afterTextChanged(Editable s) {
-                query = s.toString();
+                String q = s.toString();
+                if (q.equals(query)) return;   // only the keyboard's underline changed
+                query = q;
                 adapter.items = visible();
                 adapter.buildRows();
                 adapter.notifyDataSetChanged();

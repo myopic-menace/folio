@@ -16,12 +16,12 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Moonglass effects and their clock. Three effects run together: shimmer (a light sweep across palette fills every
- * 3.2s), glare (a reflection gliding across glass every 8s) and spark (a ring of light when a choice is made).
- * One shared clock drives them, so every card glares in step, as on the standard's page. The clock asks for a frame
- * only when something on screen moves: about 30 a second for the slow sweeps, every frame while a comet crosses,
- * and none at all when the device asks for less motion (Remove animations), when the app is in the background, or
- * when nothing that moves is showing.
+ * Moonglass effects and their clock. Three effects: shimmer (a light sweep across the main button every 3.2s), glare
+ * (one reflection gliding across the glass as a screen or sheet arrives) and spark (a ring of light when a choice is
+ * made). One shared clock drives them, so every card glares in step. The clock asks for a frame only while something
+ * on screen moves, and goes to sleep when nothing does: none at all when the device asks for less motion (Remove
+ * animations), when the app is in the background, or when nothing that moves is showing. Nothing under an open sheet
+ * is redrawn, so the blur behind the sheet is not worked out again every frame.
  */
 public final class Fx {
     private Fx() {}
@@ -66,18 +66,31 @@ public final class Fx {
     // ---------------- Glare ----------------
     static final android.view.animation.Interpolator EASE = new android.view.animation.PathInterpolator(0.42f, 0f, 0.58f, 1f);
 
-    /** Glare position 1 (resting before) to 0 (resting after); moves between 15% and 60% of each 8s pass. */
+    /** Seconds on the clock when the current glare pass began (a pass waits a beat, then glides for 3.6s). */
+    static float glareFrom = -100f;
+    static final float GLARE_WAIT = 0.25f, GLARE_GLIDE = 3.6f;
+
+    /** A screen or a sheet arrived: its glass glares once (a pass already under way carries on). */
+    public static void glareOnce() {
+        if (!motion()) return;
+        float t = now();
+        if (t - glareFrom < GLARE_WAIT + GLARE_GLIDE) return;
+        glareFrom = t;
+        schedule(0);
+    }
+
+    /** Glare position 1 (resting before) to 0 (resting after), or -1 when no pass is under way. */
     static float glarePos() {
         if (!motion()) return -1;
-        float c = (now() % 8f) / 8f;
-        if (c < 0.15f) return 1f;
-        if (c > 0.6f) return 0f;
-        return 1f - EASE.getInterpolation((c - 0.15f) / 0.45f);
+        float u = now() - glareFrom - GLARE_WAIT;
+        if (u < 0) return 1f;
+        if (u > GLARE_GLIDE) return -1;
+        return 1f - EASE.getInterpolation(u / GLARE_GLIDE);
     }
 
     static boolean glareMoving() {
-        float c = (now() % 8f) / 8f;
-        return c >= 0.15f && c <= 0.6f;
+        float u = now() - glareFrom;
+        return u >= 0 && u <= GLARE_WAIT + GLARE_GLIDE;
     }
 
     /**
@@ -156,7 +169,9 @@ public final class Fx {
     // ---------------- The clock ----------------
     static final Map<Object, Integer> clients = new WeakHashMap<>();
     static final Handler H = new Handler(Looper.getMainLooper());
-    static boolean scheduled, glareWas;
+    static boolean scheduled, scheduledFrame, glareWas;
+    /** What an open sheet blurs: nothing inside it is redrawn while the sheet is up. */
+    static java.lang.ref.WeakReference<View> frozen;
 
     /** Registers a drawable or a view to be redrawn while its effect moves (only while it is on screen). */
     public static void register(Object o, int kind) {
@@ -167,10 +182,21 @@ public final class Fx {
 
     public static void unregister(Object o) { clients.remove(o); }
 
-    /** The app came to the front or went to the back. */
+    /** Something that moves may have come on screen: look again on the next frame. */
+    public static void wake() { schedule(0); }
+
+    /** A sheet blurs this view while it is open (null when it closes). */
+    public static void freeze(View v) {
+        frozen = v == null ? null : new java.lang.ref.WeakReference<>(v);
+        schedule(0);
+    }
+
+    static boolean isFrozen(View v) { return frozen != null && frozen.get() == v; }
+
+    /** The app came to the front or went to the back. A screen coming to the front glares once. */
     public static void setResumed(boolean r) {
         resumed = r;
-        if (r) schedule(0);
+        if (r) { glareOnce(); schedule(0); }
     }
 
     static final Choreographer.FrameCallback FRAME = new Choreographer.FrameCallback() {
@@ -179,9 +205,14 @@ public final class Fx {
     static final Runnable LATER = new Runnable() { public void run() { scheduled = false; tick(); } };
 
     static void schedule(long delayMs) {
-        if (scheduled || !resumed) return;
+        if (!resumed) return;
+        if (scheduled) {
+            if (delayMs > 17 || scheduledFrame) return;
+            H.removeCallbacks(LATER);   // a frame is wanted sooner than the step already asked for
+        }
         scheduled = true;
-        if (delayMs <= 17) Choreographer.getInstance().postFrameCallback(FRAME);
+        scheduledFrame = delayMs <= 17;
+        if (scheduledFrame) Choreographer.getInstance().postFrameCallback(FRAME);
         else H.postDelayed(LATER, delayMs);
     }
 
@@ -196,12 +227,19 @@ public final class Fx {
     }
 
     static boolean onScreen(View v) {
-        return v != null && v.isAttachedToWindow() && v.getWindowVisibility() == View.VISIBLE && v.isShown();
+        if (v == null || !v.isAttachedToWindow() || v.getWindowVisibility() != View.VISIBLE || !v.isShown()) return false;
+        View f = frozen == null ? null : frozen.get();
+        if (f != null) for (Object p = v; p instanceof View; p = ((View) p).getParent()) if (p == f) return false;
+        return true;
     }
 
+    /**
+     * One step of the clock: redraws what moves and asks for the next frame only if something still will. With
+     * nothing moving it stops; register, wake, glareOnce and coming to the front start it again.
+     */
     static void tick() {
         if (!resumed || clients.isEmpty() || !motion()) return;
-        long next = 250;
+        long next = Long.MAX_VALUE;
         boolean glare = glareMoving();
         boolean glareFrame = glare || glareWas;   // one more frame after the pass settles the band at rest
         glareWas = glare;
@@ -212,19 +250,14 @@ public final class Fx {
             View v = viewOf(o);
             if (!onScreen(v)) continue;
             if (k == SHIMMER) { inval(o); next = Math.min(next, 33); }
-            else if (k == GLARE) { if (glareFrame) inval(o); next = Math.min(next, glare ? 33 : untilGlare()); }
-            else if (k == BACKDROP && o instanceof Backdrop) {
-                long want = ((Backdrop) o).frameDelay();
-                if (want >= 0) { inval(o); next = Math.min(next, want); }
+            else if (k == GLARE) { if (glareFrame) inval(o); if (glare) next = Math.min(next, 33); }
+            else if (k == BACKDROP && o instanceof Backdrop.Motion) {
+                long want = ((Backdrop.Motion) o).step();
+                if (want >= 0) next = Math.min(next, want);
             }
         }
-        schedule(Math.max(8, next));
-    }
-
-    static long untilGlare() {
-        float c = (now() % 8f) / 8f;
-        float wait = c < 0.15f ? (0.15f - c) * 8f : (1.15f - c) * 8f;
-        return Math.max(33, Math.round(wait * 1000));
+        if (glare) next = Math.min(next, 33);   // glass may come on screen during the pass (a first layout)
+        if (next != Long.MAX_VALUE) schedule(Math.max(8, next));
     }
 
     static void inval(Object o) {

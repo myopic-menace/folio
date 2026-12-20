@@ -219,27 +219,41 @@ public class CoverView extends View {
         tp.setLetterSpacing(0f);
     }
 
+    /** The Moonglass checkbox on a cover: 9dp corners, a 55% white edge; checked = the palette (diagonal) with an ink tick. */
     void drawCheck(Canvas c, int w) {
-        float r = Ui.dp(11), cx = w - Ui.dp(8) - r, cy = Ui.dp(8) + r;
+        float r = Ui.dp(12), cx = w - Ui.dp(8) - r, cy = Ui.dp(8) + r, k = Ui.dp(9);
+        RectF box = new RectF(cx - r, cy - r, cx + r, cy + r);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(selected ? Ui.ACCENT : 0x66000000);
-        c.drawCircle(cx, cy, r, paint);
+        if (selected) {
+            paint.setColor(0xFFFFFFFF);
+            paint.setShader(new LinearGradient(box.left, box.top, box.right, box.bottom, Ui.AURORA, Ui.AURORA_STOPS, Shader.TileMode.CLAMP));
+            c.drawRoundRect(box, k, k, paint);
+            paint.setShader(null);
+        } else {
+            // a dark backing under the 6% white so the box reads on bright covers too
+            paint.setColor(0x66000000);
+            c.drawRoundRect(box, k, k, paint);
+            paint.setColor(0x0FFFFFFF);
+            c.drawRoundRect(box, k, k, paint);
+            Paint st = new Paint(Paint.ANTI_ALIAS_FLAG);
+            st.setStyle(Paint.Style.STROKE);
+            st.setStrokeWidth(Ui.dp(1.5f));
+            st.setColor(0x8CFFFFFF);
+            box.inset(Ui.dp(0.75f), Ui.dp(0.75f));
+            c.drawRoundRect(box, k, k, st);
+            return;
+        }
         Paint st = new Paint(Paint.ANTI_ALIAS_FLAG);
         st.setStyle(Paint.Style.STROKE);
-        st.setStrokeWidth(Ui.dp(1.6f));
-        st.setColor(selected ? Ui.ACCENT : 0xDDFFFFFF);
-        c.drawCircle(cx, cy, r, st);
-        if (selected) {
-            st.setColor(Ui.ON_ACCENT);
-            st.setStrokeWidth(Ui.dp(2.2f));
-            st.setStrokeCap(Paint.Cap.ROUND);
-            st.setStrokeJoin(Paint.Join.ROUND);
-            Path p = new Path();
-            p.moveTo(cx - r * .42f, cy + r * .02f);
-            p.lineTo(cx - r * .1f, cy + r * .34f);
-            p.lineTo(cx + r * .45f, cy - r * .3f);
-            c.drawPath(p, st);
-        }
+        st.setColor(Ui.INK);
+        st.setStrokeWidth(Ui.dp(2.5f));
+        st.setStrokeCap(Paint.Cap.ROUND);
+        st.setStrokeJoin(Paint.Join.ROUND);
+        Path p = new Path();
+        p.moveTo(cx - r * .42f, cy + r * .02f);
+        p.lineTo(cx - r * .1f, cy + r * .34f);
+        p.lineTo(cx + r * .45f, cy - r * .3f);
+        c.drawPath(p, st);
     }
 
     void drawGenerated(Canvas c, int w, int h) {

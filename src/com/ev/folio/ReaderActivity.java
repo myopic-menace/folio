@@ -503,7 +503,7 @@ public class ReaderActivity extends Activity {
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         LinearLayout dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.VERTICAL);
-        dock.setBackground(Ui.frost(34));
+        dock.setBackground(Ui.frost(Ui.R_NAV));
         dock.setElevation(Ui.dp(12));
         dock.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(6));
         LinearLayout info = new LinearLayout(this);
@@ -672,11 +672,11 @@ public class ReaderActivity extends Activity {
         v.setVisibility(View.VISIBLE);
         v.setAlpha(0);
         v.setTranslationY(dir * Ui.dp(24));
-        v.animate().alpha(1).translationY(0).setDuration(300).setInterpolator(Ui.easeOut()).withEndAction(null).start();
+        v.animate().alpha(1).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).withEndAction(null).start();
     }
 
     void hide(final View v, int dir) {
-        v.animate().alpha(0).translationY(dir * Ui.dp(24)).setDuration(200).setInterpolator(Ui.easeIn())
+        v.animate().alpha(0).translationY(dir * Ui.dp(24)).setDuration(Ui.SLIDE / 2 + 100).setInterpolator(Ui.floaty())
                 .withEndAction(new Runnable() { public void run() { v.setVisibility(View.INVISIBLE); } }).start();
     }
 
@@ -972,28 +972,35 @@ public class ReaderActivity extends Activity {
     }
 
     // ---------------- sheets ----------------
+    /** The tab the contents sheet is switching from, so its highlight can slide. */
+    int tocFrom = -1;
+
     void tocSheet(final int tab) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        // Contents / Bookmarks / Highlights as one segmented switch
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setBackground(Ui.glass(999, 0x0FFFFFFF, 0x2EFFFFFF));
-        tabs.setPadding(Ui.dp(5), Ui.dp(5), Ui.dp(5), Ui.dp(5));
+        // Contents / Bookmarks / Highlights as one segmented switch; switching swaps the sheet in place and the
+        // highlight slides from the old tab to the new one
+        final Ui.Seg seg = new Ui.Seg(this);
         String[] names = {"Contents", "Bookmarks" + (book.bookmarks.isEmpty() ? "" : " " + book.bookmarks.size()),
                 "Highlights" + (book.highlights.isEmpty() ? "" : " " + book.highlights.size())};
         for (int i = 0; i < 3; i++) {
             final int k = i;
-            TextView p = Ui.text(this, names[i], 14, Ui.TEXT2, Ui.MED);
-            p.setGravity(Gravity.CENTER);
-            p.setSingleLine(true);
-            p.setMinHeight(Ui.dp(40));
-            styleSeg(p, tab == i);
-            p.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (k != tab) tocSheet(k); } });
-            tabs.addView(p, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView p = seg.add(names[i]);
+            p.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                if (k == tab) return;
+                tocFrom = tab;
+                Sheet.nextInPlace = true;
+                tocSheet(k);
+            } });
         }
+        final int from = tocFrom;
+        tocFrom = -1;
+        seg.choose(from >= 0 ? from : tab, false);
+        if (from >= 0 && from != tab) seg.post(new Runnable() { public void run() { seg.choose(tab, true); } });
+        LinearLayout tabs;
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
         tlp.setMargins(Ui.dp(16), Ui.dp(2), Ui.dp(16), Ui.dp(10));
-        c.addView(tabs, tlp);
+        c.addView(seg, tlp);
         if (md && tab == 0 && !toc.isEmpty()) {
             tabs = new LinearLayout(this);
             tabs.setPadding(Ui.dp(14), 0, Ui.dp(20), Ui.dp(8));
@@ -1089,6 +1096,7 @@ public class ReaderActivity extends Activity {
                             book.bookmarks.remove(b);
                             st.save();
                             updateBars();
+                            Sheet.nextInPlace = true;
                             tocSheet(1);
                         } });
                         row.addView(del);
@@ -1154,16 +1162,16 @@ public class ReaderActivity extends Activity {
             float r = depth > 0 ? Ui.dp(3) : Ui.dp(4.5f);
             if (state == 2) {
                 p.setColor(Ui.MINT);
-                p.setShadowLayer(Ui.dp(8), 0, 0, Ui.alpha(Ui.MINT, 0xCC));
+                p.setShadowLayer(Ui.dp(10), 0, 0, Ui.alpha(Ui.MINT, 0x99));
                 c.drawCircle(x, cy, Ui.dp(7), p);
                 p.clearShadowLayer();
-                p.setColor(0xFF0C1230);
+                p.setColor(Ui.PANEL_RGB);
                 c.drawCircle(x, cy, Ui.dp(2.5f), p);
             } else if (state == 1) {
                 p.setColor(Ui.MINT_SOFT);
                 c.drawCircle(x, cy, r, p);
             } else {
-                p.setColor(0xFF0C1230);
+                p.setColor(Ui.PANEL_RGB);
                 c.drawCircle(x, cy, r, p);
                 p.setStyle(Paint.Style.STROKE);
                 p.setStrokeWidth(Math.max(1, Ui.dp(1.5f)));
@@ -1197,7 +1205,7 @@ public class ReaderActivity extends Activity {
         size.setGravity(Gravity.CENTER_VERTICAL);
         size.setBackground(Ui.glassCard(14));
         size.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
-        final TextView sizeVal = Ui.text(this, String.valueOf(st.fontSize()), 26, Ui.TEXT, Ui.SORA);
+        final TextView sizeVal = Ui.text(this, String.valueOf(st.fontSize()), 26, Ui.TEXT, Ui.DISPLAY);
         sizeVal.setGravity(Gravity.CENTER);
         sizeVal.setIncludeFontPadding(false);
         View minus = Ui.iconButton(this, Ic.MINUS, Ui.TEXT, 0);
@@ -1273,7 +1281,7 @@ public class ReaderActivity extends Activity {
         View rot = choiceRow("Rotation", new String[]{"Auto", "Portrait", "Landscape"}, st.prefs.getInt("rotation", 0), new Pick() { public void pick(int i) { st.put("rotation", i); applyRotation(ReaderActivity.this, st); } });
         rot.setTag(Sheet.ROW);
         c.addView(rot);
-        TextView wl = Ui.text(this, "Warm Tint", 17, Ui.TEXT, Ui.SORA);
+        TextView wl = Ui.text(this, "Warm Tint", 17, Ui.TEXT, Ui.DISPLAY);
         wl.setPadding(Ui.dp(22), Ui.dp(18), Ui.dp(22), Ui.dp(10));
         c.addView(wl);
         View warm = warmSlider();
@@ -1391,6 +1399,7 @@ public class ReaderActivity extends Activity {
                 if (st.theme() == k) return;
                 st.put("theme", k);
                 paintSwatches(rings, labs);
+                Fx.spark(rings.get(k));
                 applyThemeColors();
                 pushCss();
             } });
@@ -1408,7 +1417,7 @@ public class ReaderActivity extends Activity {
                 r.setShape(android.graphics.drawable.GradientDrawable.OVAL);
                 android.graphics.drawable.GradientDrawable hole = new android.graphics.drawable.GradientDrawable();
                 hole.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-                hole.setColor(0xFF0C1230);
+                hole.setColor(Ui.PANEL_RGB);
                 android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{r, hole});
                 int in = Ui.dp(3);
                 ld.setLayerInset(1, in, in, in, in);
@@ -1427,25 +1436,19 @@ public class ReaderActivity extends Activity {
 
     interface Pick { void pick(int i); }
 
+    /** A segmented switch whose highlight slides to the new choice. */
     View segmented(final String[] names, int sel, final Pick pick) {
-        final LinearLayout seg = new LinearLayout(this);
-        seg.setBackground(Ui.glass(999, 0x0FFFFFFF, 0x2EFFFFFF));
-        seg.setPadding(Ui.dp(5), Ui.dp(5), Ui.dp(5), Ui.dp(5));
-        final TextView[] tvs = new TextView[names.length];
+        final Ui.Seg seg = new Ui.Seg(this);
         for (int i = 0; i < names.length; i++) {
             final int k = i;
-            TextView t = Ui.text(this, names[i], 14, Ui.TEXT2, Ui.MED);
-            t.setGravity(Gravity.CENTER);
-            t.setSingleLine(true);
-            t.setMinHeight(Ui.dp(40));
-            tvs[i] = t;
+            TextView t = seg.add(names[i]);
             t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                for (int j = 0; j < tvs.length; j++) styleSeg(tvs[j], j == k);
+                if (k == seg.chosen) return;
+                seg.choose(k, true);
                 pick.pick(k);
             } });
-            seg.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
-            styleSeg(t, i == sel);
         }
+        seg.choose(sel, false);
         return seg;
     }
 
@@ -1552,7 +1555,7 @@ public class ReaderActivity extends Activity {
                 bar.setBackground(Ui.glass(2, hlColor(k), 0));
                 paintDots(dots, k);
                 v.animate().scaleX(1.2f).scaleY(1.2f).setDuration(110).withEndAction(new Runnable() { public void run() {
-                    d.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(new android.view.animation.OvershootInterpolator(2.4f)).start(); } }).start();
+                    d.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Ui.floaty()).start(); } }).start();
             } });
             LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(Ui.dp(34), Ui.dp(34));
             dl.rightMargin = Ui.dp(14);
@@ -1894,7 +1897,7 @@ public class ReaderActivity extends Activity {
         if (hitPill == null) {
             hitPill = new LinearLayout(this);
             hitPill.setGravity(Gravity.CENTER_VERTICAL);
-            hitPill.setBackground(Ui.glass(22, 0xF2121925, Ui.alpha(Ui.ACCENT, 0x50)));
+            hitPill.setBackground(Ui.frost(999));
             hitPill.setElevation(Ui.dp(10));
             hitPill.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(2));
             View prev = Ui.barButton(this, Ic.BACK, Ui.TEXT);
@@ -1915,7 +1918,7 @@ public class ReaderActivity extends Activity {
             root.addView(hitPill, lp);
             hitPill.setAlpha(0f);
             hitPill.setTranslationY(-Ui.dp(30));
-            hitPill.animate().alpha(1f).translationY(0).setDuration(320).setInterpolator(Ui.easeOut()).start();
+            hitPill.animate().alpha(1f).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
         }
         hitText.setText((hitIdx + 1) + " of " + hits.size());
     }
@@ -2084,7 +2087,7 @@ public class ReaderActivity extends Activity {
             if (sections.size() > 1 && sections.size() < 80) {
                 for (int i = 1; i < sections.size(); i++) {
                     float tx = l + (r - l) * cum[i] / (float) total;
-                    p.setColor(tx < x ? 0x6604101F : 0x52FFFFFF);
+                    p.setColor(tx < x ? Ui.alpha(Ui.INK, 0x66) : 0x52FFFFFF);
                     c.drawCircle(tx, cy, Ui.dp(1.2f), p);
                 }
             }

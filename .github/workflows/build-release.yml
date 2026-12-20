@@ -59,8 +59,8 @@ jobs:
       - name: Optimizer tests
         run: |
           S=src/com/ev/folio; mkdir -p "$RUNNER_TEMP/xt"
-          javac -nowarn -encoding UTF-8 -d "$RUNNER_TEMP/xt" $S/Xh.java $S/OpfMeta.java $S/EpubPkg.java $S/EpubWriter.java $S/ImageInfo.java $S/Genre.java $S/XhtmlRepair.java $S/EpubTune.java $S/EpubOptimizer.java test/XT.java test/UT.java
-          java -cp "$RUNNER_TEMP/xt" com.ev.folio.XT && java -cp "$RUNNER_TEMP/xt" com.ev.folio.UT
+          javac -nowarn -encoding UTF-8 -d "$RUNNER_TEMP/xt" $S/Xh.java $S/OpfMeta.java $S/EpubPkg.java $S/ZipIo.java $S/Png.java $S/Svg.java $S/EpubWriter.java $S/ImageInfo.java $S/Genre.java $S/XhtmlRepair.java $S/EpubTune.java $S/EpubOptimizer.java test/OT.java test/XT.java test/UT.java test/ZT.java
+          java -cp "$RUNNER_TEMP/xt" com.ev.folio.XT && java -cp "$RUNNER_TEMP/xt" com.ev.folio.UT && java -Djava.awt.headless=true -cp "$RUNNER_TEMP/xt" com.ev.folio.ZT
 
       - name: Set up the toolchain (before the key is on the runner)
         run: TC="$RUNNER_TEMP/tc" tools/toolchain.sh

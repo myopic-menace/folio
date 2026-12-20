@@ -197,10 +197,13 @@ public final class Sync {
                 n++;
                 if (b.opt >= EpubOptimizer.VERSION || b.id.equals(ReaderActivity.OPEN_ID)) continue;
                 if (b.linked() && !writable(c, b.folder)) continue;      // read-only folder: nothing to do until you allow changes
-                final String msg = "Optimizing " + n + " of " + newEpubs.size() + "…";
+                final String base = newEpubs.size() == 1 ? "Optimizing" : "Optimizing " + n + " of " + newEpubs.size();
+                final String msg = base + "…";
                 MAIN.post(new Runnable() { public void run() { Listener l = listener; if (l != null) l.onProgress(msg); } });
                 try {
-                    EpubOptimizer.Report rep = BookEdit.optimize(c, b, false);
+                    EpubOptimizer.Report rep = BookEdit.optimize(c, b, false, new BookEdit.Percent(base) {
+                        void show(final String text) { MAIN.post(new Runnable() { public void run() { Listener l = listener; if (l != null) l.onProgress(text); } }); }
+                    });
                     if (rep.changed) { r.optimized++; try { Importer.describe(c, b); } catch (Throwable ignored) {} }
                     if (rep.attention != null) r.attention++;
                 } catch (Throwable t) { t.printStackTrace(); }

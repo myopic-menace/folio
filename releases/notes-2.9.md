@@ -1,0 +1,10 @@
+Folio 2.9: Optimize does more, and you can watch it
+
+- Books Optimize used to turn away now get every step that is safe for them: fixed-layout books such as comics and picture books, books laid out like a PDF, a whole book on one long page, books without a contents list, and books with a page too damaged to repair. What stays as it was is listed in the report under "Left as is". Only DRM-protected books and books with no readable pages are still turned away.
+- Garbled accents and quotes are fixed. Pages saved in an old Windows or Western encoding, or labelled with the wrong one, are turned into UTF-8, so "cafÃ©" reads "café" again. A page in an encoding Folio can't recognise is left exactly as it was.
+- Badly packed books are repaired: file names written with Windows backslashes, links to files whose names have the wrong capitals, a missing start file, wrong file types, pages listed but missing, and pictures placed straight in the reading order (each now gets a page of its own).
+- Pictures: PNGs are packed tighter without changing a single pixel (each one is checked pixel by pixel). JPEGs that were already saved small are no longer saved again at a lower quality. Drawings are tidied without changing how they look. Animated pictures are left alone.
+- Kobo books lose the thousands of hidden sentence markers and the scripts Kobo adds, and Calibre's "jacket" page is removed as junk.
+- Big books are quicker and lighter: files that don't change are copied as they are instead of being packed again, and big pictures wait on storage instead of in memory. A 14 MB book of drawings took 6 seconds instead of 11 on a computer.
+- While Optimize runs, a card shows which book it is on, what it is doing ("Pictures, 12 of 40") and a bar for the whole run, with Stop. Stopping leaves the book it was working on as it was, and the report shows the books already done. New books added with Optimize on show a percentage.
+- "Optimize whole library" offers every book again so they get the new steps. Your place, bookmarks and highlights stay put, and the original is still kept for Undo.

@@ -20,12 +20,20 @@ import org.xml.sax.helpers.DefaultHandler;
 final class EpubOptimizer {
     private EpubOptimizer() {}
 
-    /** 2 (Folio 2.6): repairs pages that aren't valid XHTML, smarter pictures, unused fonts, fixed sizes, dark-mode line art, idle spans. */
-    static final int VERSION = 2;
+    /**
+     * 3 (Folio 2.9): books it used to turn away get the steps that are safe for them, broken packages are repaired,
+     * pictures and drawings are packed without losing anything. 2 (Folio 2.6): repairs pages that aren't valid XHTML,
+     * smarter pictures, unused fonts, fixed sizes, dark-mode line art, idle spans.
+     */
+    static final int VERSION = 3;
     static final int MAX_W = 1600, MAX_H = 2560, MAX_BYTES = 300 * 1024, JPEG_Q = 85;
     /** A re-encode is kept only when it saves at least this share and this many bytes (unless the picture had to be scaled down). */
     static final double MIN_SAVING = 0.15;
     static final int MIN_SAVING_BYTES = 16 * 1024, TRY_BYTES = 96 * 1024;
+    /** A JPEG saved at this quality or lower can't get 15% smaller at quality 85, so it isn't tried. */
+    static final int TRY_QUALITY = 90;
+    /** Largest picture (in pixels) re-packed losslessly (a page-sized picture; its pixels are held twice while it is checked). */
+    static final int MAX_PACK_PIXELS = 4_200_000;
     static final int F = Xh.F;
 
     /** Platform image work (Android bitmaps on the phone, ImageIO in tests). */
@@ -36,31 +44,58 @@ final class EpubOptimizer {
         boolean usesAlpha(byte[] src);
         /** {@link EpubTune#look} of the decoded picture (sampled down is fine), or null. */
         int[] look(byte[] src);
+        /** Every pixel as stored (ARGB, not premultiplied, no colour conversion), size in wh[0]×wh[1]; null if it can't. */
+        int[] pixels(byte[] src, int[] wh);
+    }
+
+    /** Where a run is, for the progress card, and whether to stop. */
+    interface Progress {
+        /** what: the step in plain words; done: 0–1 through this book. */
+        void at(String what, float done);
+        boolean stopped();
     }
 
     static final class Options {
         String fileName;        // for "Series [N] Title"
         Boolean fiction;        // null = decide from the book's subjects
         boolean force;          // run even if the book carries the "already optimized" marker
+        Progress progress;      // may be null
     }
 
+    /** Thrown inside a run when the progress says stop: nothing is written. */
+    static final class Stopped extends RuntimeException { Stopped() { super("stopped"); } }
+
     static final class Report {
-        boolean changed, skipped;
+        boolean changed, skipped, stopped;
         String attention, failure;
         final List<String> pages = new ArrayList<>();
         int watermarks, tocFixed, images, dropped, entities, links;
         int repaired, fonts, sizes, spans, ink, stripped;
+        // 2.9
+        int names, caseFixed, missing, pictPages, encodings, types, svgs, packed, kobo;
+        boolean container;
         boolean tocRebuilt;
-        long imageSaved, before, after, fontSaved, stripSaved;
+        long imageSaved, before, after, fontSaved, stripSaved, svgSaved, packSaved, ms;
         String cover;
         final List<String> meta = new ArrayList<>();
+        /** What was left as it was in a book that is fixed-layout, one long page, without contents, or partly broken. */
+        final List<String> left = new ArrayList<>();
 
         /** Short human summary, one line per kind of change. */
         List<String> lines() {
             List<String> l = new ArrayList<>();
             if (attention != null) { l.add("Needs attention: " + attention); return l; }
             if (failure != null) { l.add("Kept the original: " + failure); return l; }
+            if (stopped) { l.add("Stopped before it finished: the book wasn't changed"); return l; }
             if (skipped) { l.add("Already optimized"); return l; }
+            // repairs first: they are what makes a badly built book open properly
+            if (container) l.add("Added the missing file that tells reading apps where the book starts");
+            if (names > 0) l.add("Fixed " + n(names, "file name") + " written with Windows backslashes");
+            if (caseFixed > 0) l.add("Fixed " + n(caseFixed, "link") + " to files whose names had the wrong capitals");
+            if (missing > 0) l.add("Removed " + n(missing, "missing page") + " from the reading order");
+            if (pictPages > 0) l.add("Put " + n(pictPages, "picture") + " from the reading order on " + (pictPages == 1 ? "a page of its own" : "pages of their own"));
+            if (encodings > 0) l.add("Fixed the text encoding of " + n(encodings, "file") + " (accents and quotes show properly)");
+            if (types > 0) l.add("Corrected the file type of " + n(types, "file"));
             if (!pages.isEmpty()) l.add("Removed " + pages.size() + (pages.size() == 1 ? " page: " : " pages: ") + join(pages));
             if (watermarks > 0) l.add("Removed " + watermarks + " site watermark" + (watermarks == 1 ? "" : "s"));
             if (cover != null) l.add(cover);
@@ -68,19 +103,27 @@ final class EpubOptimizer {
             else if (tocFixed > 0) l.add("Contents list: " + tocFixed + (tocFixed == 1 ? " entry fixed" : " entries fixed"));
             if (repaired > 0) l.add("Repaired " + repaired + (repaired == 1 ? " page that wasn't" : " pages that weren't") + " valid XHTML");
             if (images > 0) l.add(images + (images == 1 ? " image" : " images") + " shrunk" + (imageSaved > 0 ? " (saved " + size(imageSaved) + ")" : ""));
+            if (packed > 0) l.add("Packed " + n(packed, "picture") + " tighter without changing a pixel (saved " + size(packSaved) + ")");
+            // no "(saved …)": drawings are text that the book's zip squeezes anyway, so the raw saving overstates it
+            if (svgs > 0) l.add("Tidied " + n(svgs, "drawing") + " without changing how " + (svgs == 1 ? "it looks" : "they look"));
             if (stripped > 0) l.add("Removed camera and editing data from " + stripped + (stripped == 1 ? " picture" : " pictures") + " (saved " + size(stripSaved) + ")");
             if (fonts > 0) l.add("Removed " + fonts + " unused font" + (fonts == 1 ? "" : "s") + " (saved " + size(fontSaved) + ")");
             if (ink > 0) l.add(ink + (ink == 1 ? " line drawing" : " line drawings") + " made readable in dark themes");
             if (sizes > 0) l.add(sizes + " fixed text size" + (sizes == 1 ? "" : "s") + " now follow" + (sizes == 1 ? "s" : "") + " your text size setting");
             if (spans > 0) l.add("Removed " + spans + " empty formatting wrapper" + (spans == 1 ? "" : "s") + " (lighter pages)");
+            if (kobo > 0) l.add("Removed Kobo's " + kobo + " sentence marker" + (kobo == 1 ? "" : "s") + " (lighter pages)");
             for (String m : meta) l.add(m);
             if (dropped > 0) l.add("Dropped " + dropped + " unused file" + (dropped == 1 ? "" : "s"));
             if (links > 0) l.add("Unlinked " + links + " dead link" + (links == 1 ? "" : "s") + " in the text");
             if (entities > 0) l.add("Fixed invalid characters in " + entities + " page" + (entities == 1 ? "" : "s"));
-            if (l.isEmpty()) l.add("Already clean — nothing to change");
-            else if (after > 0 && before > 0 && after != before) l.add("Size: " + size(before) + " → " + size(after));
+            boolean any = !l.isEmpty();
+            if (!any) l.add("Already clean — nothing to change");
+            for (String s : left) l.add("Left as is: " + s);
+            if (any && after > 0 && before > 0 && after != before) l.add("Size: " + size(before) + " → " + size(after));
             return l;
         }
+
+        static String n(int k, String what) { return k + " " + what + (k == 1 ? "" : "s"); }
 
         static String join(List<String> a) {
             Map<String, Integer> n = new LinkedHashMap<>();
@@ -105,6 +148,8 @@ final class EpubOptimizer {
         String id, path, html, text, lower, stem, secId;
         int words;
         boolean linear;
+        /** Too damaged to repair: left exactly as it was (only links to renamed pictures are updated). */
+        boolean frozen;
         Set<String> types;
         Set<String> imgs = new LinkedHashSet<>();
     }
@@ -114,8 +159,22 @@ final class EpubOptimizer {
         final List<Entry> kids = new ArrayList<>();
     }
 
+    /**
+     * What a run leaves alone in this book. Books that 2.8 turned away ("Can't optimize") now get every step
+     * that is safe for them instead.
+     */
+    static final class Limits {
+        /** Pages are laid out at fixed sizes (fixed-layout, or text placed like a PDF): sizes, picture dimensions and the pages themselves stay. */
+        boolean fixedLayout;
+        /** The whole book is one long page: no junk pages to find, nothing to rebuild a contents list from. */
+        boolean onePage;
+        /** No contents list at all (Ev's rule from 1.8: flag it, don't make one up). */
+        boolean noToc;
+    }
+
     // =====================================================================================
     static Report run(File in, File out, Options o, Images img) {
+        long t0 = System.currentTimeMillis();
         Report r = new Report();
         r.before = in.length();
         EpubPkg p;
@@ -124,56 +183,79 @@ final class EpubOptimizer {
             if (!o.force && marker(p.opf) >= VERSION) { r.skipped = true; return r; }
             String drm = drm(p);
             if (drm != null) { r.attention = drm; return r; }
+            at(o, "Reading the book", 0.02f);
+            r.names = p.fixedNames;
+            r.container = p.containerFixed;
+            fixMediaTypes(p, r);
+            fixPathCase(p, r);
+            dropMissingPages(p, r);
+            wrapSpinePictures(p, r);
             List<Doc> docs = new ArrayList<>();
-            String bad = loadSpine(p, docs, r);
+            String bad = loadSpine(p, docs, r, p.frozen);
             if (bad != null) { r.attention = bad; return r; }
+            at(o, "Repairing pages", 0.08f);
             // pages outside the reading order (contents page…) get the same character fix and repair
+            Set<String> inSpine = new HashSet<>();
+            for (Doc d : docs) inSpine.add(d.path);
             for (EpubPkg.Item it : p.items()) {
-                if (!it.xhtml() || !p.exists(it.path)) continue;
-                boolean inSpine = false;
-                for (Doc d : docs) if (d.path.equals(it.path)) { inSpine = true; break; }
-                if (inSpine) continue;
+                if (!it.xhtml() || !p.exists(it.path) || inSpine.contains(it.path)) continue;
                 String s = p.read(it.path);
+                if (s != null && Xh.UNKNOWN.equals(p.charset(it.path))) { p.frozen.add(it.path); continue; }
                 if (s == null || Xh.wellFormed(s) == null) continue;
                 String fx = Xh.fixEntities(s);
                 if (Xh.wellFormed(fx) == null) { p.put(it.path, fx); r.entities++; continue; }
                 String rx = XhtmlRepair.repair(s);
-                if (rx != null) { p.put(it.path, rx); r.repaired++; }
+                if (rx != null && XhtmlRepair.words(rx).equals(XhtmlRepair.words(s))) { p.put(it.path, rx); r.repaired++; }
+                else p.frozen.add(it.path);
             }
+            fixEncodings(p, r);
             Entry navTree = null, ncxTree = null;
             EpubPkg.Item nav = p.navItem(), ncx = p.ncxItem();
-            if (nav != null && p.read(nav.path) != null) navTree = parseNav(Xh.fixEntities(p.read(nav.path)), Xh.dirOf(nav.path));
+            if (nav != null && p.read(nav.path) != null && !p.frozen.contains(nav.path)) navTree = parseNav(Xh.fixEntities(p.read(nav.path)), Xh.dirOf(nav.path));
             if (ncx != null && p.read(ncx.path) != null) ncxTree = parseNcx(Xh.fixEntities(p.read(ncx.path)), Xh.dirOf(ncx.path));
-            String att = attention(p, docs, navTree, ncxTree);
-            if (att != null) { r.attention = att; return r; }
+            Limits lim = limits(p, docs, navTree, ncxTree, r);
+            check(o);
 
             OpfMeta meta = OpfMeta.read(p.opf);
             boolean fiction = o.fiction != null ? o.fiction : Genre.FICTION.equals(Genre.classify(meta.subjects));
 
             // junk pages are matched against the tidied title and author names
+            at(o, "Looking for junk pages", 0.12f);
             OpfMeta tidy = meta.copy();
             tidy.title = cleanTitle(meta.title, meta.authors);
             tidy.authors.clear();
             for (String[] au : meta.authors) for (String nm : splitAuthors(au[0])) tidy.authors.add(new String[]{cleanName(nm), ""});
-            removeJunk(p, docs, tidy, r);
+            if (!lim.fixedLayout && !lim.onePage) removeJunk(p, docs, tidy, r);
             long[] fz = EpubTune.unusedFonts(p);
             r.fonts = (int) fz[0]; r.fontSaved = fz[1];
             deadLinks(p, docs, r);
-            stripWatermarks(p, docs, r);
-            ensureCoverPage(p, docs, r);
+            if (!lim.fixedLayout) stripWatermarks(p, docs, r);
+            check(o);
+            at(o, "Cover and contents", 0.16f);
+            ensureCoverPage(p, docs, r, lim.fixedLayout);
             rebuildToc(p, docs, navTree, ncxTree, meta, fiction, r);
             dropUnused(p, r);
-            if (img != null) shrinkImages(p, r, img);
-            r.sizes = EpubTune.fixedSizes(p);
-            r.spans = EpubTune.idleSpans(p);
+            check(o);
+            if (img != null) shrinkImages(p, r, img, lim, o);
+            at(o, "Text and formatting", 0.86f);
+            if (!lim.fixedLayout) {
+                r.sizes = EpubTune.fixedSizes(p);
+                int[] ks = EpubTune.idleSpans(p);
+                r.spans = ks[0]; r.kobo = ks[1];
+            }
+            EpubTune.koboScripts(p);
             tidyMetadata(p, meta, o, r);
             dropUnused(p, r);
+            check(o);
 
             if (!p.changed()) return r;
             if (!p.opf.contains("folio:optimized")) p.opf = EpubWriter.insertMeta(p.opf, "<meta name=\"folio:optimized\" content=\"" + VERSION + "\"/>");
             else if (marker(p.opf) < VERSION) p.opf = MARKER.matcher(p.opf).replaceFirst("$1" + VERSION + "$3");
+            at(o, "Saving", 0.9f);
             p.save(out);
-            List<String> problems = validate(out);
+            check(o);
+            at(o, "Checking the result", 0.96f);
+            List<String> problems = validate(out, p.frozen, !lim.noToc);
             if (!problems.isEmpty()) {
                 out.delete();
                 r.failure = "the cleaned-up book failed its check (" + problems.get(0) + ")";
@@ -182,6 +264,10 @@ final class EpubOptimizer {
             r.changed = true;
             r.after = out.length();
             return r;
+        } catch (Stopped s) {
+            out.delete();
+            r.stopped = true;
+            return r;
         } catch (Throwable t) {
             out.delete();
             if (System.getProperty("folio.debug") != null) t.printStackTrace();
@@ -189,8 +275,12 @@ final class EpubOptimizer {
             return r;
         } finally {
             p.close();
+            r.ms = System.currentTimeMillis() - t0;
         }
     }
+
+    static void at(Options o, String what, float done) { if (o.progress != null) { o.progress.at(what, done); check(o); } }
+    static void check(Options o) { if (o.progress != null && o.progress.stopped()) throw new Stopped(); }
 
     static final Pattern MARKER = Pattern.compile("(<meta\\b[^>]*name\\s*=\\s*[\"']folio:optimized[\"'][^>]*content\\s*=\\s*[\"'])(\\d*)([\"'])", F);
 
@@ -204,8 +294,8 @@ final class EpubOptimizer {
 
     // ---------------- needs attention ----------------
     static String drm(EpubPkg p) {
-        if (p.z.getEntry("META-INF/rights.xml") != null || p.z.getEntry("META-INF/sinf.xml") != null) return "it is DRM-protected";
-        if (p.z.getEntry("META-INF/encryption.xml") != null) {
+        if (p.exists("META-INF/rights.xml") || p.exists("META-INF/sinf.xml")) return "it is DRM-protected";
+        if (p.exists("META-INF/encryption.xml")) {
             String e = p.read("META-INF/encryption.xml");
             if (e != null) {
                 Matcher m = Pattern.compile("Algorithm\\s*=\\s*[\"']([^\"']+)[\"']", F).matcher(e);
@@ -219,7 +309,13 @@ final class EpubOptimizer {
     }
 
     /** Loads the reading order; returns a reason when the book is too broken to touch. */
-    static String loadSpine(EpubPkg p, List<Doc> docs, Report r) {
+    static String loadSpine(EpubPkg p, List<Doc> docs, Report r) { return loadSpine(p, docs, r, null); }
+
+    /**
+     * Loads the reading order. With frozen (Optimize), a page that can't be repaired is kept as it is and named
+     * in frozen; without it (cover swap), such a page stops the work. Returns a reason when there is nothing to work on.
+     */
+    static String loadSpine(EpubPkg p, List<Doc> docs, Report r, Set<String> frozen) {
         List<String[]> spine = p.spine();
         if (spine.isEmpty()) return "it has no reading order";
         for (String[] s : spine) {
@@ -227,23 +323,42 @@ final class EpubOptimizer {
             if (it == null) continue;                    // dangling itemref: dropped later
             if (!it.xhtml()) continue;
             String html = p.read(it.path);
-            if (html == null) return "a page is missing from the file (" + Xh.baseName(it.path) + ")";
+            if (html == null) {
+                if (frozen == null) return "a page is missing from the file (" + Xh.baseName(it.path) + ")";
+                continue;
+            }
+            if (frozen != null && Xh.UNKNOWN.equals(p.charset(it.path))) {
+                // text in an encoding that can't be told: any change would garble it for good
+                frozen.add(it.path);
+                Doc d = new Doc();
+                d.id = it.id; d.path = it.path; d.linear = !"no".equalsIgnoreCase(s[1]); d.frozen = true;
+                d.html = html;
+                analyse(d);
+                docs.add(d);
+                continue;
+            }
             String fixed = Xh.fixEntities(html);
             if (!fixed.equals(html)) {
                 // only keep the fix if the page was actually broken by those entities
                 if (Xh.wellFormed(html) != null && Xh.wellFormed(fixed) == null) { p.put(it.path, fixed); html = fixed; r.entities++; }
             }
+            Doc d = new Doc();
+            d.id = it.id; d.path = it.path; d.linear = !"no".equalsIgnoreCase(s[1]);
             String wf = Xh.wellFormed(html);
             if (wf != null) {
                 // read it the way a browser would and write it back as proper XHTML (the words stay exactly the same)
                 String rx = XhtmlRepair.repair(html);
-                if (rx == null || !XhtmlRepair.words(rx).equals(XhtmlRepair.words(html))) return "a page isn't valid XHTML and couldn't be repaired (" + Xh.baseName(it.path) + ")";
-                p.put(it.path, rx);
-                html = rx;
-                r.repaired++;
+                if (rx == null || !XhtmlRepair.words(rx).equals(XhtmlRepair.words(html))) {
+                    if (frozen == null) return "a page isn't valid XHTML and couldn't be repaired (" + Xh.baseName(it.path) + ")";
+                    frozen.add(it.path);
+                    d.frozen = true;
+                } else {
+                    p.put(it.path, rx);
+                    html = rx;
+                    r.repaired++;
+                }
             }
-            Doc d = new Doc();
-            d.id = it.id; d.path = it.path; d.html = html; d.linear = !"no".equalsIgnoreCase(s[1]);
+            d.html = html;
             analyse(d);
             docs.add(d);
         }
@@ -251,16 +366,20 @@ final class EpubOptimizer {
         return null;
     }
 
+    static final Pattern IMG_TAG = Pattern.compile("<(?:img|image)\\b[^>]*>", F);
+
     static void analyse(Doc d) {
         d.text = Xh.text(d.html);
-        d.lower = d.text.toLowerCase(Locale.ROOT);
         d.words = Xh.words(d.text);
+        // only short pages are ever read for junk; a long page keeps just its word count (memory on huge books)
+        if (d.words > 700) d.text = "";
+        d.lower = d.text.toLowerCase(Locale.ROOT);
         d.types = Xh.types(d.html);
         d.secId = norm(Xh.firstSectionId(d.html));
         d.stem = norm(Xh.stem(d.path));
         d.imgs.clear();
         String dir = Xh.dirOf(d.path);
-        Matcher m = Pattern.compile("<(?:img|image)\\b[^>]*>", F).matcher(d.html);
+        Matcher m = IMG_TAG.matcher(d.html);
         while (m.find()) {
             String src = Xh.attr(m.group(), "src");
             if (src == null) src = Xh.attr(m.group(), "xlink:href");
@@ -272,13 +391,20 @@ final class EpubOptimizer {
 
     static String norm(String s) { return s.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", ""); }
 
-    static String attention(EpubPkg p, List<Doc> docs, Entry navTree, Entry ncxTree) {
-        if (Pattern.compile("rendition:layout[\"']?\\s*>\\s*pre-paginated", F).matcher(p.opf).find()) return "it is a fixed-layout book (page images, not flowing text)";
+    static final Pattern FIXED_LAYOUT = Pattern.compile("rendition:layout[\"']?\\s*>\\s*pre-paginated", F);
+    static final Pattern ABSOLUTE = Pattern.compile("position\\s*:\\s*absolute", F);
+
+    /** What must be left alone in this book, with a line for the report for each. */
+    static Limits limits(EpubPkg p, List<Doc> docs, Entry navTree, Entry ncxTree, Report r) {
+        Limits lim = new Limits();
         String disp = p.read("META-INF/com.apple.ibooks.display-options.xml");
-        if (disp != null && Pattern.compile("name\\s*=\\s*[\"']fixed-layout[\"']\\s*>\\s*true", F).matcher(disp).find()) return "it is a fixed-layout book (page images, not flowing text)";
+        if (FIXED_LAYOUT.matcher(p.opf).find() || (disp != null && Pattern.compile("name\\s*=\\s*[\"']fixed-layout[\"']\\s*>\\s*true", F).matcher(disp).find())) {
+            lim.fixedLayout = true;
+            r.left.add("this is a fixed-layout book, so its pages, picture sizes and layout stay as they are");
+        }
         int abs = 0, big = 0, biggest = 0, total = 0;
         for (Doc d : docs) {
-            Matcher m = Pattern.compile("position\\s*:\\s*absolute", F).matcher(d.html);
+            Matcher m = ABSOLUTE.matcher(d.html);
             while (m.find()) abs++;
             if (d.words > 200) big++;
             biggest = Math.max(biggest, d.html.length());
@@ -288,14 +414,45 @@ final class EpubOptimizer {
             if (!it.type.equals("text/css")) continue;
             String css = p.read(it.path);
             if (css == null) continue;
-            Matcher m = Pattern.compile("position\\s*:\\s*absolute", F).matcher(css);
+            Matcher m = ABSOLUTE.matcher(css);
             while (m.find()) abs++;
         }
-        if (abs > 40 && abs > docs.size() * 2) return "it looks like a PDF conversion (text placed at fixed positions)";
+        if (!lim.fixedLayout && abs > 40 && abs > docs.size() * 2) {
+            lim.fixedLayout = true;
+            r.left.add("its text is placed at fixed spots, like a PDF, so its layout and picture sizes stay as they are");
+        }
         int entries = Math.max(count(navTree), count(ncxTree));
-        if (big <= 1 && biggest > 300 * 1024 && total > 5000) return "the whole book is one giant page" + (entries == 0 ? " with no contents list" : "");
-        if (entries == 0) return "it has no contents list";
-        return null;
+        if (big <= 1 && biggest > 300 * 1024 && total > 5000) {
+            lim.onePage = true;
+            r.left.add("the whole book is one long page; Folio leaves it in one piece, so it may open slowly");
+        }
+        if (entries == 0) {
+            lim.noToc = true;
+            r.left.add("it has no contents list; Folio's contents shows its sections instead");
+        }
+        List<String> odd = new ArrayList<>(), broken = new ArrayList<>();
+        for (String f : p.frozen) (Xh.UNKNOWN.equals(p.charset(f)) ? odd : broken).add(f);
+        if (!broken.isEmpty()) {
+            boolean one = broken.size() == 1;
+            r.left.add(Report.n(broken.size(), "page") + " too damaged to repair safely, so " + (one ? "it stays" : "they stay") + " as " + (one ? "it was" : "they were") + " (" + names(broken) + ")");
+        }
+        if (!odd.isEmpty()) {
+            boolean one = odd.size() == 1;
+            r.left.add(Report.n(odd.size(), "page") + " in a text encoding Folio can't recognise, so " + (one ? "it stays" : "they stay") + " as " + (one ? "it was" : "they were") + " (" + names(odd) + ")");
+        }
+        return lim;
+    }
+
+    /** Up to three file names, then "…". */
+    static String names(List<String> paths) {
+        StringBuilder sb = new StringBuilder();
+        int k = 0;
+        for (String f : paths) {
+            if (k++ == 3) { sb.append(", …"); break; }
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(Xh.baseName(f));
+        }
+        return sb.toString();
     }
 
     static int count(Entry t) {
@@ -303,6 +460,143 @@ final class EpubOptimizer {
         int n = 0;
         for (Entry k : t.kids) n += 1 + count(k);
         return n;
+    }
+
+    // ---------------- package repairs (2.9) ----------------
+    /** media-type a file should have, from its name (null: leave it to the bytes or as it is). */
+    static String typeByName(String path) {
+        String x = path.toLowerCase(Locale.ROOT);
+        if (x.matches(".*\\.x?html?$")) return "application/xhtml+xml";
+        if (x.endsWith(".css")) return "text/css";
+        if (x.endsWith(".ncx")) return "application/x-dtbncx+xml";
+        if (x.endsWith(".svg")) return "image/svg+xml";
+        return null;
+    }
+
+    /** The picture type a file name says (null for anything else). */
+    static String typeByExtension(String path) {
+        String x = path.toLowerCase(Locale.ROOT);
+        if (x.endsWith(".jpg") || x.endsWith(".jpeg") || x.endsWith(".jpe")) return "image/jpeg";
+        if (x.endsWith(".png")) return "image/png";
+        if (x.endsWith(".gif")) return "image/gif";
+        if (x.endsWith(".webp")) return "image/webp";
+        return null;
+    }
+
+    /**
+     * Pages listed as text/html, stylesheets as text/plain, pictures as image/jpg or application/octet-stream:
+     * other apps skip or refuse such files, and Optimize couldn't see them as pictures. Each gets the type its
+     * name or (for pictures) its bytes say.
+     */
+    static void fixMediaTypes(EpubPkg p, Report r) {
+        for (EpubPkg.Item it : p.items()) {
+            String real = p.exists(it.path) ? it.path : p.findCase(it.path);     // its name may have the wrong capitals (fixed next)
+            if (real == null || it.has("nav") && it.type.equals("application/xhtml+xml")) continue;
+            String t = it.type, want = null;
+            boolean vague = t.isEmpty() || t.contains("octet-stream") || t.equals("text/plain") || t.equals("text/xml") || t.equals("application/xml") || t.equals("text/html");
+            String byName = typeByName(it.path);
+            if (byName != null) {
+                if (!t.equals(byName) && (vague || (byName.equals("text/css") && t.startsWith("text/")))) want = byName;
+            } else if (vague || t.equals("image/jpg") || t.equals("image/pjpeg") || t.equals("image/x-png") || t.startsWith("image/") && !t.contains("svg") && !t.equals(typeByExtension(it.path))) {
+                // only pictures whose listed type is vague or disagrees with their name are read to see what they are
+                String sniffed = null;
+                try {
+                    ImageInfo info = ImageInfo.of(p.bytes(real));
+                    if (info.type != null) sniffed = "image/" + info.type;
+                } catch (IOException ignored) {}
+                if (sniffed != null && !sniffed.equals(t)) want = sniffed;
+            }
+            if (want == null) continue;
+            String tag = it.tag.replaceAll("(?i)(\\bmedia-type\\s*=\\s*)(\"[^\"]*\"|'[^']*')", "$1\"" + want + "\"");
+            if (tag.equals(it.tag)) tag = it.tag.replaceFirst("\\s*/?>$", " media-type=\"" + want + "\"" + (it.tag.trim().endsWith("/>") ? "/>" : ">"));
+            p.opf = p.opf.replace(it.tag, tag);
+            r.types++;
+        }
+    }
+
+    /**
+     * Links whose file name differs from the real one only in capitals ("Text/Chapter1.xhtml" for text/chapter1.xhtml),
+     * which happen when a book is made on a computer that ignores case. The package list and every link are set
+     * to the real name.
+     */
+    static void fixPathCase(final EpubPkg p, Report r) {
+        final Set<String> fixed = new HashSet<>();
+        for (EpubPkg.Item it : p.items()) {
+            if (p.exists(it.path)) continue;
+            String real = p.findCase(it.path);
+            if (real == null) continue;
+            String tag = it.tag.replaceAll("(?i)(\\bhref\\s*=\\s*)(\"[^\"]*\"|'[^']*')", "$1\"" + Matcher.quoteReplacement(Xh.escA(Xh.relative(p.opfDir, real))) + "\"");
+            p.opf = p.opf.replace(it.tag, tag);
+            fixed.add(it.path);
+        }
+        Xh.Remap map = new Xh.Remap() { public String map(String path) {
+            if (p.exists(path)) return null;
+            String real = p.findCase(path);
+            if (real != null) fixed.add(path);
+            return real;
+        } };
+        p.opf = Xh.remap(p.opf, p.opfDir, map);
+        // only files that have such a link are rewritten (reading every link of a book of big drawings takes long)
+        for (EpubPkg.Item it : p.items()) {
+            if (!(it.xhtml() || it.type.equals("text/css") || it.type.equals("application/x-dtbncx+xml") || it.type.equals("image/svg+xml"))) continue;
+            boolean needs = false;
+            for (String t : p.refs(it.path)) if (!p.exists(t) && p.findCase(t) != null) { needs = true; break; }
+            if (!needs) continue;
+            String s = p.read(it.path);
+            String n = Xh.remap(s, Xh.dirOf(it.path), map);
+            if (!n.equals(s)) p.put(it.path, n);
+        }
+        r.caseFixed = fixed.size();
+    }
+
+    /** A page listed in the reading order whose file isn't in the book: dropped from the list (the reader would show an error page). */
+    static void dropMissingPages(EpubPkg p, Report r) {
+        for (String[] s : p.spine()) {
+            EpubPkg.Item it = p.item(s[0]);
+            if (it == null || p.exists(it.path)) continue;
+            p.removeItem(it.id);
+            r.missing++;
+        }
+    }
+
+    /** A picture listed straight in the reading order (no page around it) gets a page, as with the cover. */
+    static void wrapSpinePictures(final EpubPkg p, Report r) throws IOException {
+        final Map<String, String> pageOf = new HashMap<>();
+        for (String[] s : p.spine()) {
+            EpubPkg.Item it = p.item(s[0]);
+            if (it == null || !it.image() || it.type.contains("svg") || !p.exists(it.path) || pageOf.containsKey(it.path)) continue;
+            ImageInfo info = ImageInfo.of(p.bytes(it.path));
+            String path = p.uniquePath(p.opfDir + "folio-" + Xh.stem(it.path).replaceAll("[^\\w.-]+", "-") + ".xhtml");
+            String id = p.uniqueId("folio-page-" + it.id);
+            p.put(path, coverPageHtml(p.v3, Xh.relative(Xh.dirOf(path), it.path), info.w, info.h, false));
+            p.addItem(id, path, "application/xhtml+xml", p.v3 && info.w > 0 && info.h > 0 ? "svg" : null);
+            p.opf = Pattern.compile("(<(?:[\\w-]+:)?itemref\\b[^>]*\\bidref\\s*=\\s*[\"'])" + Pattern.quote(it.id) + "([\"'])", F).matcher(p.opf).replaceAll("$1" + Matcher.quoteReplacement(id) + "$2");
+            pageOf.put(it.path, path);
+            r.pictPages++;
+        }
+        if (pageOf.isEmpty()) return;
+        // contents entries that opened the picture now open its page
+        Xh.Remap map = new Xh.Remap() { public String map(String x) { return pageOf.get(x); } };
+        for (EpubPkg.Item it : new EpubPkg.Item[]{p.navItem(), p.ncxItem()}) {
+            if (it == null) continue;
+            String s = p.read(it.path);
+            if (s != null) { String n = Xh.remap(s, Xh.dirOf(it.path), map); if (!n.equals(s)) p.put(it.path, n); }
+        }
+    }
+
+    /**
+     * Pages and stylesheets written in an old encoding (Windows-1252, Latin-1, UTF-16) are written again as UTF-8:
+     * many apps, Folio's reader among them, read every page as UTF-8, so their accents and quotes came out as "�".
+     */
+    static void fixEncodings(EpubPkg p, Report r) {
+        for (EpubPkg.Item it : p.items()) {
+            boolean textual = it.xhtml() || it.type.equals("text/css") || it.type.contains("ncx") || it.type.contains("svg");
+            if (!textual || !p.exists(it.path) || p.frozen.contains(it.path)) continue;
+            String cs = p.charset(it.path);
+            if (cs == null || cs.equals("UTF-8") || cs.equals("US-ASCII")) continue;
+            p.rewrite(it.path);
+            r.encodings++;
+        }
     }
 
     // ---------------- junk pages ----------------
@@ -354,6 +648,7 @@ final class EpubOptimizer {
         g.appendTail(sb);
         p.opf = sb.toString().replaceAll("(?is)[ \\t]*<(?:[\\w-]+:)?guide\\b[^>]*>\\s*</(?:[\\w-]+:)?guide\\s*>[ \\t]*\\r?\\n?", "");
         for (Doc d : docs) {
+            if (d.frozen) continue;
             String h = unlink(d.html, Xh.dirOf(d.path), gone);
             if (!h.equals(d.html)) { d.html = h; p.put(d.path, h); }
         }
@@ -362,6 +657,7 @@ final class EpubOptimizer {
     /** Links in the text that point at pages which aren't in the book lose their link (the words stay). */
     static void deadLinks(EpubPkg p, List<Doc> docs, Report r) {
         for (Doc d : docs) {
+            if (d.frozen) continue;
             String dir = Xh.dirOf(d.path);
             Set<String> dead = new HashSet<>();
             Matcher m = Pattern.compile("<a\\b[^>]*>", F).matcher(d.html);
@@ -425,6 +721,8 @@ final class EpubOptimizer {
         if (t.contains("colophon")) return "Colophon";
         if (t.contains("copyright-page")) return d.stem.contains("uncopyright") ? "Uncopyright" : "Copyright page";
         if (t.contains("dedication")) return "Dedication";
+        // the details page Calibre adds when converting (title, author, tags, blurb): Folio's book sheet shows all of it
+        if (d.words <= 2000 && (d.stem.equals("jacket") || d.html.contains("calibre_jacket") || d.html.contains("cbj_banner"))) return "Calibre jacket";
         explicit[0] = false;
         int w = d.words;
         String tl = d.lower;
@@ -491,6 +789,7 @@ final class EpubOptimizer {
         Pattern open = Pattern.compile("<(p|div|h[1-6]|li|span)\\b[^>]*>", F);
         Pattern anyBlock = Pattern.compile("<(?:p|div|h[1-6]|li|section|table|ul|ol|body)\\b", F);
         for (Doc d : docs) {
+            if (d.frozen) continue;
             String h = d.html;
             Matcher w = WATERMARK.matcher(h);
             int n = 0, from = 0;
@@ -531,7 +830,10 @@ final class EpubOptimizer {
     }
 
     // ---------------- cover page ----------------
-    static void ensureCoverPage(EpubPkg p, List<Doc> docs, Report r) throws IOException {
+    static void ensureCoverPage(EpubPkg p, List<Doc> docs, Report r) throws IOException { ensureCoverPage(p, docs, r, false); }
+
+    /** pagesFixed (a fixed-layout book): only label the cover picture, never add or move a page. */
+    static void ensureCoverPage(EpubPkg p, List<Doc> docs, Report r, boolean pagesFixed) throws IOException {
         EpubPkg.Item cover = p.coverItem();
         if (cover == null || !p.exists(cover.path)) {
             // a first page that is just one picture: that picture is the cover, it only lacks the label
@@ -547,6 +849,7 @@ final class EpubOptimizer {
         // make sure it is labelled both ways (EPUB 2 meta and EPUB 3 property)
         boolean hasMeta = Pattern.compile("<(?:[\\w-]+:)?meta\\b[^>]*\\bname\\s*=\\s*[\"']cover[\"']", F).matcher(p.opf).find();
         if (!hasMeta || (p.v3 && !cover.has("cover-image"))) markCover(p, cover);
+        if (pagesFixed) return;
         Doc page = null;
         for (Doc d : docs) if (isCoverPage(p, d, cover.path)) { page = d; break; }
         if (page != null) {
@@ -560,7 +863,7 @@ final class EpubOptimizer {
         ImageInfo info = ImageInfo.of(p.bytes(cover.path));
         String path = p.uniquePath(p.opfDir + "folio-cover.xhtml");
         String id = p.uniqueId("folio-cover-page");
-        String html = coverPageHtml(p.v3, Xh.relative(Xh.dirOf(path), cover.path), info.w, info.h);
+        String html = coverPageHtml(p.v3, Xh.relative(Xh.dirOf(path), cover.path), info.w, info.h, true);
         p.put(path, html);
         boolean svg = info.w > 0 && info.h > 0;
         p.addItem(id, path, "application/xhtml+xml", p.v3 && svg ? "svg" : null);
@@ -605,43 +908,62 @@ final class EpubOptimizer {
         }
     }
 
-    static String coverPageHtml(boolean v3, String src, int w, int h) {
+    static String coverPageHtml(boolean v3, String src, int w, int h) { return coverPageHtml(v3, src, w, h, true); }
+
+    /** A page that shows one picture as large as the screen allows (the cover, or a picture from the reading order). */
+    static String coverPageHtml(boolean v3, String src, int w, int h, boolean cover) {
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
         if (!v3) sb.append("<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">\n");
-        sb.append("<html xmlns=\"http://www.w3.org/1999/xhtml\"").append(v3 ? " xmlns:epub=\"http://www.idpf.org/2007/ops\"" : "").append(">\n<head>\n<title>Cover</title>\n");
+        sb.append("<html xmlns=\"http://www.w3.org/1999/xhtml\"").append(v3 ? " xmlns:epub=\"http://www.idpf.org/2007/ops\"" : "").append(">\n<head>\n<title>").append(cover ? "Cover" : "Picture").append("</title>\n");
         sb.append("<style type=\"text/css\">\nhtml, body { margin: 0; padding: 0; height: 100%; }\ndiv.cover { text-align: center; height: 100%; margin: 0; padding: 0; }\ndiv.cover img { max-width: 100%; max-height: 100%; }\n</style>\n</head>\n");
-        sb.append("<body").append(v3 ? " epub:type=\"cover\"" : "").append(">\n<div class=\"cover\">\n");
+        sb.append("<body").append(v3 && cover ? " epub:type=\"cover\"" : "").append(">\n<div class=\"cover\">\n");
         if (w > 0 && h > 0) {
             sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.1\" width=\"100%\" height=\"100%\" viewBox=\"0 0 ")
               .append(w).append(' ').append(h).append("\" preserveAspectRatio=\"xMidYMid meet\">\n<image width=\"").append(w).append("\" height=\"").append(h)
               .append("\" xlink:href=\"").append(Xh.escA(src)).append("\"/>\n</svg>\n");
         } else {
-            sb.append("<img src=\"").append(Xh.escA(src)).append("\" alt=\"Cover\"/>\n");
+            sb.append("<img src=\"").append(Xh.escA(src)).append("\" alt=\"").append(cover ? "Cover" : "").append("\"/>\n");
         }
         sb.append("</div>\n</body>\n</html>\n");
         return sb.toString();
     }
 
     // ---------------- images ----------------
+    static boolean isSvg(EpubPkg.Item it) { return it.type.equals("image/svg+xml") || it.path.toLowerCase(Locale.ROOT).endsWith(".svg"); }
+
+    static void shrinkImages(EpubPkg p, Report r, Images img) throws IOException { shrinkImages(p, r, img, new Limits(), new Options()); }
+
     /**
-     * Pictures: camera and editing data is dropped from every JPEG (the picture itself is untouched); a picture larger
-     * than {@link #MAX_W}×{@link #MAX_H} is scaled to fit; a heavy JPEG or photo PNG is re-encoded as JPEG (quality 85)
-     * when that saves at least {@link #MIN_SAVING}. PNG artwork, diagrams and text stay PNG (JPEG would blur them),
+     * Pictures: camera and editing data is dropped from every JPEG and PNG (the picture itself is untouched); a picture
+     * larger than {@link #MAX_W}×{@link #MAX_H} is scaled to fit; a heavy JPEG saved at a high quality, or a photo saved
+     * as PNG, is re-encoded as JPEG (quality 85) when that saves at least {@link #MIN_SAVING}. PNG artwork, diagrams
+     * and text stay PNG (JPEG would blur them) and are packed as tightly as PNG allows without changing a pixel;
      * see-through PNGs stay see-through, and dark line drawings on a see-through background are marked so the reader
-     * can show them in dark themes. A JPEG turned by EXIF is left alone (re-encoding would lose the turn).
+     * can show them in dark themes. Vector drawings are written more compactly, drawing exactly the same.
+     * A JPEG turned by EXIF is left alone (re-encoding would lose the turn). In a fixed-layout book pictures keep
+     * their pixel size and nothing is marked.
      */
-    static void shrinkImages(EpubPkg p, Report r, Images img) throws IOException {
+    static void shrinkImages(EpubPkg p, Report r, Images img, Limits lim, Options o) throws IOException {
         final Map<String, String> renamed = new HashMap<>();
         List<Object[]> resized = new ArrayList<>();     // {path, oldW, oldH, newW, newH}
         Set<String> ink = new HashSet<>();
-        for (EpubPkg.Item it : p.items()) {
-            if (!p.exists(it.path)) continue;
-            if (it.type.equals("image/svg+xml") || it.path.toLowerCase(Locale.ROOT).endsWith(".svg")) {
-                if (EpubTune.svgInk(p.read(it.path))) ink.add(it.path);
+        List<EpubPkg.Item> pics = new ArrayList<>();
+        for (EpubPkg.Item it : p.items()) if (p.exists(it.path) && (it.image() || isSvg(it))) pics.add(it);
+        for (int k = 0; k < pics.size(); k++) {
+            EpubPkg.Item it = pics.get(k);
+            at(o, pics.size() == 1 ? "Pictures" : "Pictures, " + (k + 1) + " of " + pics.size(), 0.18f + 0.66f * k / pics.size());
+            if (isSvg(it)) {
+                String svg = p.read(it.path);
+                if (svg == null) continue;
+                if (!lim.fixedLayout && EpubTune.svgInk(Svg.light(svg))) ink.add(it.path);     // the same answer without the path data
+                String tidy = Svg.tidy(svg);
+                if (tidy != null) {
+                    long saved = Xh.encode(svg).length - Xh.encode(tidy).length;
+                    if (saved >= 1024) { p.put(it.path, tidy); r.svgs++; r.svgSaved += saved; }
+                }
                 continue;
             }
-            if (!it.image()) continue;
             long len = p.size(it.path);
             if (len <= 0) continue;
             byte[] data = p.bytes(it.path);
@@ -657,12 +979,22 @@ final class EpubOptimizer {
                     r.stripSaved += data.length - st.length;
                     data = st;
                 }
+            } else {
+                if (Png.animated(data)) continue;               // an animated PNG: frames would be lost
+                byte[] st = Png.strip(data);
+                if (st != null && st.length < data.length) {
+                    p.putBytes(it.path, st);
+                    r.stripped++;
+                    r.stripSaved += data.length - st.length;
+                    data = st;
+                }
             }
-            boolean over = info.w > MAX_W || info.h > MAX_H;
+            int maxW = lim.fixedLayout ? info.w : MAX_W, maxH = lim.fixedLayout ? info.h : MAX_H;
+            boolean over = info.w > maxW || info.h > maxH;
             int[] look = null;
             if (!jpegIn) {
                 look = img.look(data);
-                if (look != null && EpubTune.inkLook(look)) ink.add(it.path);
+                if (!lim.fixedLayout && look != null && EpubTune.inkLook(look)) ink.add(it.path);
             }
             boolean seeThrough = !jpegIn && info.alphaChannel && (look != null ? look[0] == 1 : img.usesAlpha(data));
             // what to try
@@ -670,17 +1002,38 @@ final class EpubOptimizer {
             if (jpegIn) toJpeg = true;
             else if (seeThrough) toJpeg = false;                      // keep see-through PNGs see-through
             else toJpeg = look == null ? data.length > MAX_BYTES : EpubTune.photoLook(look);   // only photos become JPEG
-            if (!over && !(data.length > TRY_BYTES && toJpeg)) continue;   // PNG artwork is only ever scaled down
-            byte[] out = img.recode(data, MAX_W, MAX_H, toJpeg, JPEG_Q);
-            if (out == null) continue;
-            if (over && toJpeg && !jpegIn && out.length >= data.length) {
-                // a PNG that scales down smaller as PNG
-                byte[] png = img.recode(data, MAX_W, MAX_H, false, JPEG_Q);
-                if (png != null && png.length < out.length) { out = png; toJpeg = false; }
+            // a JPEG already saved at quality 85 or so can't get 15% smaller at 85: don't spend a decode on it
+            boolean worth = over || (data.length > TRY_BYTES && toJpeg && (!jpegIn || EpubTune.jpegQuality(data) >= TRY_QUALITY));
+            byte[] out = null;
+            if (worth) {
+                out = img.recode(data, maxW, maxH, toJpeg, JPEG_Q);
+                if (out != null && over && toJpeg && !jpegIn && out.length >= data.length) {
+                    // a PNG that scales down smaller as PNG
+                    byte[] png = img.recode(data, maxW, maxH, false, JPEG_Q);
+                    if (png != null && png.length < out.length) { out = png; toJpeg = false; }
+                }
+                if (out != null) {
+                    long saved = data.length - out.length;
+                    if (!over && (saved < data.length * MIN_SAVING || saved < MIN_SAVING_BYTES)) out = null;     // not worth another round of compression
+                    else if (over && out.length >= data.length && !jpegIn && toJpeg) out = null;
+                }
             }
+            // a picture that is (or stays) PNG: packed as tightly as PNG allows, every pixel the same
+            if (out == null ? !jpegIn : !toJpeg) {
+                byte[] base = out == null ? data : out;
+                byte[] packed = Png.pack(base, img);
+                if (packed != null) {
+                    if (out == null) {
+                        p.putBytes(it.path, packed);
+                        r.packed++;
+                        r.packSaved += data.length - packed.length;
+                        continue;
+                    }
+                    out = packed;
+                }
+            }
+            if (out == null) continue;
             long saved = data.length - out.length;
-            if (!over && (saved < data.length * MIN_SAVING || saved < MIN_SAVING_BYTES)) continue;     // not worth another round of compression
-            if (over && out.length >= data.length && !jpegIn && toJpeg) continue;
             ImageInfo ni = ImageInfo.of(out);
             String path = it.path;
             if (toJpeg && !jpegIn) {
@@ -1225,14 +1578,15 @@ final class EpubOptimizer {
             if (it == null) continue;
             if (it.xhtml() || it.type.equals("text/css") || it.type.equals("image/svg+xml") || it.type.equals("application/x-dtbncx+xml") || it.type.contains("smil")) {
                 String s = p.read(path);
-                if (s != null) q.addAll(Xh.refs(s, Xh.dirOf(path)));
+                if (s != null) q.addAll(p.refs(path));
             }
         }
-        boolean encrypted = p.z.getEntry("META-INF/encryption.xml") != null;
+        boolean encrypted = p.exists("META-INF/encryption.xml");
         for (EpubPkg.Item it : items) {
             if (reach.contains(it.path)) continue;
             boolean font = it.type.contains("font") || it.path.toLowerCase(Locale.ROOT).matches(".*\\.(ttf|otf|woff2?)$");
-            boolean droppable = it.xhtml() || it.image() || it.type.equals("text/css") || (font && !encrypted);
+            boolean script = it.type.contains("javascript") || it.type.contains("ecmascript") || it.path.toLowerCase(Locale.ROOT).endsWith(".js");
+            boolean droppable = it.xhtml() || it.image() || it.type.equals("text/css") || script || (font && !encrypted);
             if (!droppable) continue;
             p.removeItem(it.id);
             p.remove(it.path);
@@ -1243,7 +1597,14 @@ final class EpubOptimizer {
 
     // =====================================================================================
     /** Structural check of a finished EPUB. Empty list = good. */
-    static List<String> validate(File f) {
+    static List<String> validate(File f) { return validate(f, Collections.<String>emptySet(), true); }
+
+    /**
+     * Structural check of a finished EPUB. Empty list = good. Pages in leftAlone were damaged in the original
+     * and kept as they were, so they aren't held to being valid XHTML; needToc is false for a book that came
+     * without a contents list.
+     */
+    static List<String> validate(File f, Set<String> leftAlone, boolean needToc) {
         List<String> bad = new ArrayList<>();
         try (ZipFile z = new ZipFile(f)) {
             Enumeration<? extends ZipEntry> en = z.entries();
@@ -1252,6 +1613,7 @@ final class EpubOptimizer {
             if (!first.getName().equals("mimetype") || first.getMethod() != ZipEntry.STORED) bad.add("mimetype isn't stored first");
         } catch (Exception e) { bad.add("the file isn't a valid zip"); return bad; }
         try (EpubPkg p = new EpubPkg(f)) {
+            if (p.containerFixed || p.fixedNames > 0) bad.add("the package pointer or file names weren't written properly");
             if (Xh.wellFormed(p.opf) != null) { bad.add("the package file isn't valid XML"); return bad; }
             List<EpubPkg.Item> items = p.items();
             Set<String> ids = new HashSet<>();
@@ -1263,12 +1625,12 @@ final class EpubOptimizer {
             if (spine.isEmpty()) bad.add("the reading order is empty");
             for (String[] s : spine) if (!ids.contains(s[0])) bad.add("the reading order points at a missing page (" + s[0] + ")");
             for (EpubPkg.Item it : items) {
-                if (!it.xhtml() || !p.exists(it.path)) continue;
+                if (!it.xhtml() || !p.exists(it.path) || leftAlone.contains(it.path)) continue;
                 String wf = Xh.wellFormed(p.read(it.path));
                 if (wf != null) bad.add(Xh.baseName(it.path) + " isn't valid XHTML");
             }
             EpubPkg.Item nav = p.navItem(), ncx = p.ncxItem();
-            if (nav != null && p.exists(nav.path)) {
+            if (nav != null && p.exists(nav.path) && !leftAlone.contains(nav.path)) {
                 Entry t = parseNav(p.read(nav.path), Xh.dirOf(nav.path));
                 if (t == null) bad.add("the contents page can't be read"); else checkLinks(p, t, bad);
             }
@@ -1276,7 +1638,7 @@ final class EpubOptimizer {
                 Entry t = parseNcx(p.read(ncx.path), Xh.dirOf(ncx.path));
                 if (t == null) bad.add("the contents file (NCX) can't be read"); else checkLinks(p, t, bad);
             }
-            if (nav == null && ncx == null) bad.add("there is no contents list");
+            if (nav == null && ncx == null && needToc) bad.add("there is no contents list");
         } catch (Exception e) {
             bad.add("the package can't be read");
         }

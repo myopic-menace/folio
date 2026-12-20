@@ -41,6 +41,13 @@ final class EpubTune {
         return l;
     }
 
+    /** The pages that may be changed: all but the ones too damaged to repair, which stay exactly as they were. */
+    static List<String> editable(EpubPkg p) {
+        List<String> l = pages(p);
+        l.removeAll(p.frozen);
+        return l;
+    }
+
     /** Every bit of CSS in the book: stylesheets, <style> blocks and style="" attributes. */
     static String allCss(EpubPkg p) {
         StringBuilder sb = new StringBuilder();
@@ -202,7 +209,7 @@ final class EpubTune {
             String s = outsidePage(c.text, n);
             if (!s.equals(c.text)) p.put(c.path, s);
         }
-        for (String path : pages(p)) {
+        for (String path : editable(p)) {
             String s = p.read(path);
             if (s == null || !(s.contains("pt") || s.contains("px"))) continue;
             Matcher m = STYLE_BLOCK.matcher(s);
@@ -301,8 +308,14 @@ final class EpubTune {
 
     static final Pattern SPAN = Pattern.compile("<span\\b([^>]*?)(/?)>|</span\\s*>", F);
 
-    /** Unwraps <span>s that do nothing. Returns how many went. */
-    static int idleSpans(EpubPkg p) {
+    /** Kobo's sentence marker ids (kobo.12.3). */
+    static final Pattern KOBO_ID = Pattern.compile("kobo\\.\\d+\\.\\d+");
+
+    /**
+     * Unwraps <span>s that do nothing, and the sentence markers Kobo puts around every sentence of a kepub
+     * (class koboSpan, id kobo.N.M) when nothing links to them. Returns {spans, Kobo markers}.
+     */
+    static int[] idleSpans(EpubPkg p) {
         String css = allCss(p);
         Set<String> used = new HashSet<>();
         List<String> paths = pages(p);
@@ -313,9 +326,12 @@ final class EpubTune {
             while (m.find()) if (m.group(1) != null) { String cl = Xh.attr("<x" + m.group(1) + ">", "class"); if (cl != null) used.addAll(Arrays.asList(cl.trim().split("\\s+"))); }
         }
         Set<String> idle = idleClasses(css, used);
-        if (idle == null) return 0;
-        int total = 0;
-        for (String path : paths) {
+        // Kobo's markers aren't the publisher's: they go even where spans are styled by type (there they only
+        // spread the publisher's span styles over every sentence), unless the book styles them or links to them
+        boolean kobo = used.contains("koboSpan") && !styled(css, "koboSpan") && !linksTo(p, "#kobo.");
+        if (idle == null && !kobo) return new int[2];
+        int total = 0, koboTotal = 0;
+        for (String path : editable(p)) {
             String s = p.read(path);
             if (s == null || !s.contains("<span")) continue;
             int bodyAt = s.indexOf("<body");
@@ -323,7 +339,7 @@ final class EpubTune {
             Matcher m = SPAN.matcher(s);
             StringBuilder sb = new StringBuilder(s.length());
             Deque<Boolean> stack = new ArrayDeque<>();
-            int last = 0, n = 0;
+            int last = 0, n = 0, nk = 0;
             while (m.find()) {
                 if (m.start() < bodyAt) continue;
                 boolean drop;
@@ -333,20 +349,75 @@ final class EpubTune {
                 } else if (!m.group(2).isEmpty()) {           // <span/>
                     drop = m.group(1).trim().isEmpty();
                 } else {
-                    drop = idle(m.group(1), idle);
+                    drop = idle != null && idle(m.group(1), idle);
+                    boolean k = !drop && kobo && koboMarker(m.group(1), idle);
+                    if (k) { drop = true; nk++; }
+                    else if (drop) n++;
                     stack.push(drop);
-                    if (drop) n++;
                 }
                 if (drop) { sb.append(s, last, m.start()); last = m.end(); }
             }
-            if (n == 0) continue;
+            if (n == 0 && nk == 0) continue;
             sb.append(s.substring(last));
             String t = sb.toString();
             if (Xh.wellFormed(t) != null || !Xh.text(t).equals(Xh.text(s))) continue;
             p.put(path, t);
             total += n;
+            koboTotal += nk;
         }
-        return total;
+        return new int[]{total, koboTotal};
+    }
+
+    /** class="koboSpan" (and only idle classes; none when idle is null) with a kobo.N.M id, nothing else. */
+    static boolean koboMarker(String attrs, Set<String> idle) {
+        Matcher m = Pattern.compile("([\\w:.-]+)\\s*=\\s*(\"[^\"]*\"|'[^']*')").matcher(attrs);
+        boolean id = false, cls = false;
+        int consumed = 0;
+        while (m.find()) {
+            consumed += m.group().length();
+            String v = m.group(2).substring(1, m.group(2).length() - 1).trim();
+            if (m.group(1).equals("id") && KOBO_ID.matcher(v).matches()) id = true;
+            else if (m.group(1).equals("class")) {
+                for (String c : v.split("\\s+")) if (!c.isEmpty() && !c.equals("koboSpan") && (idle == null || !idle.contains(c))) return false;
+                cls = (" " + v + " ").contains(" koboSpan ");
+            } else return false;
+        }
+        return id && cls && attrs.replaceAll("([\\w:.-]+)\\s*=\\s*(\"[^\"]*\"|'[^']*')", "").trim().isEmpty() && consumed > 0;
+    }
+
+    /** True when a CSS rule that does something names this class. */
+    static boolean styled(String css, String cls) {
+        if (!css.contains(cls)) return false;
+        String c = css.replaceAll("(?s)/\\*.*?\\*/", " ");
+        Pattern k = Pattern.compile("\\." + Pattern.quote(cls) + "(?![\\w-])");
+        for (String[] rule : rules(c)) if (k.matcher(rule[0]).find() && !noop(rule[1])) return true;
+        return false;
+    }
+
+    /** True when some page or contents file has this text in a link (such as "#kobo."). */
+    static boolean linksTo(EpubPkg p, String frag) {
+        for (EpubPkg.Item it : p.items()) {
+            if (!(it.xhtml() || it.type.contains("ncx") || it.type.contains("smil"))) continue;
+            String s = p.read(it.path);
+            if (s != null && s.contains(frag)) return true;
+        }
+        return false;
+    }
+
+    static final Pattern KOBO_SCRIPT = Pattern.compile("[ \\t]*<script\\b[^>]*\\bsrc\\s*=\\s*[\"'][^\"']*\\bkobo[^\"'/]*\\.js[\"'][^>]*?(?:/>|>\\s*</script\\s*>)[ \\t]*\\r?\\n?", F);
+
+    /** Takes out the links to Kobo's own scripts (kobo.js), which only work on a Kobo; the script files then go as unused. Returns the pages changed. */
+    static int koboScripts(EpubPkg p) {
+        int n = 0;
+        for (String path : editable(p)) {
+            String s = p.read(path);
+            if (s == null || !s.contains("kobo")) continue;
+            String t = KOBO_SCRIPT.matcher(s).replaceAll("");
+            if (t.equals(s) || Xh.wellFormed(t) != null) continue;
+            p.put(path, t);
+            n++;
+        }
+        return n;
     }
 
     static boolean idle(String attrs, Set<String> idle) {
@@ -405,7 +476,7 @@ final class EpubTune {
     static int markInk(EpubPkg p, Set<String> ink) {
         if (ink.isEmpty()) return 0;
         Set<String> done = new HashSet<>();
-        for (String path : pages(p)) {
+        for (String path : editable(p)) {
             String s = p.read(path);
             if (s == null || !s.contains("<img")) continue;
             String dir = Xh.dirOf(path);
@@ -485,6 +556,47 @@ final class EpubTune {
             i += 2 + len;
         }
         return any ? o.toByteArray() : null;
+    }
+
+    /** The IJG standard luminance quantisation table (any order: only its sum is used). */
+    static final int[] STD_LUMA = {16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56,
+            14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92,
+            49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99};
+    static final int STD_LUMA_SUM;
+    static { int s = 0; for (int v : STD_LUMA) s += v; STD_LUMA_SUM = s; }
+
+    /**
+     * About what quality (1–100, as the common JPEG libraries count it) a JPEG was saved at, from how coarse its
+     * brightness table is; 100 when it can't tell. A picture saved at 85 can't get much smaller at 85 again.
+     */
+    static int jpegQuality(byte[] j) {
+        if (j.length < 4 || (j[0] & 255) != 0xFF || (j[1] & 255) != 0xD8) return 100;
+        int i = 2;
+        while (i + 4 <= j.length) {
+            if ((j[i] & 255) != 0xFF) return 100;
+            int mk = j[i + 1] & 255;
+            if (mk == 0xFF) { i++; continue; }
+            if (mk == 0xDA || mk == 0xD9) break;
+            int len = u16(j, i + 2, false);
+            if (len < 2 || i + 2 + len > j.length) return 100;
+            if (mk == 0xDB) {
+                int k = i + 4, end = i + 2 + len;
+                while (k < end) {
+                    int pq = (j[k] & 255) >> 4, tq = j[k] & 15, size = pq == 0 ? 64 : 128;
+                    if (k + 1 + size > end) return 100;
+                    if (tq == 0) {
+                        long sum = 0;
+                        for (int e = 0; e < 64; e++) sum += pq == 0 ? j[k + 1 + e] & 255 : u16(j, k + 1 + 2 * e, false);
+                        double scale = sum * 100.0 / STD_LUMA_SUM;    // the library's scale factor, in percent
+                        long q = scale <= 100 ? Math.round((200 - scale) / 2) : Math.round(5000 / scale);
+                        return (int) Math.max(1, Math.min(100, q));
+                    }
+                    k += 1 + size;
+                }
+            }
+            i += 2 + len;
+        }
+        return 100;
     }
 
     // =====================================================================================

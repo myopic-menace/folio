@@ -19,27 +19,132 @@ final class Xh {
     static final int F = Pattern.DOTALL | Pattern.CASE_INSENSITIVE;
 
     // ---------------- decoding ----------------
-    /** {text, charsetName}. Honors a BOM or the XML declaration; defaults to UTF-8. */
+    private static final Pattern XML_ENC = Pattern.compile("^\\s*<\\?xml[^>]*?encoding\\s*=\\s*[\"']([\\w.:-]+)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern META_CS = Pattern.compile("<meta\\b[^>]*?\\bcharset\\s*=\\s*[\"']?([\\w.:-]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CSS_CS = Pattern.compile("^@charset\\s+[\"']([\\w.:-]+)[\"']", Pattern.CASE_INSENSITIVE);
+    /** Windows-1252 for the bytes 0x80–0x9F (undefined ones as U+FFFD); 0xA0–0xFF are the same as Unicode. */
+    private static final String CP1252 = "\u20AC\uFFFD\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\uFFFD\u017D\uFFFD"
+            + "\uFFFD\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A\u0153\uFFFD\u017E\u0178";
+    /** Charset name {@link #decode} gives text it could only guess at: not UTF-8, names nothing, not Western. */
+    static final String UNKNOWN = "?";
+
+    /**
+     * {text, charsetName}. A byte-order mark wins. Otherwise text that is valid UTF-8 is UTF-8 whatever it claims
+     * (books often say Latin-1 and are really UTF-8; a reader that believed them would garble every accent; text
+     * in any other encoding is practically never valid UTF-8). Text that isn't valid UTF-8 is read as its XML
+     * declaration, meta charset or CSS @charset says, and when it names nothing as Windows-1252, the usual case for
+     * books from old Windows tools (bytes that are UTF-8 stay UTF-8). The name is "UTF-8" for UTF-8, "US-ASCII"
+     * for plain ASCII and {@link #UNKNOWN} for text that names nothing and has too many odd bytes to be Western:
+     * that is read as UTF-8, as it always was, and best left alone.
+     */
     static String[] decode(byte[] b) {
-        Charset cs = StandardCharsets.UTF_8;
-        int off = 0;
-        if (b.length >= 3 && (b[0] & 255) == 0xEF && (b[1] & 255) == 0xBB && (b[2] & 255) == 0xBF) off = 3;
-        else if (b.length >= 2 && (b[0] & 255) == 0xFF && (b[1] & 255) == 0xFE) { cs = StandardCharsets.UTF_16LE; off = 2; }
-        else if (b.length >= 2 && (b[0] & 255) == 0xFE && (b[1] & 255) == 0xFF) { cs = StandardCharsets.UTF_16BE; off = 2; }
-        else {
-            String head = new String(b, 0, Math.min(b.length, 200), StandardCharsets.ISO_8859_1);
-            Matcher m = Pattern.compile("<\\?xml[^>]*encoding\\s*=\\s*[\"']([\\w.-]+)[\"']", Pattern.CASE_INSENSITIVE).matcher(head);
-            if (m.find()) {
-                try { cs = Charset.forName(m.group(1)); } catch (Exception ignored) {}
-            }
+        int n = b.length;
+        if (n >= 2 && (b[0] & 255) == 0xFF && (b[1] & 255) == 0xFE) return new String[]{new String(b, 2, n - 2, StandardCharsets.UTF_16LE), "UTF-16LE"};
+        if (n >= 2 && (b[0] & 255) == 0xFE && (b[1] & 255) == 0xFF) return new String[]{new String(b, 2, n - 2, StandardCharsets.UTF_16BE), "UTF-16BE"};
+        if (n >= 4 && b[0] == '<' && b[1] == 0 && b[2] != 0 && b[3] == 0) return new String[]{new String(b, StandardCharsets.UTF_16LE), "UTF-16LE"};
+        if (n >= 4 && b[0] == 0 && b[1] == '<' && b[2] == 0 && b[3] != 0) return new String[]{new String(b, StandardCharsets.UTF_16BE), "UTF-16BE"};
+        int off = n >= 3 && (b[0] & 255) == 0xEF && (b[1] & 255) == 0xBB && (b[2] & 255) == 0xBF ? 3 : 0;
+        int[] st = utf8Stats(b, off);          // {bytes that aren't UTF-8, bytes of 0x80 or more, odd bytes in runs of three or more}
+        if (st[1] == 0) return new String[]{new String(b, off, n - off, StandardCharsets.ISO_8859_1), off == 3 ? "UTF-8" : "US-ASCII"};
+        if (st[0] == 0) return new String[]{new String(b, off, n - off, StandardCharsets.UTF_8), "UTF-8"};
+        Charset named = null;
+        if (off == 0) {
+            String head = new String(b, 0, Math.min(n, 1024), StandardCharsets.ISO_8859_1);
+            Matcher m = XML_ENC.matcher(head);
+            String name = m.find() ? m.group(1) : null;
+            if (name == null && (m = META_CS.matcher(head)).find()) name = m.group(1);
+            if (name == null && (m = CSS_CS.matcher(head)).find()) name = m.group(1);
+            named = charset(name);
         }
-        return new String[]{new String(b, off, b.length - off, cs), cs.name()};
+        if (named != null && !named.name().equals("UTF-8")) {
+            if (named.name().equals("windows-1252")) return new String[]{lenient(b, off), "windows-1252"};
+            return new String[]{new String(b, off, n - off, named), named.name()};
+        }
+        // not UTF-8 and nothing (or UTF-8) named: Western text has its odd bytes one or two at a time among plain
+        // letters (café, “quotes”); Russian, Greek or Chinese text has whole words of them
+        if (st[2] * 4L <= st[0] && st[0] * 4L <= n - off) return new String[]{lenient(b, off), "windows-1252"};
+        return new String[]{new String(b, off, n - off, StandardCharsets.UTF_8), UNKNOWN};
     }
 
-    /** UTF-8 bytes; rewrites a non-UTF-8 encoding declaration so it stays truthful. */
+    /** The charset a label names, with Latin-1 and ASCII read as Windows-1252 the way browsers do; null when unknown or UTF-16/32 (a label readable byte by byte can't be right about those). */
+    static Charset charset(String label) {
+        if (label == null) return null;
+        String l = label.trim().toLowerCase(Locale.ROOT);
+        if (l.equals("iso-8859-1") || l.equals("iso8859-1") || l.equals("iso_8859-1") || l.equals("latin1") || l.equals("latin-1") || l.equals("l1")
+                || l.equals("us-ascii") || l.equals("ascii") || l.equals("cp1252") || l.equals("windows-1252") || l.equals("x-cp1252") || l.equals("cp819")) l = "windows-1252";
+        if (l.startsWith("utf-16") || l.startsWith("utf16") || l.startsWith("utf-32") || l.startsWith("utf32") || l.startsWith("ucs")) return null;
+        try { return Charset.forName(l); } catch (Exception e) { return null; }
+    }
+
+    /** {bytes that aren't part of a valid UTF-8 sequence, bytes of 0x80 or more, such odd bytes in runs of three or more}. */
+    static int[] utf8Stats(byte[] b, int off) {
+        int bad = 0, high = 0, inRuns = 0, run = 0;
+        for (int i = off; i < b.length; ) {
+            if (b[i] >= 0) { if (run >= 3) inRuns += run; run = 0; i++; continue; }
+            int len = utf8Len(b, i);
+            if (len == 0) { bad++; high++; run++; i++; }
+            else { if (run >= 3) inRuns += run; run = 0; high += len; i += len; }
+        }
+        if (run >= 3) inRuns += run;
+        return new int[]{bad, high, inRuns};
+    }
+
+    /** Length of the valid UTF-8 sequence starting at i (a byte of 0x80 or more), or 0. */
+    static int utf8Len(byte[] b, int i) {
+        int c = b[i] & 255, n = b.length;
+        if (c >= 0xC2 && c <= 0xDF) return i + 1 < n && cont(b[i + 1]) ? 2 : 0;
+        if (c >= 0xE0 && c <= 0xEF) {
+            if (i + 2 >= n) return 0;
+            int c1 = b[i + 1] & 255;
+            boolean ok = c == 0xE0 ? c1 >= 0xA0 && c1 <= 0xBF : c == 0xED ? c1 >= 0x80 && c1 <= 0x9F : cont(b[i + 1]);
+            return ok && cont(b[i + 2]) ? 3 : 0;
+        }
+        if (c >= 0xF0 && c <= 0xF4) {
+            if (i + 3 >= n) return 0;
+            int c1 = b[i + 1] & 255;
+            boolean ok = c == 0xF0 ? c1 >= 0x90 && c1 <= 0xBF : c == 0xF4 ? c1 >= 0x80 && c1 <= 0x8F : cont(b[i + 1]);
+            return ok && cont(b[i + 2]) && cont(b[i + 3]) ? 4 : 0;
+        }
+        return 0;
+    }
+
+    private static boolean cont(byte x) { return (x & 0xC0) == 0x80; }
+
+    /** UTF-8 where the bytes are UTF-8 and Windows-1252 where they aren't (books pasted together from both). */
+    static String lenient(byte[] b, int off) {
+        StringBuilder sb = new StringBuilder(b.length - off);
+        int i = off, n = b.length, plain = off;
+        while (i < n) {
+            if (b[i] >= 0) { i++; continue; }
+            if (i > plain) sb.append(new String(b, plain, i - plain, StandardCharsets.ISO_8859_1));
+            int len = utf8Len(b, i);
+            if (len > 0) { sb.append(new String(b, i, len, StandardCharsets.UTF_8)); i += len; }
+            else { int c = b[i] & 255; sb.append(c >= 0xA0 ? (char) c : CP1252.charAt(c - 0x80)); i++; }
+            plain = i;
+        }
+        if (n > plain) sb.append(new String(b, plain, n - plain, StandardCharsets.ISO_8859_1));
+        return sb.toString();
+    }
+
+    private static final Pattern XML_ENC_OUT = Pattern.compile("^(\\s*<\\?xml[^>]*?encoding\\s*=\\s*[\"'])([\\w.:-]+)([\"'])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern META_CS_OUT = Pattern.compile("(<meta\\b[^>]*?\\bcharset\\s*=\\s*[\"']?)([\\w.:-]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CSS_CS_OUT = Pattern.compile("^(\uFEFF?@charset\\s+[\"'])([\\w.:-]+)([\"'])", Pattern.CASE_INSENSITIVE);
+
+    /** UTF-8 bytes; an encoding named in the XML declaration, a meta charset or a CSS @charset is set to utf-8 so it stays truthful. */
     static byte[] encode(String s) {
-        Matcher m = Pattern.compile("^(\\s*<\\?xml[^>]*encoding\\s*=\\s*[\"'])([\\w.-]+)([\"'])", Pattern.CASE_INSENSITIVE).matcher(s);
+        Matcher m = XML_ENC_OUT.matcher(s);
         if (m.find() && !m.group(2).equalsIgnoreCase("utf-8")) s = m.group(1) + "utf-8" + m.group(3) + s.substring(m.end());
+        int head = Math.min(s.length(), 2048);
+        if (s.regionMatches(true, 0, "@charset", 0, 8) || s.startsWith("\uFEFF@charset")) {
+            m = CSS_CS_OUT.matcher(s.substring(0, head));
+            if (m.find() && !m.group(2).equalsIgnoreCase("utf-8")) s = m.group(1) + "utf-8" + m.group(3) + s.substring(m.end());
+        } else {
+            String h = s.substring(0, head);
+            int body = h.toLowerCase(Locale.ROOT).indexOf("<body");
+            if (body >= 0) h = h.substring(0, body);
+            m = META_CS_OUT.matcher(h);
+            if (m.find() && !m.group(2).equalsIgnoreCase("utf-8")) s = s.substring(0, m.start(2)) + "utf-8" + s.substring(m.end(2));
+        }
         return s.getBytes(StandardCharsets.UTF_8);
     }
 

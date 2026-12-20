@@ -31,6 +31,28 @@ public class OT {
         return EpubTune.look(px);
       } catch (Exception e) { return null; }
     }
+    public int[] pixels(byte[] src, int[] wh) {
+      try { BufferedImage im = ImageIO.read(new ByteArrayInputStream(src)); if (im == null) return null;
+        int w = im.getWidth(), h = im.getHeight(); wh[0] = w; wh[1] = h; int[] px = new int[w * h];
+        java.awt.image.ColorModel cm = im.getColorModel();
+        if (cm.getColorSpace().getType() == java.awt.color.ColorSpace.TYPE_GRAY && !(cm instanceof java.awt.image.IndexColorModel)) {
+          // ImageIO's grey is linear light and getRGB would brighten it: read the stored levels as a phone does
+          java.awt.image.Raster r = im.getRaster(); int bands = r.getNumBands();
+          int gmax = (1 << cm.getComponentSize(0)) - 1, amax = bands > 1 ? (1 << cm.getComponentSize(1)) - 1 : 1;
+          int[] row = new int[w * bands];
+          for (int y = 0; y < h; y++) {
+            r.getPixels(0, y, w, 1, row);
+            for (int x = 0; x < w; x++) {
+              int g = row[x * bands] * 255 / gmax, al = bands > 1 ? row[x * bands + 1] * 255 / amax : 255;
+              px[y * w + x] = (al << 24) | (g << 16) | (g << 8) | g;
+            }
+          }
+          return px;
+        }
+        im.getRGB(0, 0, w, h, px, 0, w);
+        return px;
+      } catch (Exception e) { return null; }
+    }
   }
   public static void main(String[] a) throws Exception {
     File in = new File(a[0]), out = new File(a[1]);

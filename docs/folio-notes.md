@@ -19,6 +19,18 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 2.5: Northlight, the finished Aurora look: blue surfaces (Ui BG/CARD/PANEL, backdrop base #243149/#171F38/#0E1427), sheets as blue glass at 65% (`Ui.GLASS_A`) over a 24dp blur, soft teal accent #8DE3D4 (`Ui.SOFT_TEAL`); the thick aurora keeps #5EE9D4.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 2.8.1 — calm motion (no glitchiness, same look)
+
+- Ev (Dec 20 2026) asked every app to be swept for glitchiness after Lumen 0.89.1. Rules now: nothing redraws while a screen is at rest except the sky's moving parts, which only move views.
+- `Fx`: the clock sleeps when nothing moves (woken by `register`, `wake`, `glareOnce`, coming to the front). Glare is one pass (0.25s wait, 3.6s glide) when a screen comes to the front, a sheet opens or the reader's bars appear (`Fx.glareOnce`), not every 8s. Shimmer only on the main action (`Ui.auroraPill()` / `openPrimary`, via `AuroraFill.shimmer()`); chips, icon buttons and `AuroraBar` hold still. `Fx.freeze(view)`: a sheet's blur target is not redrawn while the sheet is up, so RenderEffect doesn't blur again each frame.
+- `Backdrop` (window background) is drawn once: sky bitmap, still stars, rings. In the library the twinkling stars, two moons and two comets are `Backdrop.Motion`, views just above it under the list that `step()` only translates, rotates and fades (twinkle opacity ~8/s, moons ~30/s while in the sky, comets every frame while flying). Pictures match the old sky to within 1–3 levels except the comet glow fade.
+- No software layers: `Ui.Ring`, the reader `Slider` and `TocRow` draw their shadow layers on the GPU (supported since API 28; minSdk is 30).
+- `CoverView`: a quiet panel tile while a cover is read, then a 220ms fade in (no generated-cover flash); one read per cover at a time (`LOADING`), unreadable covers remembered (`FAILED`), `prepareToDraw` off the main thread, `prefetch` of the first 24 books while the cache is under 3/4 full.
+- Search: `fold` results are memoised; `visible()` works out sort keys once per book.
+- Reader: `Ui.setTextSteady` for the footer and dock labels (skips equal text; a wrap-content label keeps its width so TextView redraws without a layout pass), so page turns and slider drags don't measure the WebView again. Bookmark icon only replaced when it changes.
+- Library: the hero card is rebuilt only when what it shows changes; the chip strip keeps its scroll when the header is rebuilt.
+- Not changed: `Store.save()` still serializes on the caller (2.2 decision); PDF view was already off the main thread.
+
 ## 2.8 — Moonglass (Ev's standard of Dec 19 2026, replacing Skyglass)
 
 - The standard is the "Moonglass standard" HTML Ev keeps (rules, never-use list, three palettes, native Android values). Look and motion only: screens, wording, features and the 2.7 layouts he picked stay.

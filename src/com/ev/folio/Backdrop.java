@@ -1,7 +1,11 @@
 package com.ev.folio;
 
+import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
+import android.view.View;
+import android.widget.FrameLayout;
 
 /**
  * The Moonglass night sky behind the library: sky top to sky, the palette's two faint glows (top left, bottom right),
@@ -9,8 +13,10 @@ import android.graphics.drawable.Drawable;
  * the screen, two small moons travelling them (48s and 90s a turn), and a comet streaking across every 11 to 13
  * seconds, never two at once.
  *
- * The soft gradients are painted once into a half-size bitmap; stars, rings, moons and comets are a few hundred cheap
- * vector draws. A still backdrop (the reader and PDF windows, or less motion asked for) never asks for frames.
+ * This drawable is the window background and is drawn once: the soft gradients go into a half-size bitmap, the still
+ * stars and rings are a few hundred cheap vector draws. In the library the things that move live in {@link Motion},
+ * a layer of small views just above it that the clock only slides and fades, so a moving moon or comet never makes
+ * the screen draw itself again. The reader and PDF windows use the still sky (moons in place, nothing moving).
  */
 public class Backdrop extends Drawable {
     final boolean animated;
@@ -19,12 +25,11 @@ public class Backdrop extends Drawable {
     final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     int lw, lh;
     Bitmap cache;
-    LinearGradient tailA, tailB;
 
+    /** animated: the library's sky, whose twinkling stars, moons and comets are drawn by a {@link Motion} layer. */
     public Backdrop(boolean animated) {
         this.animated = animated;
         ring.setStyle(Paint.Style.STROKE);
-        if (animated) Fx.register(this, Fx.BACKDROP);
     }
 
     /** Stars as CSS draws them: x, y, radius, alpha, on a tile 200×210 (still) and 317×293 (twinkling). */
@@ -45,34 +50,37 @@ public class Backdrop extends Drawable {
         c.drawBitmap(cache, null, b, p);
         c.save();
         c.translate(b.left, b.top);
-        boolean move = animated && Fx.motion();
-        float t = Fx.now();
-        stars(c, lw, lh, STILL, 200, 210, 1f);
-        float tw = 1f;
-        if (move) {   // 1 → .25 and back, 3.6s each way, ease-in-out
-            float ph = (t % 7.2f) / 3.6f;
-            if (ph > 1) ph = 2 - ph;
-            tw = 1f - 0.75f * Fx.EASE.getInterpolation(ph);
-        }
-        stars(c, lw, lh, TWINKLE, 317, 293, tw);
+        stars(c, star, lw, lh, STILL, 200, 210, 1f);
         orbits(c, lw, lh);
-        moons(c, lw, move ? t : 0);
-        if (move) comets(c, lw, lh, t);
+        if (!animated) {   // the still sky: the twinkling layer at full and the moons where they start
+            stars(c, star, lw, lh, TWINKLE, 317, 293, 1f);
+            Paint m = new Paint(Paint.ANTI_ALIAS_FLAG);
+            for (int i = 0; i < 2; i++) {
+                float[] at = moonAt(i, 0, lw);
+                moon(c, m, at[0], at[1], i == 0 ? Ui.MINT : Ui.VIOLET);
+            }
+        }
         c.restore();
     }
 
-    /** How soon the next frame is wanted: every frame while a comet flies, 30 a second for a moon, slower for stars. */
-    long frameDelay() {
-        if (!animated) return -1;
-        float t = Fx.now();
-        if (cometAt(t, 0, 11) >= 0 || cometAt(t, 5.5f, 13) >= 0) return 16;
-        if (moonVisible(t, 90, 48) || moonVisible(t, 180, 90)) return 33;
-        return 66;
+    /** Twinkling layer opacity: 1 → .25 and back, 3.6s each way, ease-in-out. */
+    static float twinkle(float t) {
+        float ph = (t % 7.2f) / 3.6f;
+        if (ph > 1) ph = 2 - ph;
+        return 1f - 0.75f * Fx.EASE.getInterpolation(ph);
     }
 
-    static boolean moonVisible(float t, float start, float period) {
-        float a = (start + 360f * (t % period) / period) % 360f;
-        return a > 80 && a < 190;
+    /** Where moon i is at time t (x, y in the sky's pixels): 240dp from the corner every 48s, 480dp every 90s. */
+    static float[] moonAt(int i, float t, int w) {
+        float d = Ui.density, r = (i == 0 ? 240 : 480) * d;
+        float deg = i == 0 ? 90 + 360f * (t % 48f) / 48f : 180 + 360f * (t % 90f) / 90f;
+        double a = Math.toRadians(deg);
+        return new float[]{w + (float) Math.cos(a) * r, (float) Math.sin(a) * r};
+    }
+
+    static boolean moonShows(float[] at, int w) {
+        float d = Ui.density;
+        return !(at[1] < -10 * d || at[0] > w + 10 * d);
     }
 
     /** 0..1 through a comet's flight, or -1 when it is not in the sky (flight is the first 12% of each period). */
@@ -82,7 +90,7 @@ public class Backdrop extends Drawable {
         return u < 0.12f ? u / 0.12f : -1;
     }
 
-    void stars(Canvas c, int w, int h, float[] s, float tw, float th, float alpha) {
+    static void stars(Canvas c, Paint star, int w, int h, float[] s, float tw, float th, float alpha) {
         float d = Ui.density, tx = tw * d, ty = th * d;
         int sc = Ui.STAR;
         for (float y0 = 0; y0 < h; y0 += ty)
@@ -105,55 +113,15 @@ public class Backdrop extends Drawable {
         }
     }
 
-    void moons(Canvas c, int w, float t) {
+    /** A small moon: a faint halo, a brighter ring and the bright core. */
+    static void moon(Canvas c, Paint m, float x, float y, int color) {
         float d = Ui.density;
-        moon(c, w, 240 * d, 90 + 360f * (t % 48f) / 48f, Ui.MINT);
-        moon(c, w, 480 * d, 180 + 360f * (t % 90f) / 90f, Ui.VIOLET);
-    }
-
-    void moon(Canvas c, int w, float r, float deg, int color) {
-        double a = Math.toRadians(deg);
-        float x = w + (float) Math.cos(a) * r, y = (float) Math.sin(a) * r, d = Ui.density;
-        if (y < -10 * d || x > w + 10 * d) return;
-        star.setColor(Ui.alpha(color, 0x2E));
-        c.drawCircle(x, y, 8 * d, star);
-        star.setColor(Ui.alpha(color, 0x73));
-        c.drawCircle(x, y, 4.5f * d, star);
-        star.setColor(color);
-        c.drawCircle(x, y, 2.6f * d, star);
-    }
-
-    void comets(Canvas c, int w, int h, float t) {
-        float a = cometAt(t, 0, 11), b = cometAt(t, 5.5f, 13);
-        // never two on screen: the one that set out first keeps the sky
-        if (a >= 0 && b >= 0) { if (a * 11 * 0.12f > b * 13 * 0.12f) b = -1; else a = -1; }
-        if (a >= 0) comet(c, w, h, a, 0.06f, 180, 11 * 0.12f);
-        if (b >= 0) comet(c, w, h, b, 0.38f, 130, 13 * 0.12f);
-    }
-
-    /** A streak at 24°, tail fading in from nothing, crossing 130% of the width in the first 12% of its period. */
-    void comet(Canvas c, int w, int h, float f, float top, float lenDp, float flight) {
-        float d = Ui.density, len = lenDp * d, th = 1.5f * d;
-        float u = f * 0.12f;   // fraction of the whole period
-        float op = u < 0.02f ? u / 0.02f : 1f - (u - 0.02f) / 0.10f;
-        float cx = -0.2f * w + len / 2 + 1.3f * w * f, cy = top * h + th / 2 + 0.58f * w * f;
-        c.save();
-        c.translate(cx, cy);
-        c.rotate(24);
-        int sc = Ui.STAR;
-        p.setShader(new LinearGradient(-len / 2, 0, len / 2, 0, Ui.alpha(sc, 0), Ui.alpha(sc, Math.round(0xF2 * op)), Shader.TileMode.CLAMP));
-        p.setColor(0xFFFFFFFF);
-        c.drawRoundRect(-len / 2, -th * 2, len / 2, th * 2, th * 2, th * 2, glowPaint(op));
-        c.drawRoundRect(-len / 2, -th / 2, len / 2, th / 2, th / 2, th / 2, p);
-        p.setShader(null);
-        c.restore();
-    }
-
-    final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
-    Paint glowPaint(float op) {
-        glow.setShader(p.getShader());
-        glow.setAlpha(Math.round(60 * op));
-        return glow;
+        m.setColor(Ui.alpha(color, 0x2E));
+        c.drawCircle(x, y, 8 * d, m);
+        m.setColor(Ui.alpha(color, 0x73));
+        c.drawCircle(x, y, 4.5f * d, m);
+        m.setColor(color);
+        c.drawCircle(x, y, 2.6f * d, m);
     }
 
     /** Sky top to sky, a palette glow from the top left (90% wide, 55% tall) and one from the bottom right (80%, 50%). */
@@ -179,4 +147,135 @@ public class Backdrop extends Drawable {
     @Override public void setAlpha(int a) {}
     @Override public void setColorFilter(ColorFilter cf) {}
     @Override public int getOpacity() { return PixelFormat.OPAQUE; }
+
+    /**
+     * The sky's moving parts, as a layer of views just above the window background: the twinkling stars (one
+     * full-screen view whose opacity changes about eight times a second), two moons and two comets (small views that
+     * are only moved, turned and faded). Moving a view this way needs no new drawing, so the frames it asks for are
+     * nearly free and only the strip a moon or comet crosses is put on screen again.
+     */
+    public static final class Motion extends FrameLayout {
+        final View twinkles;
+        final MoonView[] moons = new MoonView[2];
+        final CometView[] comets = new CometView[2];
+        long twinkledAt;
+
+        public Motion(Context c) {
+            super(c);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            setClickable(false);
+            setFocusable(false);
+            twinkles = new View(c) {
+                final Paint sp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(Canvas cv) { stars(cv, sp, getWidth(), getHeight(), TWINKLE, 317, 293, 1f); }
+                @Override public boolean hasOverlappingRendering() { return false; }
+            };
+            addView(twinkles, new LayoutParams(-1, -1));
+            for (int i = 0; i < 2; i++) {
+                moons[i] = new MoonView(c, i);
+                addView(moons[i], new LayoutParams(Ui.dp(18), Ui.dp(18)));
+            }
+            comets[0] = new CometView(c, 180, 0.06f, 0, 11);
+            comets[1] = new CometView(c, 130, 0.38f, 5.5f, 13);
+            for (CometView cv : comets) addView(cv, new LayoutParams(Ui.dp(cv.lenDp), Math.round(6 * Ui.density)));
+            Fx.register(this, Fx.BACKDROP);
+        }
+
+        @Override public boolean hasOverlappingRendering() { return false; }
+
+        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); place(); Fx.wake(); }
+
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) { super.onSizeChanged(w, h, ow, oh); place(); }
+
+        /** Puts everything where it is now (or where it starts, when less motion is asked for). */
+        void place() {
+            if (getWidth() == 0) return;
+            twinkledAt = 0;
+            if (Fx.motion()) step();
+            else {
+                twinkles.setAlpha(1f);
+                for (MoonView m : moons) m.place(0);
+                for (CometView cv : comets) cv.setVisibility(INVISIBLE);
+            }
+        }
+
+        /** Moves the sky to now; answers how soon the next step is wanted (every frame while a comet flies). */
+        long step() {
+            int w = getWidth();
+            if (w == 0) return 250;
+            float t = Fx.now();
+            long ms = SystemClock.uptimeMillis();
+            if (ms - twinkledAt >= 120) { twinkles.setAlpha(twinkle(t)); twinkledAt = ms; }
+            boolean moon = false;
+            for (MoonView m : moons) moon |= m.place(t);
+            float a = cometAt(t, comets[0].delay, comets[0].period), b = cometAt(t, comets[1].delay, comets[1].period);
+            // never two on screen: the one that set out first keeps the sky
+            if (a >= 0 && b >= 0) { if (a * 11 * 0.12f > b * 13 * 0.12f) b = -1; else a = -1; }
+            comets[0].place(a, w, getHeight());
+            comets[1].place(b, w, getHeight());
+            if (a >= 0 || b >= 0) return 16;
+            return moon ? 33 : 120;
+        }
+    }
+
+    static final class MoonView extends View {
+        final int index;
+        final Paint m = new Paint(Paint.ANTI_ALIAS_FLAG);
+        MoonView(Context c, int index) { super(c); this.index = index; }
+        @Override protected void onDraw(Canvas c) { moon(c, m, getWidth() / 2f, getHeight() / 2f, index == 0 ? Ui.MINT : Ui.VIOLET); }
+        @Override public boolean hasOverlappingRendering() { return false; }
+        /** Moves the moon to time t; true when it is in the sky. */
+        boolean place(float t) {
+            View sky = (View) getParent();
+            int w = sky.getWidth();
+            float[] at = moonAt(index, t, w);
+            boolean shows = moonShows(at, w);
+            setVisibility(shows ? VISIBLE : INVISIBLE);
+            if (shows) {   // sized by its layout params, which hold before its first layout too
+                setTranslationX(at[0] - getLayoutParams().width / 2f);
+                setTranslationY(at[1] - getLayoutParams().height / 2f);
+            }
+            return shows;
+        }
+    }
+
+    /** A streak at 24°, tail fading in from nothing, crossing 130% of the width in the first 12% of its period. */
+    static final class CometView extends View {
+        final float lenDp, top, delay, period;
+        final Paint core = new Paint(Paint.ANTI_ALIAS_FLAG), glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        int shaderW = -1;
+        CometView(Context c, float lenDp, float top, float delay, float period) {
+            super(c);
+            this.lenDp = lenDp; this.top = top; this.delay = delay; this.period = period;
+            setRotation(24);
+            setVisibility(INVISIBLE);
+        }
+        @Override public boolean hasOverlappingRendering() { return false; }
+        @Override protected void onDraw(Canvas c) {
+            float len = getWidth(), th = 1.5f * Ui.density, cy = getHeight() / 2f;
+            if (shaderW != getWidth()) {
+                shaderW = getWidth();
+                int sc = Ui.STAR;
+                LinearGradient g = new LinearGradient(0, 0, len, 0, Ui.alpha(sc, 0), Ui.alpha(sc, 0xF2), Shader.TileMode.CLAMP);
+                core.setColor(0xFFFFFFFF);
+                core.setShader(g);
+                glow.setShader(g);
+                glow.setAlpha(60);
+            }
+            c.drawRoundRect(0, cy - th * 2, len, cy + th * 2, th * 2, th * 2, glow);
+            c.drawRoundRect(0, cy - th / 2, len, cy + th / 2, th / 2, th / 2, core);
+        }
+        /** f: 0..1 through the flight, or -1 when this comet is not in the sky. */
+        void place(float f, int w, int h) {
+            if (f < 0) { setVisibility(INVISIBLE); return; }
+            float d = Ui.density, len = lenDp * d, th = 1.5f * d;
+            float u = f * 0.12f;   // fraction of the whole period
+            float op = u < 0.02f ? u / 0.02f : 1f - (u - 0.02f) / 0.10f;
+            float cx = -0.2f * w + len / 2 + 1.3f * w * f, cy = top * h + th / 2 + 0.58f * w * f;
+            setTranslationX(cx - getLayoutParams().width / 2f);
+            setTranslationY(cy - getLayoutParams().height / 2f);
+            setAlpha(Math.max(0f, Math.min(1f, op)));
+            setVisibility(VISIBLE);
+        }
+    }
 }

@@ -658,6 +658,7 @@ public class ReaderActivity extends Activity {
             updateBars();
             show(topBar, -1);
             show(bottomBar, 1);
+            Fx.glareOnce();   // the dock's glass glares once as it arrives
         } else {
             hideSystemBars();
             hide(topBar, -1);
@@ -689,7 +690,7 @@ public class ReaderActivity extends Activity {
 
     void updateBars() {
         if (sections.isEmpty()) return;
-        barChapter.setText(placeTitle());
+        Ui.setTextSteady(barChapter, placeTitle());
         float g = globalProgress();
         String extra = deck && pages > 0 ? "Slide " + (page + 1) + " of " + pages + "   " : "";
         if (paged() && pages > 0) {
@@ -697,11 +698,18 @@ public class ReaderActivity extends Activity {
             if (sections.size() == 1) extra = "Page " + (page + 1) + " of " + pages + "   ";
             else if (left > 0) extra = left + (left == 1 ? " page" : " pages") + " left   ";
         }
-        barPct.setText(extra + Math.round(g * 100) + "%");
+        Ui.setTextSteady(barPct, extra + Math.round(g * 100) + "%");
         slider.setValue(g);
-        ((ImageView) bookmarkBtn.findViewWithTag("icon")).setImageDrawable(new Ic(currentBookmark() != null ? Ic.BOOKMARK_ON : Ic.BOOKMARK,
-                currentBookmark() != null ? Ui.ACCENT : Ui.TEXT));
+        boolean marked = currentBookmark() != null;
+        ImageView bi = (ImageView) bookmarkBtn.findViewWithTag("icon");
+        if (!Boolean.valueOf(marked).equals(bi.getTag(R_MARKED))) {
+            bi.setTag(R_MARKED, marked);
+            bi.setImageDrawable(new Ic(marked ? Ic.BOOKMARK_ON : Ic.BOOKMARK, marked ? Ui.ACCENT : Ui.TEXT));
+        }
     }
+
+    /** Tag key: whether the bookmark button shows the filled bookmark. */
+    static final int R_MARKED = 0x7f0f0002;
 
     float globalProgress() {
         if (section == sections.size() - 1 && secEnd >= 0.999f) return 1f;
@@ -710,12 +718,12 @@ public class ReaderActivity extends Activity {
 
     void updateFooter() {
         if (sections.isEmpty()) return;
-        footLeft.setText(placeTitle());
+        Ui.setTextSteady(footLeft, placeTitle());
         int pct = Math.round(globalProgress() * 100);
         String right = deck && pages > 0 ? (page + 1) + " / " + pages
                 : paged() && pages > 1 && sections.size() == 1 ? (page + 1) + " / " + pages + "  ·  " + pct + "%" : pct + "%";
         if (st.prefs.getBoolean("clock", false)) right = clockText() + "     " + right;
-        footRight.setText(right);
+        Ui.setTextSteady(footRight, right);
     }
 
     // ---------------- navigation ----------------
@@ -1131,7 +1139,7 @@ public class ReaderActivity extends Activity {
             setWillNotDraw(false);
             setGravity(Gravity.CENTER_VERTICAL);
             setMinimumHeight(Ui.dp(48));
-            setLayerType(LAYER_TYPE_SOFTWARE, null);   // the glow is a shadow layer
+            // the glow is a shadow layer, which the GPU draws since Android 9: no software layer per row while scrolling
             title = Ui.text(ReaderActivity.this, "", 15, Ui.TEXT, Ui.REG);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
@@ -2068,9 +2076,9 @@ public class ReaderActivity extends Activity {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         Slider() {
             super(ReaderActivity.this);
-            setLayerType(LAYER_TYPE_SOFTWARE, null);   // the knob's shadow is a shadow layer
+            // the knob's shadow is a shadow layer, drawn by the GPU (no software layer redrawn on every move)
         }
-        void setValue(float v) { value = v; invalidate(); }
+        void setValue(float v) { if (v == value) return; value = v; invalidate(); }
         float pad() { return Ui.dp(14); }
         @Override protected void onDraw(Canvas c) {
             float v = drag >= 0 ? drag : value;
@@ -2106,12 +2114,12 @@ public class ReaderActivity extends Activity {
                     getParent().requestDisallowInterceptTouchEvent(true);
                 case MotionEvent.ACTION_MOVE:
                     drag = v;
-                    barPct.setText(Math.round(v * 100) + "%");
+                    Ui.setTextSteady(barPct, Math.round(v * 100) + "%");
                     long target = (long) (v * total);
                     int idx = 0;
                     while (idx < sections.size() - 1 && cum[idx + 1] <= target) idx++;
                     String t = sections.get(idx).title;
-                    barChapter.setText(t != null ? t : book.title);
+                    Ui.setTextSteady(barChapter, t != null ? t : book.title);
                     invalidate();
                     return true;
                 case MotionEvent.ACTION_UP:

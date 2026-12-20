@@ -179,21 +179,27 @@ public final class Ui {
         if (Build.VERSION.SDK_INT >= 28) { t.setOutlineSpotShadowColor(BLUE); t.setOutlineAmbientShadowColor(BLUE); }
     }
 
-    /** A pill filled with the palette gradient, a 50% white line just inside its top, and the shimmer. */
-    public static Drawable auroraPill() { return new AuroraFill(999, true); }
+    /** The main action: a pill filled with the palette gradient, a 50% white line just inside its top, and the shimmer. */
+    public static Drawable auroraPill() { return new AuroraFill(999, true).shimmer(); }
 
     /**
-     * A palette fill: the gradient first colour to third, left to right, across the shape, with the shimmer sweeping
-     * over it every 3.2s (a 110° band of 55% white). Used for the main action, a chosen chip and progress.
+     * A palette fill: the gradient first colour to third, left to right, across the shape. Used for the main action,
+     * a chosen chip and progress. Only the main action has the shimmer sweeping over it every 3.2s (a 110° band of 55%
+     * white); chips and bars hold still, so a screen at rest does not keep redrawing.
      */
     public static class AuroraFill extends Drawable {
         final float rDp;
         final boolean topLine;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), sh = new Paint(Paint.ANTI_ALIAS_FLAG);
         final RectF box = new RectF();
-        public AuroraFill(float radiusDp, boolean topLine) {
-            rDp = radiusDp; this.topLine = topLine;
-            Fx.register(this, Fx.SHIMMER);
+        boolean shimmer;
+        public AuroraFill(float radiusDp, boolean topLine) { rDp = radiusDp; this.topLine = topLine; }
+        /** Lets the shimmer sweep across it (the main action only). */
+        public AuroraFill shimmer() { shimmer = true; Fx.register(this, Fx.SHIMMER); return this; }
+        @Override public boolean setVisible(boolean visible, boolean restart) {
+            boolean changed = super.setVisible(visible, restart);
+            if (visible && shimmer) Fx.wake();
+            return changed;
         }
         @Override protected void onBoundsChange(Rect b) {
             box.set(b);
@@ -204,7 +210,7 @@ public final class Ui {
             float r = Math.min(dp(rDp), Math.min(box.width(), box.height()) / 2f);
             p.setColor(0xFFFFFFFF);
             c.drawRoundRect(box, r, r, p);
-            Fx.shimmer(c, box, r, r, sh);
+            if (shimmer) Fx.shimmer(c, box, r, r, sh);
             if (topLine) {
                 sh.setShader(new LinearGradient(0, box.top, 0, box.top + Math.max(dp(3), r * 0.7f), 0x80FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
                 sh.setStyle(Paint.Style.STROKE);
@@ -292,18 +298,22 @@ public final class Ui {
         return new LinearGradient(x0, y0, x1, y1, AURORA, AURORA_STOPS, Shader.TileMode.CLAMP);
     }
 
-    /** Progress bar: a 14% white track with the palette fill and its shimmer, full pill ends, no glow. */
+    /** Progress bar: a 14% white track with the palette fill, full pill ends, no glow. It holds still. */
     public static class AuroraBar extends View {
         float value;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final RectF rf = new RectF();
         final float thick;
         int pad = -1;
-        final Paint sh = new Paint(Paint.ANTI_ALIAS_FLAG);
+        LinearGradient fill;
+        int fillW = -1;
         public AuroraBar(Context c, float thickDp) { super(c); thick = dp(thickDp); }
-        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); Fx.register(this, Fx.SHIMMER); }
-        @Override protected void onDetachedFromWindow() { Fx.unregister(this); super.onDetachedFromWindow(); }
-        public void setValue(float v) { value = Math.max(0f, Math.min(1f, v)); invalidate(); }
+        public void setValue(float v) {
+            v = Math.max(0f, Math.min(1f, v));
+            if (v == value) return;
+            value = v;
+            invalidate();
+        }
         /** Space above and below the bar (default 8dp each). */
         public AuroraBar tight(int padDp) { pad = dp(padDp); requestLayout(); return this; }
         @Override protected void onMeasure(int w, int h) {
@@ -319,9 +329,9 @@ public final class Ui {
             float fw = Math.max(thick, w * value);
             rf.set(0, cy - r, fw, cy + r);
             p.setColor(0xFFFFFFFF);   // a shader takes the paint's alpha
-            p.setShader(auroraShader(0, 0, w, 0));
+            if (fill == null || fillW != getWidth()) { fill = auroraShader(0, 0, w, 0); fillW = getWidth(); }
+            p.setShader(fill);
             c.drawRoundRect(rf, r, r, p);
-            Fx.shimmer(c, rf, r, r, sh);
         }
     }
 
@@ -338,7 +348,7 @@ public final class Ui {
         final RectF rf = new RectF();
         public Ring(Context c) {
             super(c);
-            setLayerType(LAYER_TYPE_SOFTWARE, null);   // the glow is a shadow layer
+            // the glow is a shadow layer, drawn by the GPU since Android 9 (no software layer to redraw on the CPU)
             track.setStyle(Paint.Style.STROKE); track.setColor(0x24FFFFFF);
             arc.setStyle(Paint.Style.STROKE); arc.setStrokeCap(Paint.Cap.ROUND);
             tp.setColor(TEXT); tp.setTypeface(DISPLAY); tp.setTextAlign(Paint.Align.LEFT);
@@ -593,6 +603,26 @@ public final class Ui {
 
     /** Skyglass never flashes on press: the content is used as it is (the press is a dip, see pressable). */
     public static Drawable ripple(Drawable content, float radiusDp) { return content; }
+
+    /**
+     * Sets a single-line label that changes often (page numbers, percentages) without making the whole screen measure
+     * itself again: nothing happens when the text is the same, and a label sized to its text keeps its width (it only
+     * ever grows), which TextView can update by redrawing alone. Its text keeps to the side it started on.
+     */
+    public static void setTextSteady(TextView t, CharSequence s) {
+        if (android.text.TextUtils.equals(t.getText(), s)) return;
+        ViewGroup.LayoutParams lp = t.getLayoutParams();
+        if (lp != null && lp.width == ViewGroup.LayoutParams.WRAP_CONTENT && t.getWidth() > 0) {
+            int need = (int) Math.ceil(t.getPaint().measureText(s, 0, s.length())) + t.getCompoundPaddingLeft() + t.getCompoundPaddingRight();
+            int g = t.getGravity(), hg = g & Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK;
+            if (hg == Gravity.START || hg == Gravity.LEFT) t.setGravity((g & ~Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK) | Gravity.END);
+            boolean fixed = t.getMaxWidth() > 0 && t.getMinWidth() == t.getMaxWidth();
+            int w = fixed ? t.getMaxWidth() : t.getWidth();
+            // grow when the text needs it; give back room only when a lot is left over (one measure either way)
+            if (!fixed || need > w || need < w - dp(24)) t.setWidth(!fixed || need > w ? Math.max(need, w) : need);
+        }
+        t.setText(s);
+    }
 
     public static TextView text(Context c, CharSequence s, float sp, int color, Typeface tf) {
         TextView t = new TextView(c);

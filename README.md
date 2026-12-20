@@ -2,7 +2,7 @@
 
 Ev's e-reader (package `com.ev.folio`, no permissions, fully offline): EPUB, PDF, TXT, Markdown, Word, Excel and PowerPoint; linked folders read in place, shelves and series, highlights, search, footnotes, an EPUB Optimizer (junk pages, contents repair, image shrinking, metadata clean-up) and a full in-file metadata editor.
 
-**Latest release: 2.7 (versionCode 29).** Complete source.
+**Latest release: 2.7.1 (versionCode 30).** Complete source.
 
 Layout: `src/com/ev/folio/` (`LibraryActivity`, `ReaderActivity`, `Store`, `Sync`, `Importer`, `Epub`, Office readers, pure-Java EPUB tools `EpubOptimizer`/`EpubWriter`/`OpfMeta`, `BookEdit`), `assets/` reader JS/CSS, `res/`, `art/`, `test/` (see `test/README.md`). Notes and release history: [`docs/folio-notes.md`](docs/folio-notes.md).
 

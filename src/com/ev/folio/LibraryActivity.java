@@ -35,7 +35,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     String query = "";
     boolean searching;
     EditText searchField;
-    int insetTop, insetBottom, insetLeft, insetRight;
+    /** The floating search bar while searching (outside the list). */
+    LinearLayout searchBar;
+    /** Bottom inset the search bar is placed for; while the keyboard moves it is shifted from there. */
+    int barInset;
+    int insetTop, insetBottom, insetLeft, insetRight, navBottom;
+    boolean keyboardMoving;
     final Handler h = new Handler(Looper.getMainLooper());
     TextView busy, countText;
     // resume pill
@@ -96,7 +101,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 android.graphics.Insets s = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 android.graphics.Insets ime = in.getInsets(WindowInsets.Type.ime());
                 insetTop = s.top; insetBottom = Math.max(s.bottom, ime.bottom); insetLeft = s.left; insetRight = s.right;
+                navBottom = s.bottom;
                 applyListPadding();
+                if (!keyboardMoving) { barInset = insetBottom; placeSearchBar(); }
                 FrameLayout.LayoutParams pl = (FrameLayout.LayoutParams) pill.getLayoutParams();
                 pl.bottomMargin = s.bottom + Ui.dp(14);
                 pl.leftMargin = Ui.dp(16) + s.left; pl.rightMargin = Ui.dp(16) + s.right;
@@ -105,6 +112,36 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 rl.topMargin = s.top + Ui.dp(6);
                 ptr.setLayoutParams(rl);
                 return in;
+            }
+        });
+        // while the keyboard slides, keep the search bar riding on top of it
+        root.setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            int from;
+            @Override public void onPrepare(WindowInsetsAnimation an) {
+                if ((an.getTypeMask() & WindowInsets.Type.ime()) == 0) return;
+                keyboardMoving = true;
+                from = barInset;
+            }
+            @Override public WindowInsetsAnimation.Bounds onStart(WindowInsetsAnimation an, WindowInsetsAnimation.Bounds b) {
+                if ((an.getTypeMask() & WindowInsets.Type.ime()) != 0 && searchBar != null) {
+                    // the bar was placed for where the keyboard starts; move it there and slide from it
+                    barInset = from;
+                    placeSearchBar();
+                }
+                return b;
+            }
+            @Override public WindowInsets onProgress(WindowInsets in, List<WindowInsetsAnimation> running) {
+                if (searchBar != null) {
+                    int now = Math.max(navBottom, in.getInsets(WindowInsets.Type.ime()).bottom);
+                    searchBar.setTranslationY(barInset - now);
+                }
+                return in;
+            }
+            @Override public void onEnd(WindowInsetsAnimation an) {
+                if ((an.getTypeMask() & WindowInsets.Type.ime()) == 0) return;
+                keyboardMoving = false;
+                barInset = insetBottom;
+                if (searchBar != null) { searchBar.setTranslationY(0); placeSearchBar(); }
             }
         });
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
@@ -130,7 +167,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     }
 
     void applyListPadding() {
-        int bottomSpace = selecting ? Ui.dp(84) : (pillBook != null && !searching ? Ui.dp(80) : 0);
+        int bottomSpace = selecting ? Ui.dp(84) : searching ? Ui.dp(72) : (pillBook != null ? Ui.dp(80) : 0);
         list.setPadding(Ui.dp(18) + insetLeft, insetTop + Ui.dp(14), Ui.dp(18) + insetRight, insetBottom + Ui.dp(28) + bottomSpace);
     }
 
@@ -770,8 +807,6 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     }
 
     View buildHeader() {
-        // the old search box was pinned so typing keeps its focus; let it go before a new header is made
-        if (searchField != null) { searchField.setHasTransientState(false); searchField = null; }
         LinearLayout hd = new LinearLayout(this);
         hd.setOrientation(LinearLayout.VERTICAL);
         hd.setPadding(0, 0, 0, Ui.dp(6));
@@ -813,48 +848,6 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
         tl.topMargin = Ui.dp(14);
         hd.addView(top, tl);
-
-        if (searching) {
-            final EditText et = field("Search titles, authors, series", query);
-            et.addTextChangedListener(new TextWatcher() {
-                public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-                public void onTextChanged(CharSequence s, int a, int b, int c) {}
-                public void afterTextChanged(Editable s) {
-                    query = s.toString();
-                    adapter.items = visible();
-                    adapter.buildRows();
-                    adapter.notifyDataSetChanged();
-                    // the list re-lays out its rows on every change; make sure the box keeps the cursor
-                    list.post(new Runnable() { public void run() { if (searching && !et.hasFocus()) et.requestFocus(); } });
-                }
-            });
-            // tells the list to keep this exact row (and its focus) instead of recycling it when results change
-            et.setHasTransientState(true);
-            searchField = et;
-            // Frostline search: a frosted pill with the magnifier in muted ice
-            et.setBackground(null);
-            et.setPadding(Ui.dp(10), Ui.dp(14), Ui.dp(18), Ui.dp(14));
-            et.setTextSize(15);
-            LinearLayout pillBox = new LinearLayout(this);
-            pillBox.setGravity(Gravity.CENTER_VERTICAL);
-            pillBox.setMinimumHeight(Ui.dp(52));
-            pillBox.setPadding(Ui.dp(18), 0, Ui.dp(4), 0);
-            pillBox.setBackground(Ui.glassCard(26));
-            ImageView mag = new ImageView(this);
-            mag.setImageDrawable(new Ic(Ic.SEARCH, Ui.TEXT2));
-            pillBox.addView(mag, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
-            pillBox.addView(et, new LinearLayout.LayoutParams(0, -2, 1f));
-            LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
-            el.topMargin = Ui.dp(16);
-            hd.addView(pillBox, el);
-            et.requestFocus();
-            pillBox.setAlpha(0f);
-            pillBox.setTranslationY(-Ui.dp(8));
-            pillBox.animate().alpha(1f).translationY(0).setDuration(260).setInterpolator(Ui.easeOut()).start();
-            et.post(new Runnable() { public void run() {
-                ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
-            } });
-        }
 
         if (n > 0) {
             LinearLayout chips = new LinearLayout(this);
@@ -1464,8 +1457,79 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         if (!searching) {
             query = "";
             hideKeyboard();
-        }
+            hideSearchBar();
+        } else showSearchBar();
         refresh(true);
+    }
+
+    /**
+     * The search box floats at the bottom, just above the keyboard, and rides up with it; results scroll above it.
+     * It lives outside the list, so the list can't scroll it out of place when the keyboard opens.
+     */
+    void showSearchBar() {
+        if (searchBar != null) return;
+        final EditText et = field("Search titles, authors, series", query);
+        et.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(Editable s) {
+                query = s.toString();
+                adapter.items = visible();
+                adapter.buildRows();
+                adapter.notifyDataSetChanged();
+            }
+        });
+        et.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        et.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int a, KeyEvent e) { hideKeyboard(); return true; }
+        });
+        searchField = et;
+        et.setBackground(null);
+        et.setPadding(Ui.dp(10), Ui.dp(14), Ui.dp(8), Ui.dp(14));
+        et.setTextSize(15);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setMinimumHeight(Ui.dp(52));
+        bar.setPadding(Ui.dp(18), 0, Ui.dp(4), 0);
+        bar.setBackground(Ui.frost(26));
+        bar.setElevation(Ui.dp(16));
+        ImageView mag = new ImageView(this);
+        mag.setImageDrawable(new Ic(Ic.SEARCH, Ui.TEXT2));
+        bar.addView(mag, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
+        bar.addView(et, new LinearLayout.LayoutParams(0, -2, 1f));
+        View close = Ui.barButton(this, Ic.CLOSE, Ui.TEXT2);
+        close.setContentDescription("Close search");
+        close.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (searching) toggleSearch(); } });
+        bar.addView(close);
+        searchBar = bar;
+        root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        placeSearchBar();
+        bar.setAlpha(0f);
+        bar.setTranslationY(Ui.dp(16));
+        bar.animate().alpha(1f).translationY(0).setDuration(240).setInterpolator(Ui.easeOut()).start();
+        et.requestFocus();
+        et.post(new Runnable() { public void run() {
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
+        } });
+    }
+
+    void hideSearchBar() {
+        final View bar = searchBar;
+        searchBar = null;
+        searchField = null;
+        if (bar == null) return;
+        bar.animate().alpha(0f).translationY(Ui.dp(16)).setDuration(160).withEndAction(new Runnable() {
+            public void run() { root.removeView(bar); } }).start();
+    }
+
+    /** Puts the search bar 12dp above the keyboard (or the navigation bar when the keyboard is down). */
+    void placeSearchBar() {
+        if (searchBar == null) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) searchBar.getLayoutParams();
+        lp.leftMargin = Ui.dp(16) + insetLeft;
+        lp.rightMargin = Ui.dp(16) + insetRight;
+        lp.bottomMargin = barInset + Ui.dp(12);
+        searchBar.setLayoutParams(lp);
     }
 
     void hideKeyboard() {

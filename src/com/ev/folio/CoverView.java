@@ -185,6 +185,7 @@ public class CoverView extends View {
             c.drawRect(0, h - ph, w, h, paint);
             // the aurora (teal, blue, violet) on progress, like every progress bar in the Aurora look
             float pw = w * (book.finished ? 1f : book.progress);
+            paint.setColor(0xFFFFFFFF);   // a shader takes the paint's alpha
             paint.setShader(Ui.auroraShader(0, 0, Math.max(pw, 1), 0));
             c.drawRect(0, h - ph, pw, h, paint);
             paint.setShader(null);

@@ -19,6 +19,15 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 2.5: Northlight, the finished Aurora look: blue surfaces (Ui BG/CARD/PANEL, backdrop base #243149/#171F38/#0E1427), sheets as blue glass at 65% (`Ui.GLASS_A`) over a 24dp blur, soft teal accent #8DE3D4 (`Ui.SOFT_TEAL`); the thick aurora keeps #5EE9D4.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 2.7 — Skyglass (Ev's picks from the mock-up board, Dec 20 2026)
+
+- Ev's picks: Library A (hero card), Book sheet A (hero sheet), Reader B (dock), Text & Page C (quick), Contents B (line), Optimize C (scoreboard), Settings A (grouped lists); aurora headline, glowing hero ring, aurora-filled main button, progress as a bar under covers, Night page in the sky colour (#070B1A). He asked for plain − and + on the text size (no "A") and found "Needs attention" unclear (now "Can't optimize").
+- Fonts: Sora (600/700) and Inter (400/500/600) as variable fonts in `assets/fonts`, picked with `Typeface.Builder.setFontVariationSettings`; Michroma removed. `Ui.titleCase` for headings, buttons and row labels.
+- Shared pieces in `Ui`: `title` (aurora text), `primary`/`openPrimary` (aurora pill, ink text), `glassCard`, `glassList`, `kicker`, `section`, `Ring` (aurora ring, glow for heroes), `AuroraBar` (no glow), `iconButton` (glass circle), `pressable` (dip to .96 and spring back, no ripple). Sheets: `Sheet.ROW` rows are gathered into one glass list by `Sheet.group`. A sheet with nothing blurred under it is solid, so page text never shows through.
+- A paint with a shader still takes the paint's alpha: set the colour to opaque white before `setShader` (the cover bar and the slider were drawn faint because of this).
+- Accent setting and `ColorPicker` removed (the look has one palette). The "Resume bar" switch is now "Continue reading card" (it always controlled the library hero).
+- Pictures of every screen were made without a phone with Robolectric (see the project's android-screenshots note); the reader page there is a stand-in text view, since a WebView can't be drawn on the JVM.
+
 ## 2.6.2 — a quicker Optimize (same results)
 
 - Text side of Optimize only; output is identical to 2.6.1 on the 12-book test set (same entries, sizes and checksums, same report).

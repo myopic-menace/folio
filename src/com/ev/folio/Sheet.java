@@ -45,25 +45,30 @@ public class Sheet {
         scrim.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismiss(); } });
         panel = new DragPanel();
         panel.setOrientation(LinearLayout.VERTICAL);
-        // Northlight blue glass: the panel blues at 65%, over the blurred screen behind (opaque where Android can't blur)
-        int ga = Build.VERSION.SDK_INT >= 31 && blurTarget != null ? Ui.GLASS_A : 0xF5;
-        android.graphics.drawable.GradientDrawable pg = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{Ui.alpha(0xFF222D44, ga), Ui.alpha(0xFF182138, ga), Ui.alpha(0xFF0F1528, ga)});
-        float pr = Ui.dp(26);
-        pg.setCornerRadii(new float[]{pr, pr, pr, pr, 0, 0, 0, 0});
-        pg.setStroke(Math.max(1, Ui.dp(0.8f)), Ui.STROKE);
-        panel.setBackground(pg);
+        // Skyglass sheet glass: a brighter sheen over deep navy at 72% on the blurred screen (solid where nothing is blurred, so no page text shows through)
+        int ga = Build.VERSION.SDK_INT >= 31 && blurTarget != null ? Ui.GLASS_A : 0xFF;
+        float pr = Ui.dp(28);
+        float[] radii = {pr, pr, pr, pr, 0, 0, 0, 0};
+        android.graphics.drawable.GradientDrawable base = new android.graphics.drawable.GradientDrawable();
+        base.setColor(Ui.alpha(0xFF0C1230, ga));
+        base.setCornerRadii(radii);
+        android.graphics.drawable.GradientDrawable sheen = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{0x2EFFFFFF, 0x0FFFFFFF, 0x0FFFFFFF});
+        sheen.setCornerRadii(radii);
+        sheen.setStroke(Math.max(1, Ui.dp(1)), Ui.STROKE);
+        panel.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{base, sheen}));
         panel.setClickable(true);
         int navBottom = 0;
         WindowInsets wi = host.getRootWindowInsets();
         if (wi != null) navBottom = wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
         panel.setPadding(0, Ui.dp(10), 0, navBottom + Ui.dp(12));
         View handle = new View(a);
-        handle.setBackground(Ui.glass(3, 0x40FFFFFF, 0));
-        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(Ui.dp(38), Ui.dp(4));
+        handle.setBackground(Ui.glass(3, 0x66FFFFFF, 0));
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(5));
         hl.gravity = Gravity.CENTER_HORIZONTAL;
-        hl.bottomMargin = Ui.dp(8);
+        hl.bottomMargin = Ui.dp(10);
         panel.addView(handle, hl);
+        group(content);
         panel.addView(content, new LinearLayout.LayoutParams(-1, -2));
         int maxH = (int) (host.getHeight() * 0.85f);
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
@@ -98,6 +103,38 @@ public class Sheet {
             OnBackInvokedCallback cb = new OnBackInvokedCallback() { public void onBackInvoked() { dismiss(); } };
             backCb = cb;
             act.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb);
+        }
+    }
+
+    /** Tag that marks a list row, so a run of rows is gathered into one glass list. */
+    static final String ROW = "skrow";
+
+    /** Gathers each run of rows (Sheet.row, toggleRow) in the sheet into one glass list card with hairlines. */
+    static void group(View content) {
+        View v = content;
+        if (v instanceof ScrollView && ((ScrollView) v).getChildCount() > 0) v = ((ScrollView) v).getChildAt(0);
+        if (v instanceof LinearLayout) groupIn((LinearLayout) v);
+    }
+
+    public static void groupIn(LinearLayout ll) {
+        if (ll.getOrientation() != LinearLayout.VERTICAL) return;
+        int i = 0;
+        while (i < ll.getChildCount()) {
+            View ch = ll.getChildAt(i);
+            if (!ROW.equals(ch.getTag()) || ch.getVisibility() == View.GONE) { i++; continue; }
+            LinearLayout card = Ui.glassList(ll.getContext());
+            int at = i;
+            while (i < ll.getChildCount() && ROW.equals(ll.getChildAt(i).getTag())) {
+                View r = ll.getChildAt(i);
+                ll.removeViewAt(i);
+                r.setPadding(0, r.getPaddingTop(), 0, r.getPaddingBottom());
+                card.addView(r, new LinearLayout.LayoutParams(-1, -2));
+            }
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
+            int side = ll.getPaddingLeft() > Ui.dp(8) ? 0 : Ui.dp(16);
+            cl.setMargins(side, Ui.dp(6), side, Ui.dp(8));
+            ll.addView(card, at, cl);
+            i = at + 1;
         }
     }
 
@@ -233,32 +270,37 @@ public class Sheet {
 
     public interface OnToggle { void toggled(boolean on); }
 
-    /** A row with a label and an animated glass switch. */
+    /** A row with a label and a Skyglass switch. */
     public static View toggleRow(Activity a, String label, String sub, boolean value, final OnToggle cb) {
         LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(Ui.dp(24), Ui.dp(8), Ui.dp(20), Ui.dp(8));
-        r.setMinimumHeight(Ui.dp(sub != null ? 64 : 54));
-        r.setBackground(Ui.ripple(null, 0));
+        r.setPadding(Ui.dp(22), Ui.dp(8), Ui.dp(22), Ui.dp(8));
+        r.setMinimumHeight(Ui.dp(sub != null ? 60 : 52));
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(Ui.text(a, label, 16, Ui.TEXT, Ui.REG));
+        col.addView(Ui.text(a, Ui.titleCase(label), 15, Ui.TEXT, Ui.SEMI));
         if (sub != null) {
-            TextView s = Ui.text(a, sub, 12.5f, Ui.TEXT2, Ui.REG);
-            s.setPadding(0, Ui.dp(4), 0, 0);
+            TextView s = Ui.text(a, sub, 13, Ui.TEXT2, Ui.REG);
+            s.setPadding(0, Ui.dp(3), 0, 0);
+            s.setMaxLines(2);
+            s.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(s);
         }
-        r.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, -2, 1f);
+        cl.rightMargin = Ui.dp(12);
+        r.addView(col, cl);
         final Switch sw = new Switch(a, value);
-        r.addView(sw, new LinearLayout.LayoutParams(Ui.dp(46), Ui.dp(28)));
+        r.addView(sw, new LinearLayout.LayoutParams(Ui.dp(56), Ui.dp(32)));
         r.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             sw.set(!sw.on);
             cb.toggled(sw.on);
         } });
+        r.setTag(ROW);
         r.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         return r;
     }
 
+    /** Skyglass switch: 56 by 32, faint glass with a 30% edge when off, aurora when on, a white knob that springs across. */
     static class Switch extends View {
         boolean on;
         float pos;
@@ -267,8 +309,8 @@ public class Sheet {
         void set(boolean v) {
             on = v;
             android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(pos, v ? 1 : 0);
-            va.setDuration(220);
-            va.setInterpolator(Ui.easeOut());
+            va.setDuration(380);
+            va.setInterpolator(new android.view.animation.PathInterpolator(0.3f, 1.5f, 0.5f, 1f));
             va.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
                 public void onAnimationUpdate(android.animation.ValueAnimator an) { pos = (Float) an.getAnimatedValue(); invalidate(); }
             });
@@ -276,44 +318,44 @@ public class Sheet {
         }
         @Override protected void onDraw(android.graphics.Canvas c) {
             float w = getWidth(), h = getHeight(), r = h / 2;
-            // Open switch: an empty track with a faint edge when off; lit when on (teal tint, teal edge, glowing teal knob)
-            int track = blend(0x00000000, Ui.alpha(Ui.ACCENT, 0x26), pos);
+            float t = Math.max(0, Math.min(1, pos));
             p.setStyle(android.graphics.Paint.Style.FILL);
-            p.setColor(track);
+            p.setShader(null);
+            p.setColor(0x1AFFFFFF);
             c.drawRoundRect(0, 0, w, h, r, r, p);
-            float sw = Math.max(1, Ui.dp(1));
-            p.setStyle(android.graphics.Paint.Style.STROKE);
-            p.setStrokeWidth(sw);
-            p.setColor(blend(Ui.STROKE, Ui.ACCENT, pos));
-            c.drawRoundRect(sw / 2, sw / 2, w - sw / 2, h - sw / 2, r - sw / 2, r - sw / 2, p);
-            p.setStyle(android.graphics.Paint.Style.FILL);
-            float knobR = r - Ui.dp(3);
-            float x = r + (w - 2 * r) * pos;
-            if (pos > 0.01f) {
-                p.setColor(Ui.alpha(Ui.ACCENT, Math.round(0x40 * pos)));
-                c.drawCircle(x, r, knobR + Ui.dp(2.5f), p);
+            if (t > 0) {
+                p.setShader(Ui.auroraShader(0, 0, w, 0));
+                p.setAlpha(Math.round(255 * t));
+                c.drawRoundRect(0, 0, w, h, r, r, p);
+                p.setShader(null);
+                p.setAlpha(255);
             }
-            p.setColor(blend(0xFFA9B5CA, Ui.ACCENT, pos));
+            if (t < 1) {
+                float sw = Math.max(1, Ui.dp(1));
+                p.setStyle(android.graphics.Paint.Style.STROKE);
+                p.setStrokeWidth(sw);
+                p.setColor(Ui.alpha(0xFFFFFFFF, Math.round(0x4D * (1 - t))));
+                c.drawRoundRect(sw / 2, sw / 2, w - sw / 2, h - sw / 2, r - sw / 2, r - sw / 2, p);
+                p.setStyle(android.graphics.Paint.Style.FILL);
+            }
+            float knobR = Ui.dp(12);
+            float x = Ui.dp(3) + knobR + (w - 2 * Ui.dp(3) - 2 * knobR) * pos;
+            p.setColor(0xFFFFFFFF);
             c.drawCircle(x, r, knobR, p);
-        }
-        static int blend(int a, int b, float t) {
-            int aa = (a >>> 24), ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
-            int ba = (b >>> 24), br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
-            return ((int) (aa + (ba - aa) * t) << 24) | ((int) (ar + (br - ar) * t) << 16) | ((int) (ag + (bg - ag) * t) << 8) | (int) (ab + (bb - ab) * t);
         }
     }
 
     // ---------- shared row builders ----------
     public static TextView title(Activity a, String s) {
-        TextView t = Ui.heading(a, s, 20);
-        t.setPadding(Ui.dp(22), Ui.dp(4), Ui.dp(22), Ui.dp(12));
+        TextView t = Ui.heading(a, Ui.titleCase(s), 20);
+        t.setPadding(Ui.dp(22), Ui.dp(4), Ui.dp(22), Ui.dp(10));
         return t;
     }
 
+    /** A section heading inside a sheet: Sora 17, white, Title Case. */
     public static TextView label(Activity a, String s) {
-        TextView t = Ui.text(a, s.toUpperCase(java.util.Locale.ROOT), 9.5f, 0xFFE3E9F2, Ui.MONO);
-        t.setLetterSpacing(0.3f);
-        t.setPadding(Ui.dp(24), Ui.dp(18), Ui.dp(22), Ui.dp(8));
+        TextView t = Ui.heading(a, Ui.titleCase(s), 17);
+        t.setPadding(Ui.dp(22), Ui.dp(18), Ui.dp(22), Ui.dp(4));
         return t;
     }
 
@@ -321,30 +363,40 @@ public class Sheet {
         return row(a, icon, label, null, color, l);
     }
 
+    /** A list row: the icon in a small glass tile, a white label in Title Case and an optional muted line under it. */
     public static View row(Activity a, int icon, String label, String sub, int color, View.OnClickListener l) {
         LinearLayout r = new LinearLayout(a);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(Ui.dp(22), 0, Ui.dp(22), 0);
-        r.setBackground(Ui.ripple(null, 0));
+        r.setPadding(Ui.dp(22), Ui.dp(7), Ui.dp(22), Ui.dp(7));
         if (icon != 0) {
+            FrameLayout tile = new FrameLayout(a);
+            tile.setBackground(Ui.glass(12, 0x14FFFFFF, 0x24FFFFFF));
             ImageView iv = new ImageView(a);
-            iv.setImageDrawable(new Ic(icon, color));
-            LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22));
-            il.rightMargin = Ui.dp(16);
-            r.addView(iv, il);
+            iv.setImageDrawable(new Ic(icon, color == Ui.TEXT ? Ui.TEXT : color));
+            tile.addView(iv, new FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20), Gravity.CENTER));
+            LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(38), Ui.dp(38));
+            il.rightMargin = Ui.dp(14);
+            r.addView(tile, il);
         }
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(Ui.text(a, label, 16, color, Ui.REG));
+        TextView lt = Ui.text(a, Ui.titleCase(label), 15, color, Ui.SEMI);
+        lt.setSingleLine(true);
+        lt.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(lt);
         if (sub != null) {
-            TextView s = Ui.text(a, sub, 12.5f, Ui.TEXT2, Ui.REG);
-            s.setPadding(0, Ui.dp(4), 0, 0);
+            TextView s = Ui.text(a, sub, 13, Ui.TEXT2, Ui.REG);
+            s.setPadding(0, Ui.dp(2), 0, 0);
+            s.setMaxLines(2);
+            s.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(s);
         }
         r.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
         r.setOnClickListener(l);
-        r.setMinimumHeight(Ui.dp(sub != null ? 64 : 54));
+        Ui.pressable(r);
+        r.setMinimumHeight(Ui.dp(sub != null ? 60 : 52));
+        r.setTag(ROW);
         r.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         return r;
     }

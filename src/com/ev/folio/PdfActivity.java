@@ -37,7 +37,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         book = st.byId(getIntent().getStringExtra("id"));
         if (book == null) { finish(); return; }
         root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF0B1020);
+        root.setBackgroundColor(0xFF070B1A);
         pdf = new PdfView(this, book, this);
         pdf.setNight(st.pdfNight());
         pdf.setWarmth(st.prefs.getInt("warm", 0) / 100f);
@@ -54,52 +54,83 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         pl.bottomMargin = Ui.dp(22);
         root.addView(pill, pl);
 
+        // top: a glass back button and the title in a glass pill, like the book reader
         topBar = new LinearLayout(this);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xF5222D44, 0xF21B243B}));
-        View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
+        FrameLayout back = new FrameLayout(this);
+        back.setBackground(Ui.frost(22));
+        ImageView bi = new ImageView(this);
+        bi.setImageDrawable(new Ic(Ic.BACK, Ui.TEXT));
+        back.addView(bi, new FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20), Gravity.CENTER));
+        back.setContentDescription("Back");
+        back.setClickable(true);
+        Ui.pressable(back);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
-        topBar.addView(back);
-        TextView title = Ui.heading(this, book.title, 16);
+        topBar.addView(back, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
+        topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView title = Ui.heading(this, book.title, 15);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setPadding(Ui.dp(4), 0, Ui.dp(8), 0);
-        topBar.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(Ui.dp(18), 0, Ui.dp(18), 0);
+        title.setBackground(Ui.frost(22));
+        title.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-2, Ui.dp(44));
+        tl.leftMargin = Ui.dp(12);
+        topBar.addView(title, tl);
+        root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        // bottom: one glass dock with the page, the slider and the tools
+        bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout dock = new LinearLayout(this);
+        dock.setOrientation(LinearLayout.VERTICAL);
+        dock.setBackground(Ui.frost(34));
+        dock.setElevation(Ui.dp(12));
+        dock.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(6));
+        barPage = Ui.text(this, "", 14.5f, Ui.TEXT, Ui.SEMI);
+        barPage.setPadding(Ui.dp(6), 0, Ui.dp(6), 0);
+        dock.addView(barPage);
+        seek = new SeekBar(this);
+        Ui.styleSlider(seek, null);
+        seek.setContentDescription("Page");
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { pdf.goToPage(p, 0); } }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        dock.addView(seek, new LinearLayout.LayoutParams(-1, Ui.dp(44)));
+        View line = new View(this);
+        line.setBackgroundColor(Ui.DIVIDER);
+        LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(-1, Math.max(1, Ui.dp(1)));
+        ll.topMargin = Ui.dp(2);
+        dock.addView(line, ll);
+        LinearLayout tools = new LinearLayout(this);
+        tools.setPadding(0, Ui.dp(4), 0, 0);
         View list = Ui.barButton(this, Ic.TOC, Ui.TEXT);
+        list.setContentDescription("Contents");
         list.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { tocSheet(outline != null && !outline.isEmpty() ? 0 : 1); } });
-        topBar.addView(list);
         bookmarkBtn = Ui.barButton(this, Ic.BOOKMARK, Ui.TEXT);
+        bookmarkBtn.setContentDescription("Bookmark");
         bookmarkBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleBookmark(); } });
-        topBar.addView(bookmarkBtn);
         nightBtn = Ui.barButton(this, Ic.MOON, st.pdfNight() ? Ui.ACCENT : Ui.TEXT);
+        nightBtn.setContentDescription("Night pages");
         nightBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             boolean n = !st.pdfNight();
             st.put("pdf_night", n);
             pdf.setNight(n);
             ((ImageView) nightBtn.findViewWithTag("icon")).setImageDrawable(new Ic(Ic.MOON, n ? Ui.ACCENT : Ui.TEXT));
         } });
-        topBar.addView(nightBtn);
         View gear = Ui.barButton(this, Ic.GEAR, Ui.TEXT);
+        gear.setContentDescription("Settings");
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsSheet(); } });
-        topBar.addView(gear);
-        root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
-
-        bottomBar = new LinearLayout(this);
-        bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF5222D44, 0xF21B243B}));
-        barPage = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
-        barPage.setPadding(Ui.dp(22), Ui.dp(14), Ui.dp(22), 0);
-        bottomBar.addView(barPage);
-        seek = new SeekBar(this);
-        Ui.styleSlider(seek, null);
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { pdf.goToPage(p, 0); } }
-            public void onStartTrackingTouch(SeekBar s) {}
-            public void onStopTrackingTouch(SeekBar s) {}
-        });
-        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, Ui.dp(44));
-        sl.leftMargin = sl.rightMargin = Ui.dp(8);
-        bottomBar.addView(seek, sl);
+        for (View t : new View[]{list, bookmarkBtn, nightBtn, gear}) {
+            FrameLayout cell = new FrameLayout(this);
+            cell.addView(t, new FrameLayout.LayoutParams(Ui.dp(52), Ui.dp(48), Gravity.CENTER));
+            tools.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(52), 1f));
+        }
+        dock.addView(tools);
+        bottomBar.addView(dock, new LinearLayout.LayoutParams(-1, -2));
         root.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         topBar.setVisibility(View.INVISIBLE);
         bottomBar.setVisibility(View.INVISIBLE);
@@ -108,8 +139,8 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
                 android.graphics.Insets sys = in.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                topBar.setPadding(Ui.dp(4) + sys.left, sys.top + Ui.dp(4), Ui.dp(6) + sys.right, Ui.dp(6));
-                bottomBar.setPadding(sys.left, 0, sys.right, sys.bottom + Ui.dp(8));
+                topBar.setPadding(Ui.dp(12) + sys.left, sys.top + Ui.dp(10), Ui.dp(12) + sys.right, Ui.dp(6));
+                bottomBar.setPadding(Ui.dp(12) + sys.left, 0, Ui.dp(12) + sys.right, sys.bottom + Ui.dp(14));
                 pdf.setPads(sys.top + Ui.dp(6), sys.bottom + Ui.dp(24));
                 return in;
             }

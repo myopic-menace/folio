@@ -25,7 +25,7 @@ public class ReaderActivity extends Activity {
 
     // theme: bg, text, secondary, link, rule, codebg
     static final String[][] THEMES = {
-            {"#121B2E", "#DCE4F2", "#A9B5CA", "#A8E4F2", "rgba(220,228,242,.14)", "rgba(255,255,255,.06)", "#1C2740"},
+            {"#070B1A", "#DCE4F2", "#A9B5CA", "#9FE8D2", "rgba(220,228,242,.14)", "rgba(255,255,255,.06)", "#131A33"},
             {"#000000", "#C4CCD6", "#7D8A9C", "#A8E4F2", "rgba(196,204,214,.14)", "rgba(255,255,255,.07)", "#121417"},
             {"#F4ECDD", "#43341F", "#86745C", "#0E7C99", "rgba(67,52,31,.16)", "rgba(67,52,31,.07)", "#FBF5EA"},
             {"#FBFBF8", "#1F242B", "#6B7480", "#0A7EA4", "rgba(31,36,43,.13)", "rgba(31,36,43,.05)", "#FFFFFF"},
@@ -471,53 +471,82 @@ public class ReaderActivity extends Activity {
         root.addView(foot, fl);
         applyThemeColors();
 
-        // top bar
+        // top: a glass back button in the left corner and the book's title in a glass pill on the right
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                new int[]{0xF5222D44, 0xF21B243B, 0xF0131A2E}));
-        View back = Ui.barButton(this, Ic.BACK, Ui.TEXT);
+        FrameLayout back = new FrameLayout(this);
+        back.setBackground(Ui.frost(22));
+        ImageView bi = new ImageView(this);
+        bi.setImageDrawable(new Ic(Ic.BACK, Ui.TEXT));
+        back.addView(bi, new FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20), Gravity.CENTER));
+        back.setContentDescription("Back");
+        back.setClickable(true);
+        Ui.pressable(back);
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
-        topBar.addView(back);
-        barTitle = Ui.heading(this, book.title, 16);
+        topBar.addView(back, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
+        topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        barTitle = Ui.heading(this, book.title, 15);
         barTitle.setSingleLine(true);
         barTitle.setEllipsize(TextUtils.TruncateAt.END);
-        barTitle.setPadding(Ui.dp(4), 0, Ui.dp(8), 0);
-        topBar.addView(barTitle, new LinearLayout.LayoutParams(0, -2, 1f));
-        View searchBtn = Ui.barButton(this, Ic.SEARCH, Ui.TEXT);
-        searchBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { searchSheet(); } });
-        topBar.addView(searchBtn);
-        View tocBtn = Ui.barButton(this, Ic.TOC, Ui.TEXT);
-        tocBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { tocSheet(0); } });
-        topBar.addView(tocBtn);
-        bookmarkBtn = Ui.barButton(this, Ic.BOOKMARK, Ui.TEXT);
-        bookmarkBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleBookmark(); } });
-        topBar.addView(bookmarkBtn);
-        View aa = Ui.barButton(this, Ic.TEXT, Ui.TEXT);
-        aa.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsSheet(); } });
-        topBar.addView(aa);
+        barTitle.setGravity(Gravity.CENTER);
+        barTitle.setPadding(Ui.dp(18), 0, Ui.dp(18), 0);
+        barTitle.setBackground(Ui.frost(22));
+        barTitle.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-2, Ui.dp(44));
+        tl.leftMargin = Ui.dp(12);
+        topBar.addView(barTitle, tl);
         root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
-        // bottom bar
+        // bottom: one glass dock with the place, the slider and the four tools
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[]{0xF50F1528, 0xF2182138, 0xF0222D44}));
+        LinearLayout dock = new LinearLayout(this);
+        dock.setOrientation(LinearLayout.VERTICAL);
+        dock.setBackground(Ui.frost(34));
+        dock.setElevation(Ui.dp(12));
+        dock.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(6));
         LinearLayout info = new LinearLayout(this);
         info.setGravity(Gravity.CENTER_VERTICAL);
-        barChapter = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
+        barChapter = Ui.text(this, "", 14.5f, Ui.TEXT, Ui.SEMI);
         barChapter.setSingleLine(true);
         barChapter.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(barChapter, new LinearLayout.LayoutParams(0, -2, 1f));
         barPct = Ui.text(this, "", 13, Ui.TEXT2, Ui.REG);
+        barPct.setSingleLine(true);
+        barPct.setPadding(Ui.dp(10), 0, 0, 0);
         info.addView(barPct);
-        info.setPadding(Ui.dp(22), Ui.dp(14), Ui.dp(22), Ui.dp(2));
-        bottomBar.addView(info);
+        info.setPadding(Ui.dp(6), 0, Ui.dp(6), 0);
+        dock.addView(info);
         slider = new Slider();
-        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, Ui.dp(44));
-        sl.leftMargin = sl.rightMargin = Ui.dp(10);
-        bottomBar.addView(slider, sl);
+        slider.setContentDescription("Place in book");
+        dock.addView(slider, new LinearLayout.LayoutParams(-1, Ui.dp(44)));
+        View line = new View(this);
+        line.setBackgroundColor(Ui.DIVIDER);
+        LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(-1, Math.max(1, Ui.dp(1)));
+        ll.topMargin = Ui.dp(2);
+        dock.addView(line, ll);
+        LinearLayout tools = new LinearLayout(this);
+        tools.setPadding(0, Ui.dp(4), 0, 0);
+        View tocBtn = Ui.barButton(this, Ic.TOC, Ui.TEXT);
+        tocBtn.setContentDescription("Contents");
+        tocBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { tocSheet(0); } });
+        View searchBtn = Ui.barButton(this, Ic.SEARCH, Ui.TEXT);
+        searchBtn.setContentDescription("Search");
+        searchBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { searchSheet(); } });
+        bookmarkBtn = Ui.barButton(this, Ic.BOOKMARK, Ui.TEXT);
+        bookmarkBtn.setContentDescription("Bookmark");
+        bookmarkBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleBookmark(); } });
+        View aa = Ui.barButton(this, Ic.TEXT, Ui.TEXT);
+        aa.setContentDescription("Text and page");
+        aa.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsSheet(); } });
+        for (View t : new View[]{tocBtn, searchBtn, bookmarkBtn, aa}) {
+            FrameLayout cell = new FrameLayout(this);
+            cell.addView(t, new FrameLayout.LayoutParams(Ui.dp(52), Ui.dp(48), Gravity.CENTER));
+            tools.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(52), 1f));
+        }
+        dock.addView(tools);
+        bottomBar.addView(dock, new LinearLayout.LayoutParams(-1, -2));
         root.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
         topBar.setVisibility(View.INVISIBLE);
@@ -531,8 +560,8 @@ public class ReaderActivity extends Activity {
                 boolean changed = cut.top != cutTop || cut.left != cutLeft || cut.right != cutRight;
                 cutTop = cut.top; cutLeft = cut.left; cutRight = cut.right;
                 sysTop = sys.top; sysBottom = sys.bottom;
-                topBar.setPadding(Ui.dp(4) + sys.left, sys.top + Ui.dp(4), Ui.dp(6) + sys.right, Ui.dp(6));
-                bottomBar.setPadding(sys.left, 0, sys.right, sys.bottom + Ui.dp(8));
+                topBar.setPadding(Ui.dp(12) + sys.left, sys.top + Ui.dp(10), Ui.dp(12) + sys.right, Ui.dp(6));
+                bottomBar.setPadding(Ui.dp(12) + sys.left, 0, Ui.dp(12) + sys.right, sys.bottom + Ui.dp(14));
                 if (changed && web.getUrl() != null) pushCss();
                 return in;
             }
@@ -946,22 +975,25 @@ public class ReaderActivity extends Activity {
     void tocSheet(final int tab) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
+        // Contents / Bookmarks / Highlights as one segmented switch
         LinearLayout tabs = new LinearLayout(this);
-        tabs.setPadding(Ui.dp(20), Ui.dp(2), Ui.dp(20), Ui.dp(12));
-        String[] names = {"Contents", "Bookmarks" + (book.bookmarks.isEmpty() ? "" : "  " + book.bookmarks.size()),
-                "Highlights" + (book.highlights.isEmpty() ? "" : "  " + book.highlights.size())};
+        tabs.setBackground(Ui.glass(999, 0x0FFFFFFF, 0x2EFFFFFF));
+        tabs.setPadding(Ui.dp(5), Ui.dp(5), Ui.dp(5), Ui.dp(5));
+        String[] names = {"Contents", "Bookmarks" + (book.bookmarks.isEmpty() ? "" : " " + book.bookmarks.size()),
+                "Highlights" + (book.highlights.isEmpty() ? "" : " " + book.highlights.size())};
         for (int i = 0; i < 3; i++) {
             final int k = i;
-            TextView p = Ui.pill(this, names[i], tab == i);
+            TextView p = Ui.text(this, names[i], 14, Ui.TEXT2, Ui.MED);
+            p.setGravity(Gravity.CENTER);
+            p.setSingleLine(true);
+            p.setMinHeight(Ui.dp(40));
+            styleSeg(p, tab == i);
             p.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (k != tab) tocSheet(k); } });
-            LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-2, -2);
-            pl.rightMargin = Ui.dp(8);
-            tabs.addView(p, pl);
+            tabs.addView(p, new LinearLayout.LayoutParams(0, -2, 1f));
         }
-        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
-        tabScroll.setHorizontalScrollBarEnabled(false);
-        tabScroll.addView(tabs);
-        c.addView(tabScroll);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
+        tlp.setMargins(Ui.dp(16), Ui.dp(2), Ui.dp(16), Ui.dp(10));
+        c.addView(tabs, tlp);
         if (md && tab == 0 && !toc.isEmpty()) {
             tabs = new LinearLayout(this);
             tabs.setPadding(Ui.dp(14), 0, Ui.dp(20), Ui.dp(8));
@@ -999,16 +1031,15 @@ public class ReaderActivity extends Activity {
                     public long getItemId(int p) { return p; }
                     public View getView(int p, View cv, ViewGroup parent) {
                         Epub.Toc t = items.get(p);
-                        TextView tv = cv instanceof TextView ? (TextView) cv : Ui.text(ReaderActivity.this, "", 15.5f, Ui.TEXT, Ui.REG);
-                        tv.setText(t.title);
-                        tv.setMaxLines(2);
-                        tv.setEllipsize(TextUtils.TruncateAt.END);
-                        boolean on = p == current;
-                        tv.setTextColor(on ? Ui.ACCENT : t.depth == 0 ? Ui.TEXT : Ui.TEXT2);
-                        tv.setTypeface(on || t.depth == 0 ? Ui.MED : Ui.REG);
-                        tv.setPadding(Ui.dp(24 + 16 * t.depth), Ui.dp(13), Ui.dp(24), Ui.dp(13));
-                        tv.setBackground(on ? Ui.glass(0, Ui.alpha(Ui.ACCENT, 0x14), 0) : Ui.ripple(null, 0));
-                        return tv;
+                        TocRow row = cv instanceof TocRow ? (TocRow) cv : new TocRow();
+                        int state = current < 0 ? 0 : p < current ? 1 : p == current ? 2 : 0;
+                        String right = "";
+                        if (p == current && paged() && pages > 0 && !isDoc) {
+                            int left = Math.max(0, pages - page - 1);
+                            right = left == 0 ? "Last page" : left + (left == 1 ? " page left" : " pages left");
+                        } else if (!md && !deck && t.spine >= 0 && t.spine < sections.size()) right = Math.round(100f * cum[t.spine] / total) + "%";
+                        row.bind(t.title, t.depth, state, right, p == 0, p == items.size() - 1);
+                        return row;
                     }
                 });
                 lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -1078,6 +1109,71 @@ public class ReaderActivity extends Activity {
         Sheet.show(this, root, c, web);
     }
 
+    /**
+     * One entry on the contents line: a dot on a vertical line (read = filled soft mint, here = glowing mint,
+     * ahead = hollow), the title, and where it starts (or the pages left in the chapter you are in).
+     */
+    class TocRow extends LinearLayout {
+        final TextView title, right;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        int state, depth;
+        boolean first, last;
+        TocRow() {
+            super(ReaderActivity.this);
+            setWillNotDraw(false);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setMinimumHeight(Ui.dp(48));
+            setLayerType(LAYER_TYPE_SOFTWARE, null);   // the glow is a shadow layer
+            title = Ui.text(ReaderActivity.this, "", 15, Ui.TEXT, Ui.REG);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+            right = Ui.text(ReaderActivity.this, "", 13, Ui.TEXT2, Ui.REG);
+            right.setSingleLine(true);
+            right.setPadding(Ui.dp(10), 0, 0, 0);
+            addView(right);
+            setLayoutParams(new AbsListView.LayoutParams(-1, -2));
+        }
+        void bind(String t, int depth, int state, String r, boolean first, boolean last) {
+            this.state = state; this.depth = depth; this.first = first; this.last = last;
+            title.setText(t);
+            title.setTextColor(state == 2 ? Ui.TEXT : state == 1 ? Ui.TEXT2 : depth == 0 ? Ui.TEXT : Ui.TEXT2);
+            title.setTypeface(state == 2 ? Ui.SEMI : depth == 0 ? Ui.MED : Ui.REG);
+            right.setText(r);
+            right.setTextColor(state == 2 ? Ui.MINT_SOFT : Ui.TEXT2);
+            setPadding(Ui.dp(60 + 14 * Math.min(depth, 3)), Ui.dp(12), Ui.dp(24), Ui.dp(12));
+            invalidate();
+        }
+        @Override protected void onDraw(Canvas c) {
+            float x = Ui.dp(36), cy = getHeight() / 2f, w = Math.max(1, Ui.dp(2));
+            // the line: soft mint up to here, faint white after
+            p.setStyle(Paint.Style.FILL);
+            p.clearShadowLayer();
+            if (!first) { p.setColor(state == 1 || state == 2 ? Ui.alpha(Ui.MINT_SOFT, 0x99) : 0x29FFFFFF); c.drawRect(x - w / 2, 0, x + w / 2, cy, p); }
+            if (!last) { p.setColor(state == 1 ? Ui.alpha(Ui.MINT_SOFT, 0x99) : 0x29FFFFFF); c.drawRect(x - w / 2, cy, x + w / 2, getHeight(), p); }
+            float r = depth > 0 ? Ui.dp(3) : Ui.dp(4.5f);
+            if (state == 2) {
+                p.setColor(Ui.MINT);
+                p.setShadowLayer(Ui.dp(8), 0, 0, Ui.alpha(Ui.MINT, 0xCC));
+                c.drawCircle(x, cy, Ui.dp(7), p);
+                p.clearShadowLayer();
+                p.setColor(0xFF0C1230);
+                c.drawCircle(x, cy, Ui.dp(2.5f), p);
+            } else if (state == 1) {
+                p.setColor(Ui.MINT_SOFT);
+                c.drawCircle(x, cy, r, p);
+            } else {
+                p.setColor(0xFF0C1230);
+                c.drawCircle(x, cy, r, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(1, Ui.dp(1.5f)));
+                p.setColor(0x80FFFFFF);
+                c.drawCircle(x, cy, r, p);
+                p.setStyle(Paint.Style.FILL);
+            }
+        }
+    }
+
     void goTo(int sec, float f) {
         if (sec == section) web.evaluateJavascript("F.goFrac(" + f + ")", null);
         else openSection(sec, f, null);
@@ -1090,136 +1186,237 @@ public class ReaderActivity extends Activity {
         return t;
     }
 
+    /** Text & Page: round theme swatches, a − / + text size stepper, then one glass list (Font, Spacing, Margins, Layout, Page Turn, More Settings). */
     void settingsSheet() {
         final LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(4));
-        // themes
+        c.setPadding(Ui.dp(16), 0, Ui.dp(16), Ui.dp(8));
+        c.addView(themeSwatches());
+        // text size: plain − and + around the number
+        LinearLayout size = new LinearLayout(this);
+        size.setGravity(Gravity.CENTER_VERTICAL);
+        size.setBackground(Ui.glassCard(14));
+        size.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
+        final TextView sizeVal = Ui.text(this, String.valueOf(st.fontSize()), 26, Ui.TEXT, Ui.SORA);
+        sizeVal.setGravity(Gravity.CENTER);
+        sizeVal.setIncludeFontPadding(false);
+        View minus = Ui.iconButton(this, Ic.MINUS, Ui.TEXT, 0);
+        View plus = Ui.iconButton(this, Ic.PLUS, Ui.TEXT, 0);
+        minus.setContentDescription("Smaller text");
+        plus.setContentDescription("Bigger text");
+        Ui.pressable(minus);
+        Ui.pressable(plus);
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setGravity(Gravity.CENTER_HORIZONTAL);
+        mid.addView(sizeVal);
+        TextView sizeLab = Ui.text(this, "Text Size", 13, Ui.TEXT2, Ui.REG);
+        sizeLab.setGravity(Gravity.CENTER);
+        sizeLab.setPadding(0, Ui.dp(4), 0, 0);
+        mid.addView(sizeLab);
+        size.addView(minus, new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48)));
+        size.addView(mid, new LinearLayout.LayoutParams(0, -2, 1f));
+        size.addView(plus, new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48)));
+        minus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            st.put("size", Math.max(13, st.fontSize() - 1)); sizeVal.setText(String.valueOf(st.fontSize())); pushCss(); } });
+        plus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            st.put("size", Math.min(34, st.fontSize() + 1)); sizeVal.setText(String.valueOf(st.fontSize())); pushCss(); } });
+        c.addView(size, lp(16));
+        // one glass list: each row shows its value and opens its choices in place
+        LinearLayout list = Ui.glassList(this);
+        openChoice = null;
+        // font, spacing and margins don't apply to slides (they keep their own) or to the spreadsheet grid
+        if (!deck) list.addView(choiceRow("Font", FONT_NAMES, fontIdx(), new Pick() { public void pick(int i) { st.put(note ? "font_note" : "font_book", i); pushCss(); } }));
+        if (!sheet && !deck) list.addView(choiceRow("Spacing", new String[]{"Compact", "Normal", "Airy"}, lineIdx(), new Pick() { public void pick(int i) { st.put("lhi", i); pushCss(); } }));
+        if (!sheet) list.addView(choiceRow("Margins", new String[]{"Narrow", "Normal", "Wide"}, st.margin(), new Pick() { public void pick(int i) {
+            st.put("margin", i);
+            View foot = root.findViewWithTag("foot");
+            FrameLayout.LayoutParams fl = (FrameLayout.LayoutParams) foot.getLayoutParams();
+            fl.leftMargin = fl.rightMargin = Ui.dp(MARGINS[i]);
+            foot.setLayoutParams(fl);
+            pushCss();
+        } }));
+        if (!sheet && !deck) list.addView(choiceRow("Layout", new String[]{"Pages", "Scroll"}, paged() ? 0 : 1, new Pick() { public void pick(int i) {
+            st.put(note ? "paged_note" : "paged_book", i == 0); pushCss(); } }));
+        if (!sheet) list.addView(choiceRow("Page Turn", new String[]{"Slide", "Fade", "Instant"}, st.prefs.getInt("turn", 0), new Pick() { public void pick(int i) { st.put("turn", i); pushOpts(); } }));
+        list.addView(linkRow("More Settings", sheet || deck ? "Volume keys, warm tint, rotation" : "Justify, tap zones, warm tint, clock", new Runnable() { public void run() { moreSheet(); } }));
+        c.addView(list, lp(12));
+        if (sheet || deck) {
+            TextView zh = Ui.text(this, sheet ? "Pinch the grid to zoom. Tap anywhere for the menu." : "Pinch to zoom into slides.", 12, Ui.TEXT3, Ui.REG);
+            zh.setGravity(Gravity.CENTER);
+            zh.setPadding(Ui.dp(4), Ui.dp(12), Ui.dp(4), 0);
+            c.addView(zh);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, null).lightScrim();
+    }
+
+    /** The rest of the reading settings: switches and choices in glass lists. */
+    void moreSheet() {
+        final LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.addView(Sheet.title(this, "More settings"));
+        openChoice = null;
+        if (!sheet && !deck) c.addView(Sheet.toggleRow(this, "Justify", "Even edges on both sides", st.justify(), new Sheet.OnToggle() {
+            public void toggled(boolean on) { st.put("justify", on); pushCss(); } }));
+        c.addView(Sheet.toggleRow(this, sheet || deck ? "Volume keys scroll" : "Volume keys turn pages", null, st.volumeKeys(), new Sheet.OnToggle() {
+            public void toggled(boolean on) { st.put("volkeys", on); } }));
+        c.addView(Sheet.toggleRow(this, "Clock & battery in footer", null, st.prefs.getBoolean("clock", false), new Sheet.OnToggle() {
+            public void toggled(boolean on) { st.put("clock", on); updateTick(); updateFooter(); } }));
+        if (!sheet) {
+            View tz = choiceRow("Tap Zones", new String[]{"Back · Next", "All next", "Next · Back"}, st.prefs.getInt("tapmode", 0), new Pick() { public void pick(int i) { st.put("tapmode", i); pushOpts(); } });
+            tz.setTag(Sheet.ROW);
+            c.addView(tz);
+        }
+        View rot = choiceRow("Rotation", new String[]{"Auto", "Portrait", "Landscape"}, st.prefs.getInt("rotation", 0), new Pick() { public void pick(int i) { st.put("rotation", i); applyRotation(ReaderActivity.this, st); } });
+        rot.setTag(Sheet.ROW);
+        c.addView(rot);
+        TextView wl = Ui.text(this, "Warm Tint", 17, Ui.TEXT, Ui.SORA);
+        wl.setPadding(Ui.dp(22), Ui.dp(18), Ui.dp(22), Ui.dp(10));
+        c.addView(wl);
+        View warm = warmSlider();
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-1, -2);
+        wlp.setMargins(Ui.dp(16), 0, Ui.dp(16), Ui.dp(4));
+        c.addView(warm, wlp);
+        if (!sheet) {
+            TextView tapHint = Ui.text(this, "Tap zones: left edge · right edge. The middle always shows the menu.", 12, Ui.TEXT3, Ui.REG);
+            tapHint.setGravity(Gravity.CENTER);
+            tapHint.setPadding(Ui.dp(24), Ui.dp(12), Ui.dp(24), Ui.dp(4));
+            c.addView(tapHint);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(c);
+        Sheet.show(this, root, sv, null).lightScrim();
+    }
+
+    /** The choice list that is open right now (one at a time). */
+    View openChoice;
+
+    /** A list row with its current value on the right; tapping it opens a segmented switch under it. */
+    View choiceRow(String name, final String[] opts, int sel, final Pick pick) {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setMinimumHeight(Ui.dp(52));
+        TextView n = Ui.text(this, Ui.titleCase(name), 15, Ui.TEXT, Ui.SEMI);
+        head.addView(n, new LinearLayout.LayoutParams(0, -2, 1f));
+        final TextView val = Ui.text(this, opts[Math.max(0, Math.min(sel, opts.length - 1))], 14, Ui.TEXT2, Ui.REG);
+        head.addView(val);
+        final ImageView chev = new ImageView(this);
+        chev.setImageDrawable(new Ic(Ic.CHEVRON, Ui.TEXT2));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18));
+        cl.leftMargin = Ui.dp(6);
+        head.addView(chev, cl);
+        box.addView(head);
+        final View seg = segmented(opts, sel, new Pick() { public void pick(int i) { val.setText(opts[i]); pick.pick(i); } });
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        sl.bottomMargin = Ui.dp(12);
+        seg.setVisibility(View.GONE);
+        box.addView(seg, sl);
+        Ui.pressable(head);
+        head.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            boolean open = seg.getVisibility() != View.VISIBLE;
+            if (openChoice != null && openChoice != seg) {
+                openChoice.setVisibility(View.GONE);
+                Object ch = openChoice.getTag();
+                if (ch instanceof View) ((View) ch).setRotation(0);
+            }
+            seg.setVisibility(open ? View.VISIBLE : View.GONE);
+            chev.animate().rotation(open ? 90 : 0).setDuration(180).start();
+            openChoice = open ? seg : null;
+        } });
+        seg.setTag(chev);
+        return box;
+    }
+
+    /** A list row that opens another sheet. */
+    View linkRow(String name, String sub, final Runnable go) {
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setMinimumHeight(Ui.dp(60));
+        head.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(Ui.text(this, Ui.titleCase(name), 15, Ui.TEXT, Ui.SEMI));
+        TextView st2 = Ui.text(this, sub, 13, Ui.TEXT2, Ui.REG);
+        st2.setPadding(0, Ui.dp(3), 0, 0);
+        st2.setSingleLine(true);
+        st2.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(st2);
+        head.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        ImageView chev = new ImageView(this);
+        chev.setImageDrawable(new Ic(Ic.CHEVRON, Ui.TEXT2));
+        head.addView(chev, new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18)));
+        Ui.pressable(head);
+        head.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            Sheet.dismissCurrent();
+            h.postDelayed(go, 240);
+        } });
+        return head;
+    }
+
+    /** Four round page swatches ("Aa" in the page's own colours); the chosen one has an aurora ring. */
+    View themeSwatches() {
         LinearLayout themes = new LinearLayout(this);
-        final List<TextView> dots = new ArrayList<>();
+        themes.setPadding(0, Ui.dp(2), 0, 0);
+        final List<FrameLayout> rings = new ArrayList<>();
         final List<TextView> labs = new ArrayList<>();
         for (int i = 0; i < THEMES.length; i++) {
             final int k = i;
             LinearLayout sw = new LinearLayout(this);
             sw.setOrientation(LinearLayout.VERTICAL);
             sw.setGravity(Gravity.CENTER_HORIZONTAL);
+            FrameLayout ring = new FrameLayout(this);
             TextView dot = Ui.text(this, "Aa", 17, Color.parseColor(THEMES[i][1]), Typeface.create("serif", Typeface.NORMAL));
             dot.setGravity(Gravity.CENTER);
-            boolean on = st.theme() == i;
             android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+            g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
             g.setColor(Color.parseColor(THEMES[i][0]));
-            g.setCornerRadius(Ui.dp(16));
-            g.setStroke(on ? Ui.dp(2) : Math.max(1, Ui.dp(0.8f)), on ? Ui.ACCENT : 0x33FFFFFF);
+            g.setStroke(Math.max(1, Ui.dp(1)), 0x42FFFFFF);
             dot.setBackground(g);
-            sw.addView(dot, new LinearLayout.LayoutParams(-1, Ui.dp(52)));
-            TextView lab = Ui.text(this, THEME_NAMES[i], 12, on ? Ui.ACCENT : Ui.TEXT2, Ui.MED);
-            lab.setPadding(0, Ui.dp(7), 0, 0);
+            ring.addView(dot, new FrameLayout.LayoutParams(Ui.dp(52), Ui.dp(52), Gravity.CENTER));
+            sw.addView(ring, new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(64)));
+            TextView lab = Ui.text(this, THEME_NAMES[i], 13, Ui.TEXT2, Ui.MED);
+            lab.setPadding(0, Ui.dp(6), 0, 0);
             lab.setGravity(Gravity.CENTER_HORIZONTAL);
             sw.addView(lab, new LinearLayout.LayoutParams(-2, -2));
-            dots.add(dot); labs.add(lab);
+            rings.add(ring); labs.add(lab);
+            sw.setContentDescription(THEME_NAMES[i] + " page");
+            Ui.pressable(sw);
             sw.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 if (st.theme() == k) return;
                 st.put("theme", k);
-                for (int j = 0; j < dots.size(); j++) {
-                    boolean sel = j == k;
-                    android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
-                    gd.setColor(Color.parseColor(THEMES[j][0]));
-                    gd.setCornerRadius(Ui.dp(16));
-                    gd.setStroke(sel ? Ui.dp(2) : Math.max(1, Ui.dp(0.8f)), sel ? Ui.ACCENT : 0x33FFFFFF);
-                    dots.get(j).setBackground(gd);
-                    labs.get(j).setTextColor(sel ? Ui.ACCENT : Ui.TEXT2);
-                }
-                final View sv0 = v;
-                v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).withEndAction(new Runnable() { public void run() {
-                    sv0.animate().scaleX(1f).scaleY(1f).setDuration(280).setInterpolator(new android.view.animation.OvershootInterpolator(2.4f)).start();
-                } }).start();
+                paintSwatches(rings, labs);
                 applyThemeColors();
                 pushCss();
             } });
-            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, -2, 1f);
-            l.leftMargin = i == 0 ? 0 : Ui.dp(5); l.rightMargin = i == THEMES.length - 1 ? 0 : Ui.dp(5);
-            themes.addView(sw, l);
+            themes.addView(sw, new LinearLayout.LayoutParams(0, -2, 1f));
         }
-        c.addView(themes);
-        // size
-        LinearLayout size = new LinearLayout(this);
-        size.setGravity(Gravity.CENTER_VERTICAL);
-        size.setBackground(Ui.glass(18, 0, Ui.STROKE));
-        final TextView sizeVal = Ui.text(this, "", 15, Ui.TEXT, Ui.MED);
-        sizeVal.setGravity(Gravity.CENTER);
-        TextView minus = Ui.text(this, "A", 14, Ui.TEXT, Typeface.create("serif", Typeface.NORMAL));
-        TextView plus = Ui.text(this, "A", 22, Ui.TEXT, Typeface.create("serif", Typeface.NORMAL));
-        for (TextView t : new TextView[]{minus, plus}) { t.setGravity(Gravity.CENTER); t.setBackground(Ui.ripple(null, 18)); }
-        size.addView(minus, new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(48)));
-        size.addView(sizeVal, new LinearLayout.LayoutParams(0, -2, 1f));
-        size.addView(plus, new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(48)));
-        sizeVal.setText(st.fontSize() + " px");
-        minus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            st.put("size", Math.max(13, st.fontSize() - 1)); sizeVal.setText(st.fontSize() + " px"); pushCss(); } });
-        plus.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            st.put("size", Math.min(34, st.fontSize() + 1)); sizeVal.setText(st.fontSize() + " px"); pushCss(); } });
-        c.addView(size, lp(18));
-        // font, spacing and margins don't apply to slides (they keep their own) or to the spreadsheet grid
-        if (!deck) {
-            c.addView(label("Font"));
-            c.addView(segmented(FONT_NAMES, fontIdx(), new Pick() { public void pick(int i) { st.put(note ? "font_note" : "font_book", i); pushCss(); } }));
+        paintSwatches(rings, labs);
+        return themes;
+    }
+
+    void paintSwatches(List<FrameLayout> rings, List<TextView> labs) {
+        for (int j = 0; j < rings.size(); j++) {
+            boolean on = j == st.theme();
+            if (on) {
+                android.graphics.drawable.GradientDrawable r = new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, Ui.AURORA);
+                r.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                android.graphics.drawable.GradientDrawable hole = new android.graphics.drawable.GradientDrawable();
+                hole.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                hole.setColor(0xFF0C1230);
+                android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{r, hole});
+                int in = Ui.dp(3);
+                ld.setLayerInset(1, in, in, in, in);
+                rings.get(j).setBackground(ld);
+            } else rings.get(j).setBackground(null);
+            labs.get(j).setTextColor(on ? Ui.TEXT : Ui.TEXT2);
+            labs.get(j).setTypeface(on ? Ui.SEMI : Ui.MED);
         }
-        if (!sheet && !deck) {
-            c.addView(label("Spacing"));
-            c.addView(segmented(new String[]{"Compact", "Normal", "Airy"}, lineIdx(), new Pick() { public void pick(int i) { st.put("lhi", i); pushCss(); } }));
-        }
-        if (!sheet) {
-            c.addView(label("Margins"));
-            c.addView(segmented(new String[]{"Narrow", "Normal", "Wide"}, st.margin(), new Pick() { public void pick(int i) {
-                st.put("margin", i);
-                View foot = root.findViewWithTag("foot");
-                FrameLayout.LayoutParams fl = (FrameLayout.LayoutParams) foot.getLayoutParams();
-                fl.leftMargin = fl.rightMargin = Ui.dp(MARGINS[i]);
-                foot.setLayoutParams(fl);
-                pushCss();
-            } }));
-        }
-        if (!sheet && !deck) {
-            c.addView(label("Layout"));
-            c.addView(segmented(new String[]{"Pages", "Scroll"}, paged() ? 0 : 1, new Pick() { public void pick(int i) {
-                st.put(note ? "paged_note" : "paged_book", i == 0); pushCss(); } }));
-        }
-        LinearLayout toggles = new LinearLayout(this);
-        toggles.setPadding(0, Ui.dp(16), 0, 0);
-        if (!sheet && !deck) {
-            toggles.addView(toggle("Justify", st.justify(), new Pick() { public void pick(int on) { st.put("justify", on == 1); pushCss(); } }), new LinearLayout.LayoutParams(0, -2, 1f));
-            View gap = new View(this);
-            toggles.addView(gap, new LinearLayout.LayoutParams(Ui.dp(10), 1));
-        }
-        toggles.addView(toggle(sheet || deck ? "Volume keys scroll" : "Volume keys turn pages", st.volumeKeys(), new Pick() { public void pick(int on) { st.put("volkeys", on == 1); } }), new LinearLayout.LayoutParams(0, -2, 1.6f));
-        c.addView(toggles);
-        if (sheet || deck) {
-            TextView zh = Ui.text(this, sheet ? "Pinch the grid to zoom. Tap anywhere for the menu." : "Pinch to zoom into slides.", 12, Ui.TEXT3, Ui.REG);
-            zh.setPadding(Ui.dp(4), Ui.dp(10), 0, 0);
-            c.addView(zh);
-        }
-        if (!sheet) {
-            c.addView(label("Page turn"));
-            c.addView(segmented(new String[]{"Slide", "Fade", "Instant"}, st.prefs.getInt("turn", 0), new Pick() { public void pick(int i) { st.put("turn", i); pushOpts(); } }));
-            c.addView(label("Tap zones"));
-            c.addView(segmented(new String[]{"Back · Next", "All next", "Next · Back"}, st.prefs.getInt("tapmode", 0), new Pick() { public void pick(int i) { st.put("tapmode", i); pushOpts(); } }));
-            TextView tapHint = Ui.text(this, "Left edge · right edge. The middle always shows the menu.", 12, Ui.TEXT3, Ui.REG);
-            tapHint.setPadding(Ui.dp(4), Ui.dp(6), 0, 0);
-            c.addView(tapHint);
-        }
-        c.addView(label("Warm tint"));
-        c.addView(warmSlider());
-        c.addView(label("Rotation"));
-        c.addView(segmented(new String[]{"Auto", "Portrait", "Landscape"}, st.prefs.getInt("rotation", 0), new Pick() { public void pick(int i) { st.put("rotation", i); applyRotation(ReaderActivity.this, st); } }));
-        LinearLayout toggles2 = new LinearLayout(this);
-        toggles2.setPadding(0, Ui.dp(16), 0, 0);
-        toggles2.addView(toggle("Clock & battery in footer", st.prefs.getBoolean("clock", false), new Pick() { public void pick(int on) {
-            st.put("clock", on == 1); updateTick(); updateFooter(); } }), new LinearLayout.LayoutParams(-1, -2));
-        c.addView(toggles2);
-        ScrollView sv = new ScrollView(this);
-        sv.setVerticalScrollBarEnabled(false);
-        sv.addView(c);
-        Sheet.show(this, root, sv, null).lightScrim();
     }
 
     LinearLayout.LayoutParams lp(int top) {
@@ -1228,25 +1425,19 @@ public class ReaderActivity extends Activity {
         return l;
     }
 
-    TextView label(String s) {
-        TextView t = Ui.text(this, s.toUpperCase(Locale.ROOT), 11, Ui.TEXT3, Ui.MED);
-        t.setLetterSpacing(0.12f);
-        t.setPadding(Ui.dp(4), Ui.dp(18), 0, Ui.dp(8));
-        return t;
-    }
-
     interface Pick { void pick(int i); }
 
     View segmented(final String[] names, int sel, final Pick pick) {
         final LinearLayout seg = new LinearLayout(this);
-        seg.setBackground(Ui.glass(16, 0, Ui.STROKE));
-        seg.setPadding(Ui.dp(3), Ui.dp(3), Ui.dp(3), Ui.dp(3));
+        seg.setBackground(Ui.glass(999, 0x0FFFFFFF, 0x2EFFFFFF));
+        seg.setPadding(Ui.dp(5), Ui.dp(5), Ui.dp(5), Ui.dp(5));
         final TextView[] tvs = new TextView[names.length];
         for (int i = 0; i < names.length; i++) {
             final int k = i;
             TextView t = Ui.text(this, names[i], 14, Ui.TEXT2, Ui.MED);
             t.setGravity(Gravity.CENTER);
-            t.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            t.setSingleLine(true);
+            t.setMinHeight(Ui.dp(40));
             tvs[i] = t;
             t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 for (int j = 0; j < tvs.length; j++) styleSeg(tvs[j], j == k);
@@ -1259,23 +1450,10 @@ public class ReaderActivity extends Activity {
     }
 
     void styleSeg(TextView t, boolean on) {
-        t.setTextColor(on ? Ui.ACCENT : Ui.TEXT2);
-        t.setBackground(on ? Ui.glass(13, Ui.ACCENT_DIM, Ui.alpha(Ui.ACCENT, 0x44)) : Ui.ripple(null, 13));
+        t.setTextColor(on ? Ui.TEXT : Ui.TEXT2);
+        t.setBackground(on ? Ui.glass(999, 0x29FFFFFF, 0x4DFFFFFF) : null);
     }
 
-    View toggle(String name, boolean on, final Pick pick) {
-        final TextView t = Ui.pill(this, name, on);
-        t.setSingleLine(true);
-        t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setPadding(Ui.dp(12), Ui.dp(11), Ui.dp(12), Ui.dp(11));
-        final boolean[] state = {on};
-        t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            state[0] = !state[0];
-            Ui.stylePill(t, state[0]);
-            pick.pick(state[0] ? 1 : 0);
-        } });
-        return t;
-    }
 
 
     // ---------------- page options ----------------
@@ -1284,8 +1462,8 @@ public class ReaderActivity extends Activity {
     View warmSlider() {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setBackground(Ui.glass(16, 0, Ui.STROKE));
-        r.setPadding(Ui.dp(14), Ui.dp(4), Ui.dp(14), Ui.dp(4));
+        r.setBackground(Ui.glassCard(14));
+        r.setPadding(Ui.dp(16), Ui.dp(6), Ui.dp(16), Ui.dp(6));
         ImageView sun = new ImageView(this);
         sun.setImageDrawable(new Ic(Ic.SUN, 0xFFE9D29C));
         r.addView(sun, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
@@ -1881,43 +2059,42 @@ public class ReaderActivity extends Activity {
     }
 
     /** Progress scrubber: the thick aurora bar (teal, blue, violet) with a lit white knob in a violet halo. */
+    /** The place-in-book slider: an 8dp track with the aurora fill, chapter dots, and a white knob with a soft halo. */
     class Slider extends View {
         float value, drag = -1;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         Slider() {
             super(ReaderActivity.this);
-            glow.setColor(Ui.alpha(Ui.VIOLET, 0xCC));
-            glow.setMaskFilter(new BlurMaskFilter(Ui.dp(8), BlurMaskFilter.Blur.NORMAL));
-            setLayerType(LAYER_TYPE_SOFTWARE, null);
+            setLayerType(LAYER_TYPE_SOFTWARE, null);   // the knob's shadow is a shadow layer
         }
         void setValue(float v) { value = v; invalidate(); }
         float pad() { return Ui.dp(14); }
         @Override protected void onDraw(Canvas c) {
             float v = drag >= 0 ? drag : value;
-            float l = pad(), r = getWidth() - pad(), cy = getHeight() / 2f, th = Ui.dp(6);
+            float l = pad(), r = getWidth() - pad(), cy = getHeight() / 2f, th = Ui.dp(8);
             p.setShader(null);
-            p.setColor(0x1FFFFFFF);
+            p.setColor(0x24FFFFFF);
             c.drawRoundRect(l, cy - th / 2, r, cy + th / 2, th, th, p);
-            // chapter ticks
+            float x = l + (r - l) * v;
+            p.setColor(0xFFFFFFFF);   // a shader takes the paint's alpha
+            p.setShader(Ui.auroraShader(l, 0, r, 0));
+            c.drawRoundRect(l, cy - th / 2, Math.max(x, l + th), cy + th / 2, th, th, p);
+            p.setShader(null);
+            // chapter dots
             if (sections.size() > 1 && sections.size() < 80) {
-                p.setColor(0x40FFFFFF);
                 for (int i = 1; i < sections.size(); i++) {
-                    float x = l + (r - l) * cum[i] / (float) total;
-                    c.drawCircle(x, cy, Ui.dp(1.1f), p);
+                    float tx = l + (r - l) * cum[i] / (float) total;
+                    p.setColor(tx < x ? 0x6604101F : 0x52FFFFFF);
+                    c.drawCircle(tx, cy, Ui.dp(1.2f), p);
                 }
             }
-            float x = l + (r - l) * v;
-            p.setShader(Ui.auroraShader(l, 0, Math.max(x, l + th), 0));
-            p.setShadowLayer(Ui.dp(6), 0, 0, Ui.alpha(Ui.BLUE, 0x8C));
-            c.drawRoundRect(l, cy - th / 2, Math.max(x, l + th), cy + th / 2, th, th, p);
+            float k = Ui.dp(drag >= 0 ? 15 : 13);
+            p.setColor(0x2EFFFFFF);
+            c.drawCircle(x, cy, k + Ui.dp(6), p);
+            p.setColor(0xFFFFFFFF);
+            p.setShadowLayer(Ui.dp(6), 0, Ui.dp(2), 0x80000000);
+            c.drawCircle(x, cy, k, p);
             p.clearShadowLayer();
-            p.setShader(null);
-            c.drawCircle(x, cy, Ui.dp(11), glow);
-            p.setColor(Ui.alpha(Ui.VIOLET, 0x59));
-            c.drawCircle(x, cy, Ui.dp(drag >= 0 ? 13 : 11.5f), p);
-            p.setColor(0xFFF4F1FF);
-            c.drawCircle(x, cy, Ui.dp(drag >= 0 ? 10 : 8.5f), p);
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
             float v = Math.max(0, Math.min(1, (e.getX() - pad()) / (getWidth() - 2 * pad())));

@@ -6,7 +6,7 @@ import android.graphics.drawable.Drawable;
 /** Line icons drawn in code on a 24-unit grid. */
 public class Ic extends Drawable {
     public static final int BACK = 1, PLUS = 2, SEARCH = 3, TOC = 4, BOOKMARK = 5, BOOKMARK_ON = 6, TEXT = 7,
-            CLOSE = 8, MOON = 9, MORE = 10, TRASH = 11, CHECK = 12, SORT = 13, BOOK = 14, NOTE = 15, PDF = 16, UNDO = 17, FOLDER = 18, GEAR = 19, REFRESH = 20, EYE = 21, CHEVRON = 22, EDIT = 23, LAYERS = 24, STAR = 25, STAR_ON = 26, UP = 27, DOWN = 28, EYE_OFF = 29, SEARCH_DOC = 30, HIGHLIGHT = 31, SUN = 32, ROTATE = 33, CROP = 34, BACKUP = 35, LIST = 36, SPARK = 37;
+            CLOSE = 8, MOON = 9, MORE = 10, TRASH = 11, CHECK = 12, SORT = 13, BOOK = 14, NOTE = 15, PDF = 16, UNDO = 17, FOLDER = 18, GEAR = 19, REFRESH = 20, EYE = 21, CHEVRON = 22, EDIT = 23, LAYERS = 24, STAR = 25, STAR_ON = 26, UP = 27, DOWN = 28, EYE_OFF = 29, SEARCH_DOC = 30, HIGHLIGHT = 31, SUN = 32, ROTATE = 33, CROP = 34, BACKUP = 35, LIST = 36, SPARK = 37, MINUS = 38;
 
     final int type;
     final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -132,6 +132,7 @@ public class Ic extends Drawable {
                 path.close();
                 break;
             case UP: path.moveTo(6, 15); path.lineTo(12, 9); path.lineTo(18, 15); break;
+            case MINUS: path.moveTo(5, 12); path.lineTo(19, 12); break;
             case DOWN: path.moveTo(6, 9); path.lineTo(12, 15); path.lineTo(18, 9); break;
             case EYE_OFF:
                 path.moveTo(2.5f, 12); path.cubicTo(5, 7, 8.5f, 5.5f, 12, 5.5f); path.cubicTo(15.5f, 5.5f, 19, 7, 21.5f, 12);

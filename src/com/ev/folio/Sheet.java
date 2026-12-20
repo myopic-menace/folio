@@ -11,7 +11,7 @@ import android.widget.*;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
-/** Glass bottom sheet: slides up, frosts what's behind it, contents cascade in, swipe down to close. */
+/** Moonglass bottom sheet: slides up over a dimmed, blurred screen, contents rise in one after another, swipe down to close. */
 public class Sheet {
     final Activity act;
     final FrameLayout host;
@@ -22,8 +22,10 @@ public class Sheet {
     Runnable onDismiss;
     Object backCb;
     boolean closing;
-    int scrimColor = 0x66000000;
+    int scrimColor = 0x8002040E;
     static Sheet current;
+    /** The next sheet replaces the current one in place (no slide), as when a sheet switches tabs. */
+    static boolean nextInPlace;
 
     public static Sheet show(Activity a, FrameLayout host, View content, View blurTarget) {
         if (current != null) current.dismissNow();
@@ -45,18 +47,10 @@ public class Sheet {
         scrim.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismiss(); } });
         panel = new DragPanel();
         panel.setOrientation(LinearLayout.VERTICAL);
-        // Skyglass sheet glass: a brighter sheen over deep navy at 72% on the blurred screen (solid where nothing is blurred, so no page text shows through)
-        int ga = Build.VERSION.SDK_INT >= 31 && blurTarget != null ? Ui.GLASS_A : 0xFF;
-        float pr = Ui.dp(28);
-        float[] radii = {pr, pr, pr, pr, 0, 0, 0, 0};
-        android.graphics.drawable.GradientDrawable base = new android.graphics.drawable.GradientDrawable();
-        base.setColor(Ui.alpha(0xFF0C1230, ga));
-        base.setCornerRadii(radii);
-        android.graphics.drawable.GradientDrawable sheen = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{0x2EFFFFFF, 0x0FFFFFFF, 0x0FFFFFFF});
-        sheen.setCornerRadii(radii);
-        sheen.setStroke(Math.max(1, Ui.dp(1)), Ui.STROKE);
-        panel.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{base, sheen}));
+        // Moonglass sheet glass: 34dp top corners, the panel at 85% on the blurred screen (solid where nothing is
+        // blurred, so no page text shows through), the brighter sheet sheen, the 21% edge
+        boolean blurred = Build.VERSION.SDK_INT >= 31 && blurTarget != null;
+        panel.setBackground(new Glass(Glass.SHEET, Ui.R_SHEET).solid(!blurred));
         panel.setClickable(true);
         int navBottom = 0;
         WindowInsets wi = host.getRootWindowInsets();
@@ -92,13 +86,17 @@ public class Sheet {
             }
         });
         scrim.requestApplyInsets();
-        scrim.setAlpha(0);
-        scrim.animate().alpha(1).setDuration(220).start();
-        panel.setTranslationY(h + Ui.dp(24));
-        panel.animate().translationY(0).setDuration(420).setInterpolator(Ui.easeOut()).start();
+        boolean inPlace = nextInPlace;
+        nextInPlace = false;
+        if (!inPlace) {
+            scrim.setAlpha(0);
+            scrim.animate().alpha(1).setDuration(300).start();
+            panel.setTranslationY(h * 1.05f + Ui.dp(24));
+            panel.animate().translationY(0).setDuration(Ui.SLIDE + 50).setInterpolator(Ui.floaty()).start();
+        }
         cascade(content);
         if (blurTarget != null && Build.VERSION.SDK_INT >= 31)
-            blurTarget.setRenderEffect(RenderEffect.createBlurEffect(Ui.dp(24), Ui.dp(24), Shader.TileMode.CLAMP));
+            blurTarget.setRenderEffect(RenderEffect.createBlurEffect(Ui.dp(38), Ui.dp(38), Shader.TileMode.CLAMP));
         if (Build.VERSION.SDK_INT >= 33) {
             OnBackInvokedCallback cb = new OnBackInvokedCallback() { public void onBackInvoked() { dismiss(); } };
             backCb = cb;
@@ -138,7 +136,7 @@ public class Sheet {
         }
     }
 
-    /** Rows fade and rise in one after another. */
+    /** New content rises in: 34dp over 1.1s, one block after another (0.06s apart). */
     static void cascade(View content) {
         View v = content;
         if (v instanceof ScrollView && ((ScrollView) v).getChildCount() > 0) v = ((ScrollView) v).getChildAt(0);
@@ -148,22 +146,20 @@ public class Sheet {
         for (int i = 0; i < n; i++) {
             View c = ll.getChildAt(i);
             if (c instanceof AbsListView) continue;
-            c.setAlpha(0f);
-            c.setTranslationY(Ui.dp(14));
-            c.animate().alpha(1f).translationY(0).setStartDelay(70 + i * 28L).setDuration(340).setInterpolator(Ui.easeOut()).start();
+            Ui.rise(c, i);
         }
     }
 
     public Sheet onDismiss(Runnable r) { onDismiss = r; return this; }
 
-    public Sheet lightScrim() { scrimColor = 0x14000000; scrim.setBackgroundColor(scrimColor); return this; }
+    public Sheet lightScrim() { scrimColor = 0x1402040E; scrim.setBackgroundColor(scrimColor); return this; }
 
     public void dismiss() {
         if (closing) return;
         closing = true;
         unregister();
-        scrim.animate().alpha(0).setDuration(220).start();
-        panel.animate().translationY(panel.getHeight() + Ui.dp(40)).setDuration(240).setInterpolator(Ui.easeIn())
+        scrim.animate().alpha(0).setDuration(300).start();
+        panel.animate().translationY(panel.getHeight() * 1.05f + Ui.dp(40)).setDuration(Ui.SLIDE / 2 + 100).setInterpolator(Ui.floaty())
                 .withEndAction(new Runnable() { public void run() { finish(); } }).start();
     }
 
@@ -244,7 +240,7 @@ public class Sheet {
                         float v = vt.getYVelocity();
                         if (getTranslationY() > getHeight() * 0.25f || v > Ui.dp(900)) dismiss();
                         else {
-                            animate().translationY(0).setDuration(320).setInterpolator(new OvershootInterpolator(1.1f)).start();
+                            animate().translationY(0).setDuration(Ui.SLIDE / 2).setInterpolator(Ui.floaty()).start();
                             scrim.animate().alpha(1).setDuration(200).start();
                         }
                     }
@@ -270,7 +266,7 @@ public class Sheet {
 
     public interface OnToggle { void toggled(boolean on); }
 
-    /** A row with a label and a Skyglass switch. */
+    /** A row with a label and a Moonglass switch. */
     public static View toggleRow(Activity a, String label, String sub, boolean value, final OnToggle cb) {
         LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -293,6 +289,7 @@ public class Sheet {
         r.addView(sw, new LinearLayout.LayoutParams(Ui.dp(56), Ui.dp(32)));
         r.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             sw.set(!sw.on);
+            if (sw.on) Fx.spark(sw);
             cb.toggled(sw.on);
         } });
         r.setTag(ROW);
@@ -300,7 +297,7 @@ public class Sheet {
         return r;
     }
 
-    /** Skyglass switch: 56 by 32, faint glass with a 30% edge when off, aurora when on, a white knob that springs across. */
+    /** Moonglass switch: 56 by 32, 10% white with a 30% edge when off, the palette when on, a white knob that floats across in 0.38s. */
     static class Switch extends View {
         boolean on;
         float pos;
@@ -310,7 +307,7 @@ public class Sheet {
             on = v;
             android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(pos, v ? 1 : 0);
             va.setDuration(380);
-            va.setInterpolator(new android.view.animation.PathInterpolator(0.3f, 1.5f, 0.5f, 1f));
+            va.setInterpolator(Ui.floaty());
             va.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
                 public void onAnimationUpdate(android.animation.ValueAnimator an) { pos = (Float) an.getAnimatedValue(); invalidate(); }
             });
@@ -339,7 +336,9 @@ public class Sheet {
                 p.setStyle(android.graphics.Paint.Style.FILL);
             }
             float knobR = Ui.dp(12);
-            float x = Ui.dp(3) + knobR + (w - 2 * Ui.dp(3) - 2 * knobR) * pos;
+            float x = Ui.dp(4) + knobR + (w - 2 * Ui.dp(4) - 2 * knobR) * pos;
+            p.setColor(0x4D000000);
+            c.drawCircle(x, r + Ui.dp(1), knobR + Ui.dp(0.5f), p);
             p.setColor(0xFFFFFFFF);
             c.drawCircle(x, r, knobR, p);
         }
@@ -352,7 +351,7 @@ public class Sheet {
         return t;
     }
 
-    /** A section heading inside a sheet: Sora 17, white, Title Case. */
+    /** A section heading inside a sheet: 17, white, Title Case. */
     public static TextView label(Activity a, String s) {
         TextView t = Ui.heading(a, Ui.titleCase(s), 17);
         t.setPadding(Ui.dp(22), Ui.dp(18), Ui.dp(22), Ui.dp(4));
@@ -371,7 +370,7 @@ public class Sheet {
         r.setPadding(Ui.dp(22), Ui.dp(7), Ui.dp(22), Ui.dp(7));
         if (icon != 0) {
             FrameLayout tile = new FrameLayout(a);
-            tile.setBackground(Ui.glass(12, 0x14FFFFFF, 0x24FFFFFF));
+            tile.setBackground(Ui.glass(999, 0x14FFFFFF, 0x24FFFFFF));
             ImageView iv = new ImageView(a);
             iv.setImageDrawable(new Ic(icon, color == Ui.TEXT ? Ui.TEXT : color));
             tile.addView(iv, new FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20), Gravity.CENTER));

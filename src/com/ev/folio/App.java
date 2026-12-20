@@ -10,6 +10,17 @@ public class App extends Application {
     @Override public void onCreate() {
         super.onCreate();
         try { Store.get(this).applyCoverFit(); } catch (Throwable ignored) {}
+        // Moonglass effects run only while one of Folio's screens is in front
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            int resumed;
+            public void onActivityResumed(android.app.Activity a) { resumed++; Fx.setResumed(true); }
+            public void onActivityPaused(android.app.Activity a) { resumed = Math.max(0, resumed - 1); if (resumed == 0) Fx.setResumed(false); }
+            public void onActivityCreated(android.app.Activity a, android.os.Bundle b) {}
+            public void onActivityStarted(android.app.Activity a) {}
+            public void onActivityStopped(android.app.Activity a) {}
+            public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle b) {}
+            public void onActivityDestroyed(android.app.Activity a) {}
+        });
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             public void uncaughtException(Thread t, Throwable e) {

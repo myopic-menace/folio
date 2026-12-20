@@ -12,7 +12,7 @@ Rules that apply to every app in this project.
 ## Look and feel
 - Default palette: Noctilucent Zen (`noctilucent-zen-palette`), glassy: translucent surfaces, soft light borders, teal-to-plum gradient top to bottom.
 - Exceptions are named per app (Nona uses Aurora Alloy).
-- Bundled fonts are fine (Ev, Dec 15 2026). Skyglass (2.7) bundles Sora and Inter (OFL) as variable fonts in `assets/fonts`.
+- Bundled fonts are fine (Ev, Dec 15 2026). Moonglass (2.8) bundles Bai Jamjuree 400/500/600 (OFL) in `assets/fonts`; Skyglass's Sora and Inter are gone.
 - No auto-generated matching wallpapers or time-of-day color shifts (Prism).
 
 ## Working style

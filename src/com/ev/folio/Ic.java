@@ -28,7 +28,7 @@ public class Ic extends Drawable {
         c.save();
         c.translate(b.left + (b.width() - 24 * s) / 2, b.top + (b.height() - 24 * s) / 2);
         c.scale(s, s);
-        p.setStrokeWidth(1.8f);
+        p.setStrokeWidth(1.75f);
         p.setStyle(Paint.Style.STROKE);
         path.reset();
         switch (type) {

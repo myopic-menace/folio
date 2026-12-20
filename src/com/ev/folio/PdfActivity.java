@@ -47,7 +47,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         root.addView(pdf, new FrameLayout.LayoutParams(-1, -1));
 
         pill = Ui.text(this, "", 13, Ui.TEXT, Ui.MED);
-        pill.setBackground(Ui.frost(16));
+        pill.setBackground(Ui.frost(999));
         pill.setPadding(Ui.dp(14), Ui.dp(7), Ui.dp(14), Ui.dp(7));
         pill.setAlpha(0);
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -85,7 +85,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         LinearLayout dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.VERTICAL);
-        dock.setBackground(Ui.frost(34));
+        dock.setBackground(Ui.frost(Ui.R_NAV));
         dock.setElevation(Ui.dp(12));
         dock.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(6));
         barPage = Ui.text(this, "", 14.5f, Ui.TEXT, Ui.SEMI);
@@ -213,11 +213,11 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         v.setVisibility(View.VISIBLE);
         v.setAlpha(0);
         v.setTranslationY(dir * Ui.dp(24));
-        v.animate().alpha(1).translationY(0).setDuration(300).setInterpolator(Ui.easeOut()).withEndAction(null).start();
+        v.animate().alpha(1).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).withEndAction(null).start();
     }
 
     void conceal(final View v, int dir) {
-        v.animate().alpha(0).translationY(dir * Ui.dp(24)).setDuration(200).setInterpolator(Ui.easeIn())
+        v.animate().alpha(0).translationY(dir * Ui.dp(24)).setDuration(Ui.SLIDE / 2 + 100).setInterpolator(Ui.floaty())
                 .withEndAction(new Runnable() { public void run() { v.setVisibility(View.INVISIBLE); } }).start();
     }
 

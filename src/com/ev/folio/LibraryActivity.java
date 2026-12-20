@@ -175,6 +175,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
     void applyListPadding() {
         int bottomSpace = selecting ? Ui.dp(84) : searching ? Ui.dp(72) : (pillBook != null ? Ui.dp(80) : 0);
+        if (optRun != null && optRun.card != null) bottomSpace += Ui.dp(116);     // room to scroll the last row above the Optimize card
         list.setPadding(Ui.dp(18) + insetLeft, insetTop + Ui.dp(14), Ui.dp(18) + insetRight, insetBottom + Ui.dp(28) + bottomSpace);
     }
 
@@ -2662,6 +2663,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             lp.leftMargin = lp.rightMargin = Ui.dp(16);
             lp.bottomMargin = insetBottom + Ui.dp(16) + (pillBook != null ? Ui.dp(76) : 0);
             root.addView(card, lp);
+            applyListPadding();
             card.setAlpha(0f);
             card.setTranslationY(Ui.dp(24));
             card.animate().alpha(1f).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
@@ -2672,6 +2674,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             final View c = card;
             card = null;
             if (c == null) return;
+            applyListPadding();
             c.animate().alpha(0f).translationY(Ui.dp(16)).setDuration(200).withEndAction(new Runnable() {
                 public void run() { root.removeView(c); } }).start();
         }
@@ -2711,7 +2714,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         c.setOrientation(LinearLayout.VERTICAL);
         c.addView(Sheet.title(this, "Optimize report"));
         if (left > 0) {
-            TextView sn = Ui.text(this, "Stopped early. " + left + (left == 1 ? " book wasn't" : " books weren't") + " looked at and stay as they were.", 13, Ui.TEXT2, Ui.REG);
+            TextView sn = Ui.text(this, "Stopped early. " + left + (left == 1 ? " book wasn't" : " books weren't") + " optimized and stay as they were.", 13, Ui.TEXT2, Ui.REG);
             sn.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
             c.addView(sn);
         }

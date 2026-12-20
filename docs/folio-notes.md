@@ -19,6 +19,10 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 2.5: Northlight, the finished Aurora look: blue surfaces (Ui BG/CARD/PANEL, backdrop base #243149/#171F38/#0E1427), sheets as blue glass at 65% (`Ui.GLASS_A`) over a 24dp blur, soft teal accent #8DE3D4 (`Ui.SOFT_TEAL`); the thick aurora keeps #5EE9D4.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 2.7.1 — search above the keyboard
+
+- Ev (Dec 20 2026): when the keyboard opened, the search bar shot to the very top of the screen. The search box used to be a row inside the library ListView header; it is now a floating frosted bar outside the list (`showSearchBar`/`placeSearchBar`), 12dp above the keyboard or the navigation bar, moved during the keyboard slide by a `WindowInsetsAnimation.Callback` on `root` (translation from `barInset` to the live IME inset). The list gets 72dp extra bottom padding while searching. The jump could not be reproduced on the JVM, so the fix takes the box out of the list instead of patching list scrolling.
+
 ## 2.7 — Skyglass (Ev's picks from the mock-up board, Dec 20 2026)
 
 - Ev's picks: Library A (hero card), Book sheet A (hero sheet), Reader B (dock), Text & Page C (quick), Contents B (line), Optimize C (scoreboard), Settings A (grouped lists); aurora headline, glowing hero ring, aurora-filled main button, progress as a bar under covers, Night page in the sky colour (#070B1A). He asked for plain − and + on the text size (no "A") and found "Needs attention" unclear (now "Can't optimize").

@@ -139,8 +139,8 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
                 android.graphics.Insets sys = in.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                topBar.setPadding(Ui.dp(12) + sys.left, sys.top + Ui.dp(10), Ui.dp(12) + sys.right, Ui.dp(6));
-                bottomBar.setPadding(Ui.dp(12) + sys.left, 0, Ui.dp(12) + sys.right, sys.bottom + Ui.dp(14));
+                topBar.setPadding(Ui.dp(20) + sys.left, sys.top + Ui.dp(10), Ui.dp(20) + sys.right, Ui.dp(6));
+                bottomBar.setPadding(Ui.dp(20) + sys.left, 0, Ui.dp(20) + sys.right, sys.bottom + Ui.dp(14));
                 pdf.setPads(sys.top + Ui.dp(6), sys.bottom + Ui.dp(24));
                 return in;
             }

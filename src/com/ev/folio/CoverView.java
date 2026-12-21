@@ -242,7 +242,7 @@ public class CoverView extends View {
             float ph = Math.max(Ui.dp(4), 4);
             paint.setColor(0x99000000);
             c.drawRect(0, h - ph, w, h, paint);
-            // the aurora (teal, blue, violet) on progress, like every progress bar in the Aurora look
+            // the accent gradient on progress, like every progress bar
             float pw = w * (book.finished ? 1f : book.progress);
             paint.setColor(0xFFFFFFFF);   // a shader takes the paint's alpha
             paint.setShader(Ui.auroraShader(0, 0, Math.max(pw, 1), 0));
@@ -278,9 +278,9 @@ public class CoverView extends View {
         tp.setLetterSpacing(0f);
     }
 
-    /** The Moonglass checkbox on a cover: 9dp corners, a 55% white edge; checked = the palette (diagonal) with an ink tick. */
+    /** The Duskfall checkbox on a cover: 26dp, 7dp corners, a 1.5dp 50% white edge; checked = the gradient (diagonal) with an ink tick. */
     void drawCheck(Canvas c, int w) {
-        float r = Ui.dp(12), cx = w - Ui.dp(8) - r, cy = Ui.dp(8) + r, k = Ui.dp(9);
+        float r = Ui.dp(13), cx = w - Ui.dp(8) - r, cy = Ui.dp(8) + r, k = Ui.dp(Ui.R_CHECK);
         RectF box = new RectF(cx - r, cy - r, cx + r, cy + r);
         paint.setStyle(Paint.Style.FILL);
         if (selected) {
@@ -297,7 +297,7 @@ public class CoverView extends View {
             Paint st = new Paint(Paint.ANTI_ALIAS_FLAG);
             st.setStyle(Paint.Style.STROKE);
             st.setStrokeWidth(Ui.dp(1.5f));
-            st.setColor(0x8CFFFFFF);
+            st.setColor(0x80FFFFFF);
             box.inset(Ui.dp(0.75f), Ui.dp(0.75f));
             c.drawRoundRect(box, k, k, st);
             return;

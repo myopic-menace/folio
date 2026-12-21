@@ -11,7 +11,13 @@ import android.widget.*;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
-/** Moonglass bottom sheet: slides up over a dimmed, blurred screen, contents rise in one after another, swipe down to close. */
+/**
+ * Duskfall overlays. A sheet is anchored full width at the bottom with 22dp top corners and a handle, for quick
+ * actions, editing, settings and long forms (they scroll above the keyboard); drag the handle or the top of the sheet
+ * down, tap outside or press Back to close it. A dialog is centred, for confirmations, consequential decisions and
+ * destructive actions, with Cancel always visible and the choice spelled out. Both dim the screen behind them
+ * (#00030B at 40%) and blur it 5dp, and rise into place over 480ms (in place when motion is off). No X buttons.
+ */
 public class Sheet {
     final Activity act;
     final FrameLayout host;
@@ -19,18 +25,127 @@ public class Sheet {
     final DragPanel panel;
     final View content;
     final View blurTarget;
+    final boolean centered;
+    final View opener;
     Runnable onDismiss;
     Object backCb;
     boolean closing;
-    int scrimColor = 0x8002040E;
+    int scrimColor = 0x6600030B;
     static Sheet current;
     /** The next sheet replaces the current one in place (no slide), as when a sheet switches tabs. */
     static boolean nextInPlace;
+    /** The next overlay is a centred dialog. */
+    static boolean nextCentered;
 
     public static Sheet show(Activity a, FrameLayout host, View content, View blurTarget) {
-        if (current != null) current.dismissNow();
-        Sheet s = new Sheet(a, host, content, blurTarget);
+        boolean c = nextCentered;
+        nextCentered = false;
+        // a dialog asked from inside an open sheet sits on top of it; anything else replaces what is open
+        Sheet under = null;
+        if (current != null) {
+            if (c && !current.centered && !current.closing) under = current;
+            else current.dismissNow();
+        }
+        Sheet s = new Sheet(a, host, content, blurTarget, c);
+        s.under = under;
         current = s;
+        return s;
+    }
+
+    /** The sheet under this dialog, if it was opened from one. */
+    Sheet under;
+    /** Says whether the sheet holds unsaved work; set by {@link #guard}. */
+    java.util.function.BooleanSupplier dirty;
+
+    /**
+     * Never silently discards unsaved work: while the fields in the sheet differ from how they opened (or the given
+     * check says so), tapping outside, Back or dragging it down asks "Discard changes?" first. Cancel and Save stay
+     * explicit. Call after show().
+     */
+    public Sheet guard(final java.util.function.BooleanSupplier extra) {
+        final java.util.Map<EditText, String> was = new java.util.HashMap<>();
+        snapshot(content, was);
+        dirty = new java.util.function.BooleanSupplier() { public boolean getAsBoolean() {
+            if (extra != null && extra.getAsBoolean()) return true;
+            return changed(content, was);
+        } };
+        return this;
+    }
+
+    static void snapshot(View v, java.util.Map<EditText, String> was) {
+        if (v instanceof EditText) was.put((EditText) v, ((EditText) v).getText().toString());
+        else if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) snapshot(((ViewGroup) v).getChildAt(i), was);
+    }
+
+    static boolean changed(View v, java.util.Map<EditText, String> was) {
+        if (v instanceof EditText) {
+            String now = ((EditText) v).getText().toString(), then = was.get(v);
+            return then == null ? !now.trim().isEmpty() : !then.equals(now);
+        }
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) if (changed(((ViewGroup) v).getChildAt(i), was)) return true;
+        return false;
+    }
+
+    /** Tap outside, Back or a drag asked to close: closes, unless that would lose unsaved work (then it asks). */
+    void requestClose() {
+        if (closing) return;
+        if (dirty != null && dirty.getAsBoolean()) {
+            if (panel.getTranslationY() != 0) panel.animate().translationY(0).setDuration(Ui.SLIDE / 2).setInterpolator(Ui.floaty()).start();
+            scrim.setAlpha(1f);
+            final Sheet self = this;
+            confirm(act, host, null, "Discard changes?", "What you typed here hasn't been saved.", "Discard", true,
+                    new Runnable() { public void run() { self.dirty = null; self.dismiss(); } }, "Keep editing", null);
+            return;
+        }
+        dismiss();
+    }
+
+    /** A centred dialog holding the given content (see {@link #confirm}). */
+    public static Sheet dialog(Activity a, FrameLayout host, View content, View blurTarget) {
+        nextCentered = true;
+        return show(a, host, content, blurTarget);
+    }
+
+    /**
+     * A centred confirmation: the question as a heading, the explanation, then Cancel as quiet text and the action
+     * spelled out. A destructive action is a rose outlined button; any other is the gradient main action.
+     */
+    public static Sheet confirm(Activity a, FrameLayout host, View blurTarget, String question, CharSequence message,
+                                String action, boolean destructive, final Runnable onAction, String cancel, final Runnable onCancel) {
+        LinearLayout c = new LinearLayout(a);
+        c.setOrientation(LinearLayout.VERTICAL);
+        TextView t = Ui.h2(a, question, 16);
+        t.setLineSpacing(Ui.dp(3), 1f);
+        c.addView(t);
+        if (message != null) {
+            TextView m = Ui.text(a, message, 15, Ui.TEXT2, Ui.REG);
+            m.setLineSpacing(Ui.dp(4), 1f);
+            LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
+            ml.topMargin = Ui.dp(14);
+            if (message.length() > 360) {
+                ScrollView sv = new ScrollView(a);
+                sv.setVerticalScrollBarEnabled(false);
+                sv.addView(m);
+                ml.height = 0; ml.weight = 1f;
+                c.addView(sv, ml);
+            } else c.addView(m, ml);
+        }
+        LinearLayout row = new LinearLayout(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        final TextView no = Ui.quiet(a, cancel == null ? "Cancel" : cancel);
+        no.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
+        no.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismissCurrent(); if (onCancel != null) onCancel.run(); } });
+        row.addView(no, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView yes = destructive ? Ui.outline(a, action, Ui.LOW) : Ui.primary(a, action);
+        yes.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismissCurrent(); onAction.run(); } });
+        LinearLayout.LayoutParams yl = new LinearLayout.LayoutParams(0, -2, 1f);
+        yl.leftMargin = Ui.dp(12);
+        row.addView(yes, yl);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+        rl.topMargin = Ui.dp(24);
+        c.addView(row, rl);
+        Sheet s = dialog(a, host, c, blurTarget);
+        yes.post(new Runnable() { public void run() { no.requestFocus(); } });
         return s;
     }
 
@@ -40,34 +155,48 @@ public class Sheet {
         return true;
     }
 
-    Sheet(Activity a, FrameLayout host, View content, View blurTarget) {
-        act = a; this.host = host; this.blurTarget = blurTarget; this.content = content;
+    Sheet(Activity a, FrameLayout host, View content, View blurTarget, boolean centered) {
+        act = a; this.host = host; this.blurTarget = blurTarget; this.content = content; this.centered = centered;
+        View f = a.getCurrentFocus();
+        opener = f;
         scrim = new FrameLayout(a);
         scrim.setBackgroundColor(scrimColor);
-        scrim.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismiss(); } });
+        scrim.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { requestClose(); } });
+        scrim.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         panel = new DragPanel();
         panel.setOrientation(LinearLayout.VERTICAL);
-        // Moonglass sheet glass: 34dp top corners, the panel at 85% on the blurred screen (solid where nothing is
-        // blurred, so no page text shows through), the brighter sheet sheen, the 21% edge
-        boolean blurred = Build.VERSION.SDK_INT >= 31 && blurTarget != null;
-        panel.setBackground(new Glass(Glass.SHEET, Ui.R_SHEET).solid(!blurred));
         panel.setClickable(true);
+        panel.setFocusable(false);
         int navBottom = 0;
         WindowInsets wi = host.getRootWindowInsets();
         if (wi != null) navBottom = wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
-        panel.setPadding(0, Ui.dp(10), 0, navBottom + Ui.dp(12));
-        View handle = new View(a);
-        handle.setBackground(Ui.glass(3, 0x66FFFFFF, 0));
-        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(5));
-        hl.gravity = Gravity.CENTER_HORIZONTAL;
-        hl.bottomMargin = Ui.dp(10);
-        panel.addView(handle, hl);
-        group(content);
-        panel.addView(content, new LinearLayout.LayoutParams(-1, -2));
-        int maxH = (int) (host.getHeight() * 0.85f);
-        FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        int maxH;
+        FrameLayout.LayoutParams pl;
+        if (centered) {
+            panel.setBackground(new Glass(Glass.DIALOG, Ui.R_CARD).solid(true));
+            int pad = Ui.dp(26);
+            panel.setPadding(pad, pad, pad, Ui.dp(20));
+            panel.addView(content, new LinearLayout.LayoutParams(-1, -2));
+            int w = Math.min(Math.round(host.getWidth() * 0.9f), Ui.dp(410));
+            pl = new FrameLayout.LayoutParams(w > 0 ? w : -1, -2, Gravity.CENTER);
+            maxH = (int) (host.getHeight() * 0.85f);
+        } else {
+            boolean blurred = Build.VERSION.SDK_INT >= 31 && blurTarget != null;
+            panel.setBackground(new Glass(Glass.SHEET, Ui.R_SHEET).solid(!blurred));
+            panel.setPadding(0, Ui.dp(12), 0, navBottom + Ui.dp(14));
+            View handle = new View(a);
+            handle.setBackground(Ui.glass(3, 0x59FFFFFF, 0));
+            LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(5));
+            hl.gravity = Gravity.CENTER_HORIZONTAL;
+            hl.bottomMargin = Ui.dp(12);
+            panel.addView(handle, hl);
+            group(content);
+            panel.addView(content, new LinearLayout.LayoutParams(-1, -2));
+            pl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+            maxH = (int) (host.getHeight() * 0.85f);
+        }
         scrim.addView(panel, pl);
-        panel.measure(View.MeasureSpec.makeMeasureSpec(host.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        panel.measure(View.MeasureSpec.makeMeasureSpec(pl.width > 0 ? pl.width : host.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         int h = panel.getMeasuredHeight();
         if (h > maxH && maxH > 0) {
             pl.height = maxH;
@@ -75,7 +204,7 @@ public class Sheet {
             h = maxH;
         }
         host.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
-        // above everything else on screen (resume pill, undo bar), whatever their shadows
+        // above everything else on screen (resume card, undo bar), whatever their shadows
         scrim.setElevation(Ui.dp(40));
         final int nav = navBottom;
         scrim.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
@@ -86,32 +215,46 @@ public class Sheet {
             }
         });
         scrim.requestApplyInsets();
+        // the screen underneath is out of reach while the overlay is up
+        setInert(true);
         boolean inPlace = nextInPlace;
         nextInPlace = false;
-        if (!inPlace) {
+        if (!inPlace && Fx.motion()) {
             scrim.setAlpha(0);
-            scrim.animate().alpha(1).setDuration(300).start();
-            panel.setTranslationY(h * 1.05f + Ui.dp(24));
-            panel.animate().translationY(0).setDuration(Ui.SLIDE + 50).setInterpolator(Ui.floaty()).start();
+            scrim.animate().alpha(1).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
+            if (centered) {
+                panel.setAlpha(0f);
+                panel.setTranslationY(Ui.dp(Ui.RISE_DP));
+                panel.animate().alpha(1f).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
+            } else {
+                panel.setTranslationY(h + Ui.dp(24));
+                panel.animate().translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
+            }
         }
-        cascade(content);
-        // the screen underneath holds still while the sheet is up (no shimmer or glare to blur again every frame);
-        // the sheet's own glass glares once as it arrives
-        if (blurTarget != null) Fx.freeze(blurTarget);
-        Fx.glareOnce();
+        if (!centered) cascade(content);
         if (blurTarget != null && Build.VERSION.SDK_INT >= 31)
-            blurTarget.setRenderEffect(RenderEffect.createBlurEffect(Ui.dp(38), Ui.dp(38), Shader.TileMode.CLAMP));
+            blurTarget.setRenderEffect(RenderEffect.createBlurEffect(Ui.dp(5), Ui.dp(5), Shader.TileMode.CLAMP));
         if (Build.VERSION.SDK_INT >= 33) {
-            OnBackInvokedCallback cb = new OnBackInvokedCallback() { public void onBackInvoked() { dismiss(); } };
+            OnBackInvokedCallback cb = new OnBackInvokedCallback() { public void onBackInvoked() { requestClose(); } };
             backCb = cb;
             act.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb);
         }
     }
 
-    /** Tag that marks a list row, so a run of rows is gathered into one glass list. */
+    /** Hides the screen under the overlay from touch-exploration and keyboard focus (the scrim already takes touches). */
+    void setInert(boolean on) {
+        for (int i = 0; i < host.getChildCount(); i++) {
+            View v = host.getChildAt(i);
+            if (v == scrim) continue;
+            v.setImportantForAccessibility(on ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            if (v instanceof ViewGroup) ((ViewGroup) v).setDescendantFocusability(on ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        }
+    }
+
+    /** Tag that marks a list row, so a run of rows is gathered into one raised list. */
     static final String ROW = "skrow";
 
-    /** Gathers each run of rows (Sheet.row, toggleRow) in the sheet into one glass list card with hairlines. */
+    /** Gathers each run of rows (Sheet.row, toggleRow) in the sheet into one raised list card with hairlines. */
     static void group(View content) {
         View v = content;
         if (v instanceof ScrollView && ((ScrollView) v).getChildCount() > 0) v = ((ScrollView) v).getChildAt(0);
@@ -133,14 +276,14 @@ public class Sheet {
                 card.addView(r, new LinearLayout.LayoutParams(-1, -2));
             }
             LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
-            int side = ll.getPaddingLeft() > Ui.dp(8) ? 0 : Ui.dp(16);
-            cl.setMargins(side, Ui.dp(6), side, Ui.dp(8));
+            int side = ll.getPaddingLeft() > Ui.dp(8) ? 0 : Ui.dp(20);
+            cl.setMargins(side, Ui.dp(8), side, Ui.dp(10));
             ll.addView(card, at, cl);
             i = at + 1;
         }
     }
 
-    /** New content rises in: 34dp over 1.1s, one block after another (0.06s apart). */
+    /** New content rises in: 24dp over 900ms, one block after another (65ms apart, at most five steps). */
     static void cascade(View content) {
         View v = content;
         if (v instanceof ScrollView && ((ScrollView) v).getChildCount() > 0) v = ((ScrollView) v).getChildAt(0);
@@ -156,14 +299,17 @@ public class Sheet {
 
     public Sheet onDismiss(Runnable r) { onDismiss = r; return this; }
 
-    public Sheet lightScrim() { scrimColor = 0x1402040E; scrim.setBackgroundColor(scrimColor); return this; }
+    public Sheet lightScrim() { scrimColor = 0x1400030B; scrim.setBackgroundColor(scrimColor); return this; }
 
     public void dismiss() {
         if (closing) return;
         closing = true;
         unregister();
-        scrim.animate().alpha(0).setDuration(300).start();
-        panel.animate().translationY(panel.getHeight() * 1.05f + Ui.dp(40)).setDuration(Ui.SLIDE / 2 + 100).setInterpolator(Ui.floaty())
+        if (!Fx.motion()) { finish(); return; }
+        scrim.animate().alpha(0).setDuration(Ui.SLIDE / 2 + 60).start();
+        if (centered) panel.animate().alpha(0f).translationY(Ui.dp(Ui.RISE_DP / 2)).setDuration(Ui.SLIDE / 2 + 60).setInterpolator(Ui.floaty())
+                .withEndAction(new Runnable() { public void run() { finish(); } }).start();
+        else panel.animate().translationY(panel.getHeight() + Ui.dp(40)).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty())
                 .withEndAction(new Runnable() { public void run() { finish(); } }).start();
     }
 
@@ -178,12 +324,14 @@ public class Sheet {
         if (Build.VERSION.SDK_INT >= 33 && backCb != null)
             act.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCb);
         if (blurTarget != null && Build.VERSION.SDK_INT >= 31) blurTarget.setRenderEffect(null);
-        if (blurTarget != null && Fx.isFrozen(blurTarget)) Fx.freeze(null);
+        setInert(false);
+        if (under != null && !under.closing) under.setInert(true);   // the sheet below is still open
     }
 
     void finish() {
         host.removeView(scrim);
-        if (current == this) current = null;
+        if (current == this) current = under != null && !under.closing ? under : null;
+        if (opener != null && opener.isAttachedToWindow()) opener.requestFocus();   // focus goes back to what opened it
         if (onDismiss != null) onDismiss.run();
     }
 
@@ -200,6 +348,7 @@ public class Sheet {
         }
 
         @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            if (centered) return false;
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = e.getRawX(); downY = e.getRawY(); dragging = false; tracking = true;
@@ -222,6 +371,7 @@ public class Sheet {
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
+            if (centered) return true;
             if (vt == null) vt = VelocityTracker.obtain();
             vt.addMovement(e);
             switch (e.getActionMasked()) {
@@ -243,7 +393,7 @@ public class Sheet {
                     if (dragging) {
                         vt.computeCurrentVelocity(1000);
                         float v = vt.getYVelocity();
-                        if (getTranslationY() > getHeight() * 0.25f || v > Ui.dp(900)) dismiss();
+                        if (getTranslationY() > getHeight() * 0.25f || v > Ui.dp(900)) requestClose();
                         else {
                             animate().translationY(0).setDuration(Ui.SLIDE / 2).setInterpolator(Ui.floaty()).start();
                             scrim.animate().alpha(1).setDuration(200).start();
@@ -271,19 +421,19 @@ public class Sheet {
 
     public interface OnToggle { void toggled(boolean on); }
 
-    /** A row with a label and a Moonglass switch. */
+    /** A row with a label and a Duskfall switch; turning it gives a light tick of feedback (if the device allows it). */
     public static View toggleRow(Activity a, String label, String sub, boolean value, final OnToggle cb) {
-        LinearLayout r = new LinearLayout(a);
+        final LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(Ui.dp(22), Ui.dp(8), Ui.dp(22), Ui.dp(8));
-        r.setMinimumHeight(Ui.dp(sub != null ? 60 : 52));
+        r.setMinimumHeight(Ui.dp(58));
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(Ui.text(a, Ui.titleCase(label), 15, Ui.TEXT, Ui.SEMI));
+        col.addView(Ui.text(a, label, 15, Ui.TEXT, Ui.REG));
         if (sub != null) {
             TextView s = Ui.text(a, sub, 13, Ui.TEXT2, Ui.REG);
             s.setPadding(0, Ui.dp(3), 0, 0);
-            s.setMaxLines(2);
+            s.setMaxLines(3);
             s.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(s);
         }
@@ -291,10 +441,19 @@ public class Sheet {
         cl.rightMargin = Ui.dp(12);
         r.addView(col, cl);
         final Switch sw = new Switch(a, value);
-        r.addView(sw, new LinearLayout.LayoutParams(Ui.dp(56), Ui.dp(32)));
+        r.addView(sw, new LinearLayout.LayoutParams(Ui.dp(54), Ui.dp(32)));
+        r.setFocusable(true);
+        r.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName("android.widget.Switch");
+                info.setCheckable(true);
+                info.setChecked(sw.on);
+            }
+        });
         r.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             sw.set(!sw.on);
-            if (sw.on) Fx.spark(sw);
+            r.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             cb.toggled(sw.on);
         } });
         r.setTag(ROW);
@@ -302,16 +461,17 @@ public class Sheet {
         return r;
     }
 
-    /** Moonglass switch: 56 by 32, 10% white with a 30% edge when off, the palette when on, a white knob that floats across in 0.38s. */
+    /** The Duskfall switch: 54 by 32, white 12% with a 30% edge when off, periwinkle to lilac when on, a white 24dp knob gliding 480ms. */
     static class Switch extends View {
         boolean on;
         float pos;
         final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        Switch(android.content.Context c, boolean on) { super(c); this.on = on; pos = on ? 1 : 0; }
+        Switch(android.content.Context c, boolean on) { super(c); this.on = on; pos = on ? 1 : 0; setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
         void set(boolean v) {
             on = v;
+            if (!Fx.motion()) { pos = v ? 1 : 0; invalidate(); return; }
             android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(pos, v ? 1 : 0);
-            va.setDuration(380);
+            va.setDuration(Ui.SLIDE);
             va.setInterpolator(Ui.floaty());
             va.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
                 public void onAnimationUpdate(android.animation.ValueAnimator an) { pos = (Float) an.getAnimatedValue(); invalidate(); }
@@ -323,10 +483,11 @@ public class Sheet {
             float t = Math.max(0, Math.min(1, pos));
             p.setStyle(android.graphics.Paint.Style.FILL);
             p.setShader(null);
-            p.setColor(0x1AFFFFFF);
+            p.setColor(0x1FFFFFFF);
             c.drawRoundRect(0, 0, w, h, r, r, p);
             if (t > 0) {
-                p.setShader(Ui.auroraShader(0, 0, w, 0));
+                p.setColor(0xFFFFFFFF);
+                p.setShader(new android.graphics.LinearGradient(0, 0, w, 0, Ui.BLUE, Ui.VIOLET, android.graphics.Shader.TileMode.CLAMP));
                 p.setAlpha(Math.round(255 * t));
                 c.drawRoundRect(0, 0, w, h, r, r, p);
                 p.setShader(null);
@@ -340,9 +501,9 @@ public class Sheet {
                 c.drawRoundRect(sw / 2, sw / 2, w - sw / 2, h - sw / 2, r - sw / 2, r - sw / 2, p);
                 p.setStyle(android.graphics.Paint.Style.FILL);
             }
-            float knobR = Ui.dp(12);
-            float x = Ui.dp(4) + knobR + (w - 2 * Ui.dp(4) - 2 * knobR) * pos;
-            p.setColor(0x4D000000);
+            float knobR = Ui.dp(12), in = Ui.dp(4);
+            float x = in + knobR + (w - 2 * in - 2 * knobR) * pos;
+            p.setColor(0x59000000);
             c.drawCircle(x, r + Ui.dp(1), knobR + Ui.dp(0.5f), p);
             p.setColor(0xFFFFFFFF);
             c.drawCircle(x, r, knobR, p);
@@ -350,16 +511,18 @@ public class Sheet {
     }
 
     // ---------- shared row builders ----------
+    /** A sheet's heading: Jost 400 in tracked capitals. */
     public static TextView title(Activity a, String s) {
-        TextView t = Ui.heading(a, Ui.titleCase(s), 20);
-        t.setPadding(Ui.dp(22), Ui.dp(4), Ui.dp(22), Ui.dp(10));
+        TextView t = Ui.h2(a, s, 16);
+        t.setPadding(Ui.dp(22), Ui.dp(4), Ui.dp(22), Ui.dp(12));
+        t.setLineSpacing(Ui.dp(3), 1f);
         return t;
     }
 
-    /** A section heading inside a sheet: 17, white, Title Case. */
+    /** A section heading inside a sheet: an 11sp tracked label in muted capitals. */
     public static TextView label(Activity a, String s) {
-        TextView t = Ui.heading(a, Ui.titleCase(s), 17);
-        t.setPadding(Ui.dp(22), Ui.dp(18), Ui.dp(22), Ui.dp(4));
+        TextView t = Ui.kicker(a, s, true);
+        t.setPadding(Ui.dp(22), Ui.dp(20), Ui.dp(22), Ui.dp(6));
         return t;
     }
 
@@ -367,39 +530,37 @@ public class Sheet {
         return row(a, icon, label, null, color, l);
     }
 
-    /** A list row: the icon in a small glass tile, a white label in Title Case and an optional muted line under it. */
+    /** A list row, at least 58dp: a 22dp line icon, the label in sentence case and an optional muted line under it. */
     public static View row(Activity a, int icon, String label, String sub, int color, View.OnClickListener l) {
         LinearLayout r = new LinearLayout(a);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(Ui.dp(22), Ui.dp(7), Ui.dp(22), Ui.dp(7));
+        r.setPadding(Ui.dp(22), Ui.dp(8), Ui.dp(22), Ui.dp(8));
         if (icon != 0) {
-            FrameLayout tile = new FrameLayout(a);
-            tile.setBackground(Ui.glass(999, 0x14FFFFFF, 0x24FFFFFF));
             ImageView iv = new ImageView(a);
-            iv.setImageDrawable(new Ic(icon, color == Ui.TEXT ? Ui.TEXT : color));
-            tile.addView(iv, new FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20), Gravity.CENTER));
-            LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(38), Ui.dp(38));
-            il.rightMargin = Ui.dp(14);
-            r.addView(tile, il);
+            iv.setImageDrawable(new Ic(icon, color == Ui.TEXT ? Ui.TEXT2 : color));
+            LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22));
+            il.rightMargin = Ui.dp(16);
+            r.addView(iv, il);
         }
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView lt = Ui.text(a, Ui.titleCase(label), 15, color, Ui.SEMI);
+        TextView lt = Ui.text(a, label, 15, color, color == Ui.TEXT ? Ui.REG : Ui.MED);
         lt.setSingleLine(true);
         lt.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(lt);
         if (sub != null) {
             TextView s = Ui.text(a, sub, 13, Ui.TEXT2, Ui.REG);
-            s.setPadding(0, Ui.dp(2), 0, 0);
+            s.setPadding(0, Ui.dp(3), 0, 0);
             s.setMaxLines(2);
             s.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(s);
         }
         r.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
         r.setOnClickListener(l);
+        r.setFocusable(true);
         Ui.pressable(r);
-        r.setMinimumHeight(Ui.dp(sub != null ? 60 : 52));
+        r.setMinimumHeight(Ui.dp(58));
         r.setTag(ROW);
         r.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         return r;

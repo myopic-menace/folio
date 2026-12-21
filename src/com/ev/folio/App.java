@@ -10,7 +10,7 @@ public class App extends Application {
     @Override public void onCreate() {
         super.onCreate();
         try { Store.get(this).applyCoverFit(); } catch (Throwable ignored) {}
-        // Moonglass effects run only while one of Folio's screens is in front
+        // kept from Moonglass: Duskfall has no ambient effects, so these calls do nothing
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             int resumed;
             public void onActivityResumed(android.app.Activity a) { resumed++; Fx.setResumed(true); }

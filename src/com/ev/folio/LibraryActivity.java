@@ -86,15 +86,17 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         list.setVerticalScrollBarEnabled(false);
         AnimationSet in = new AnimationSet(true);
         in.addAnimation(new AlphaAnimation(0f, 1f));
-        // Moonglass: new content rises 34dp over 1.1s, one row after another 0.06s apart
+        // Glide: new content rises 24dp over 900ms, one row after another 65ms apart, at most 325ms in
         in.addAnimation(new TranslateAnimation(0, 0, Ui.dp(Ui.RISE_DP), 0));
         in.setDuration(Ui.RISE);
         in.setInterpolator(Ui.floaty());
-        list.setLayoutAnimation(new LayoutAnimationController(in, Ui.STAGGER / (float) Ui.RISE));
+        if (Fx.motion()) list.setLayoutAnimation(new LayoutAnimationController(in, Ui.STAGGER / (float) Ui.RISE) {
+            @Override protected long getDelayForView(View v) {
+                return Math.min(super.getDelayForView(v), (long) Ui.STAGGER * Ui.MAX_STAGGER_STEPS);
+            }
+        });
         adapter = new Adapter();
         list.setAdapter(adapter);
-        // the sky's moving parts (twinkling stars, moons, comets) sit just above the window background, under the list
-        root.addView(new Backdrop.Motion(this), new FrameLayout.LayoutParams(-1, -1));
         root.addView(list, new FrameLayout.LayoutParams(-1, -1));
         buildPtr();
         buildPill();
@@ -677,7 +679,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));
-        TextView title = Ui.heading(this, "Subtitle for “" + ellip(series, 30) + "”", 19);
+        TextView title = Ui.h2(this, "Subtitle for “" + ellip(series, 30) + "”", 16);
         title.setPadding(Ui.dp(2), Ui.dp(4), 0, Ui.dp(4));
         c.addView(title);
         String auto = seriesAuthor(books);
@@ -701,7 +703,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
         sl.topMargin = Ui.dp(16);
         c.addView(save, sl);
-        Sheet.show(this, root, c, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } });
+        Sheet.show(this, root, c, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } }).guard(null);
     }
 
     /** Cover width on a shelf: a little narrower than a grid cell so the next book peeks in. */
@@ -836,8 +838,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
     // ---------------- header ----------------
     LinearLayout.LayoutParams headBtn(boolean last) {
-        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44));
-        if (!last) l.rightMargin = Ui.dp(8);
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48));
+        if (!last) l.rightMargin = Ui.dp(10);
         return l;
     }
 
@@ -849,7 +851,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         hd.setOrientation(LinearLayout.VERTICAL);
         hd.setPadding(0, 0, 0, Ui.dp(6));
 
-        // Moonglass header: the count as a soft-accent kicker over the palette headline, then round glass buttons
+        // Duskfall header: the count as a soft-accent kicker over the uppercase title, then round icon buttons
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.BOTTOM);
         LinearLayout tcol = new LinearLayout(this);
@@ -862,7 +864,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             tcol.addView(kick);
             countText = kick;
         }
-        TextView t = Ui.title(this, "Library", 30);
+        TextView t = Ui.title(this, "Library", 22);
         LinearLayout.LayoutParams ttl = new LinearLayout.LayoutParams(-2, -2);
         ttl.topMargin = Ui.dp(6);
         tcol.addView(t, ttl);
@@ -968,7 +970,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         return hd;
     }
 
-    /** Continue reading as the Skyglass hero card: the cover, the title and where you are, and the glowing ring. */
+    /** Continue reading as a raised hero card: the cover, the title and where you are, and the progress ring. */
     void fillHero() {
         if (heroBox == null) return;
         final Store.Book b = searching || selecting ? null : heroBook;
@@ -981,7 +983,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         heroBox.setVisibility(View.VISIBLE);
         final LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Ui.dp(22), Ui.dp(22), Ui.dp(20), Ui.dp(22));
+        row.setPadding(Ui.dp(20), Ui.dp(20), Ui.dp(20), Ui.dp(20));
         row.setBackground(Ui.glassCard(Ui.R_CARD));
         final CoverView cv = new CoverView(this);
         cv.setRadius(6);
@@ -1047,7 +1049,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         card.addView(iv, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
         String key = activeKey();
         boolean emptyCollection = filtered && !searching && key != null && key.startsWith("col:");
-        TextView t = Ui.heading(this, filtered ? (emptyCollection ? "This collection is empty" : "Nothing here") : syncing ? "Reading your folder…" : "Your shelf is empty", 20);
+        TextView t = Ui.h2(this, filtered ? (emptyCollection ? "This collection is empty" : "Nothing here") : syncing ? "Reading your folder…" : "Your shelf is empty", 16);
         t.setPadding(0, Ui.dp(18), 0, Ui.dp(10));
         t.setGravity(Gravity.CENTER);
         card.addView(t, new LinearLayout.LayoutParams(-2, -2));
@@ -1058,7 +1060,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         d.setLineSpacing(Ui.dp(4), 1f);
         card.addView(d, new LinearLayout.LayoutParams(-1, -2));
         if (!filtered && !syncing) {
-            TextView btn = Ui.text(this, "Link a Folder", 15, Ui.TEXT, Ui.MED);
+            TextView btn = Ui.text(this, "Link a folder", 15, Ui.TEXT, Ui.MED);
             Ui.openPrimary(btn);
             Ui.pressable(btn);
             btn.setPadding(Ui.dp(26), Ui.dp(13), Ui.dp(26), Ui.dp(13));
@@ -1407,7 +1409,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         selCount = Ui.heading(this, "", 16);
         selCount.setPadding(Ui.dp(4), 0, 0, 0);
         selTop.addView(selCount, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView all = Ui.text(this, "Select All", 14, Ui.MINT_SOFT, Ui.SEMI);
+        TextView all = Ui.text(this, "Select all", 14, Ui.MINT_SOFT, Ui.SEMI);
         all.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
         all.setBackground(Ui.ripple(null, 16));
         all.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
@@ -1552,7 +1554,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setMinimumHeight(Ui.dp(56));
         bar.setPadding(Ui.dp(18), 0, Ui.dp(6), 0);
-        Glass sg = (Glass) Ui.frost(999);
+        Glass sg = new Glass(Glass.FLOAT, Ui.R_BTN);
         bar.setBackground(sg);
         Ui.focusEdge(et, sg);
         bar.setElevation(Ui.dp(16));
@@ -1683,7 +1685,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(0, Ui.dp(14), 0, Ui.dp(8));
         box.setTag(Sheet.ROW);
-        TextView l = Ui.text(this, "Keep Originals (for Undo)", 15, Ui.TEXT, Ui.SEMI);
+        TextView l = Ui.text(this, "Keep originals (for Undo)", 15, Ui.TEXT, Ui.REG);
         l.setPadding(0, 0, 0, Ui.dp(10));
         box.addView(l);
         final Ui.Seg seg = new Ui.Seg(this);   // the highlight slides to the choice
@@ -1711,11 +1713,14 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         final long bytes = BookEdit.backupBytes(this);
         final TextView used = Ui.text(this, bytes == 0 ? "No originals kept right now" : "Originals kept: " + sizeText(bytes) + " · tap to clear", 13, bytes == 0 ? Ui.TEXT3 : Ui.ACCENT, Ui.REG);
         used.setPadding(Ui.dp(2), Ui.dp(10), 0, Ui.dp(6));
+        // clearing the kept originals can't be undone, so it asks first (a centred confirmation)
         if (bytes > 0) used.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            BookEdit.prune(LibraryActivity.this, -1);
-            used.setText("Originals cleared — Undo is no longer possible for earlier changes");
-            used.setTextColor(Ui.TEXT3);
-            used.setOnClickListener(null);
+            Sheet.confirm(LibraryActivity.this, root, list, "Clear kept originals?",
+                    "Frees " + sizeText(bytes) + ". Undo and “Restore original file” stop working for the changes made so far. This can't be undone.",
+                    "Clear originals", true, new Runnable() { public void run() {
+                        BookEdit.prune(LibraryActivity.this, -1);
+                        Ui.toast(LibraryActivity.this, "Originals cleared — Undo is no longer possible for earlier changes");
+                    } }, "Cancel", null);
         } });
         box.addView(used);
         return box;
@@ -1933,7 +1938,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         Ui.pressable(ok);
         btns.addView(ok);
         c.addView(btns);
-        Sheet.show(this, root, c, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } });
+        Sheet.show(this, root, c, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } }).guard(null);
         et.requestFocus();
         et.postDelayed(new Runnable() { public void run() {
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
@@ -2225,7 +2230,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));
-        TextView title = Ui.heading(this, "Edit details", 19);
+        TextView title = Ui.h2(this, "Edit details", 16);
         title.setPadding(Ui.dp(2), Ui.dp(4), 0, Ui.dp(4));
         c.addView(title);
         TextView where = Ui.text(this, epub ? "Saved into the EPUB file. You can undo it afterwards." : "Saved in Folio (this file type has no editable details).", 12.5f, Ui.TEXT3, Ui.REG);
@@ -2390,13 +2395,24 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             }
         } });
         Ui.pressable(save);
+        // Save is the gradient; Cancel stays visible beside it as quiet text (it closes without saving, as asked)
+        LinearLayout acts = new LinearLayout(this);
+        acts.setGravity(Gravity.CENTER_VERTICAL);
+        TextView cancel = Ui.quiet(this, "Cancel");
+        cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { hideKeyboard(); Sheet.dismissCurrent(); } });
+        acts.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams svl = new LinearLayout.LayoutParams(0, -2, 1.4f);
+        svl.leftMargin = Ui.dp(12);
+        acts.addView(save, svl);
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
         sl.topMargin = Ui.dp(18);
-        c.addView(save, sl);
+        c.addView(acts, sl);
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
         sv.addView(c);
-        Sheet.show(this, root, sv, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } });
+        final String[] genreAtOpen = {genre[0]};
+        Sheet.show(this, root, sv, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } })
+                .guard(new java.util.function.BooleanSupplier() { public boolean getAsBoolean() { return !genreAtOpen[0].equals(genre[0]); } });
     }
 
     static boolean sameDetails(OpfMeta a, OpfMeta b) {
@@ -2741,7 +2757,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 LinearLayout cell = new LinearLayout(this);
                 cell.setOrientation(LinearLayout.VERTICAL);
                 cell.setGravity(Gravity.CENTER_HORIZONTAL);
-                TextView n = Ui.text(this, String.valueOf(counts[k]), 26, k >= 2 && counts[k] > 0 ? Ui.LOW : Ui.TEXT, Ui.DISPLAY);
+                TextView n = Ui.tabular(Ui.text(this, String.valueOf(counts[k]), 37, k >= 2 && counts[k] > 0 ? Ui.LOW : Ui.TEXT, Ui.LIGHT));
                 n.setGravity(Gravity.CENTER);
                 n.setIncludeFontPadding(false);
                 cell.addView(n);
@@ -2767,7 +2783,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             head.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            TextView tt = Ui.text(this, b.title, 15, Ui.TEXT, Ui.SEMI);
+            TextView tt = Ui.text(this, b.title, 15, Ui.TEXT, Ui.MED);
             tt.setSingleLine(true);
             tt.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(tt);
@@ -2784,7 +2800,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             head.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
             View pill = kind[i] == 1 ? statusPill(sz != null && smaller(sz) ? "Smaller" : "Changed", Ui.OK)
                     : kind[i] == 2 ? statusPill("Can't Optimize", Ui.LOW)
-                    : kind[i] == 3 ? statusPill("Kept as Is", Ui.LOW) : null;
+                    : kind[i] == 3 ? statusPill("Kept as is", Ui.LOW) : null;
             if (pill != null) {
                 LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
                 plp.setMargins(Ui.dp(10), 0, 0, 0);
@@ -2830,7 +2846,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         llp.setMargins(Ui.dp(16), 0, Ui.dp(16), Ui.dp(8));
         c.addView(list, llp);
         if (undoable.size() > 1 && changed != null) {
-            TextView ua = Ui.pill(this, "Undo All " + undoable.size(), false);
+            TextView ua = Ui.pill(this, "Undo all " + undoable.size(), false);
             Ic ui = new Ic(Ic.UNDO, Ui.TEXT);
             ui.setBounds(0, 0, Ui.dp(18), Ui.dp(18));
             ua.setCompoundDrawables(ui, null, null, null);
@@ -2891,19 +2907,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         final List<Store.Book> all = new ArrayList<>();
         synchronized (st) { for (Store.Book b : st.books) if (b.shown() && "epub".equals(b.fmt) && b.opt < EpubOptimizer.VERSION) all.add(b); }
         if (all.isEmpty()) { Ui.toast(this, "Every EPUB is already optimized"); return; }
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.addView(Sheet.title(this, "Optimize " + all.size() + (all.size() == 1 ? " book?" : " books?")));
-        TextView msg = Ui.text(this, "Repairs broken pages and garbled accents, removes junk pages, fixes the contents list, shrinks pictures and packs the rest without changing a pixel, drops unused fonts, makes fixed text sizes follow your setting and line drawings readable in dark themes, and tidies details. Books Folio couldn't optimize before (fixed-layout, one long page, partly broken) get the steps that are safe for them. Each original is backed up first, and you get a report with Undo. Your place, bookmarks and highlights stay put. Books already done by this version are skipped. You can stop at any time.", 14, Ui.TEXT2, Ui.REG);
-        msg.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
-        c.addView(msg);
-        c.addView(Sheet.row(this, Ic.SPARK, "Optimize", Ui.ACCENT, new View.OnClickListener() {
-            public void onClick(View v) { Sheet.dismissCurrent(); optimizeBooks(all, false); }
-        }));
-        c.addView(Sheet.row(this, Ic.CLOSE, "Cancel", Ui.TEXT, new View.OnClickListener() {
-            public void onClick(View v) { Sheet.dismissCurrent(); }
-        }));
-        Sheet.show(this, root, c, list);
+        Sheet.confirm(this, root, list, "Optimize " + all.size() + (all.size() == 1 ? " book?" : " books?"),
+                "Repairs broken pages and garbled accents, removes junk pages, fixes the contents list, shrinks pictures and packs the rest without changing a pixel, drops unused fonts, makes fixed text sizes follow your setting and line drawings readable in dark themes, and tidies details. Books Folio couldn't optimize before (fixed-layout, one long page, partly broken) get the steps that are safe for them. Each original is backed up first, and you get a report with Undo. Your place, bookmarks and highlights stay put. Books already done by this version are skipped. You can stop at any time.",
+                "Optimize", false, new Runnable() { public void run() { optimizeBooks(all, false); } }, "Cancel", null);
     }
 
     /** Re-reads a book's details and cover from its file, dropping Folio-only edits. */
@@ -2994,39 +3000,13 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     // ---------------- settings ----------------
     /** Set when a palette change recreates the library, so Settings opens again where it was. */
     static boolean reopenSettings;
-    final Runnable applyPalette = new Runnable() { public void run() {
-        Ui.init(LibraryActivity.this);
-        reopenSettings = true;
-        Sheet.dismissCurrent();
-        recreate();
-    } };
 
     void settingsSheet() {
         final LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.addView(Sheet.title(this, "Settings"));
 
-        // Moonglass palettes, in the old Accent setting's place: Selenite (default), Moonstone, Holo
-        c.addView(Sheet.label(this, "Palette"));
-        final Ui.Seg pal = new Ui.Seg(this);
-        for (String name : Ui.PALETTE_NAMES) pal.add(name);
-        pal.setContentDescription("Palette");
-        pal.choose(Ui.palette, false);
-        for (int i = 0; i < Ui.PALETTES.length; i++) {
-            final int k = i;
-            pal.getChildAt(i).setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                if (k == pal.chosen) return;
-                pal.choose(k, true);
-                st.put("palette", Ui.PALETTES[k]);
-                // let the highlight finish its slide, then redraw everything in the new colours
-                h.removeCallbacks(applyPalette);
-                h.postDelayed(applyPalette, Fx.motion() ? Ui.SLIDE + 60 : 0);
-            } });
-        }
-        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-1, -2);
-        pl.setMargins(Ui.dp(16), Ui.dp(8), Ui.dp(16), Ui.dp(4));
-        c.addView(pal, pl);
-
+        // Duskfall has one palette: no theme picker (the Moonglass palette setting is gone; its stored value is ignored)
         c.addView(Sheet.label(this, "Library"));
         c.addView(Sheet.toggleRow(this, "Continue reading card", "The book you're reading, at the top of the library", st.showPill(), new Sheet.OnToggle() {
             public void toggled(boolean on) { st.put("pill", on); if (on) st.put("pill_dismissed", ""); updatePill(); } }));
@@ -3137,7 +3117,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         r.addView(tile, il);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView nm = Ui.text(this, f.name, 15, Ui.TEXT, Ui.SEMI);
+        TextView nm = Ui.text(this, f.name, 15, Ui.TEXT, Ui.MED);
         nm.setSingleLine(true);
         nm.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(nm);
@@ -3158,15 +3138,15 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         final TextView unlink = Ui.text(this, "Unlink", 13, Ui.TEXT, Ui.SEMI);
         unlink.setGravity(Gravity.CENTER);
         unlink.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-        unlink.setBackground(Ui.glass(999, 0x0FFFFFFF, 0x4DFFFFFF));
+        unlink.setBackground(Ui.glass(Ui.R_BTN, 0x14FFFFFF, 0x66FFFFFF));
         Ui.pressable(unlink);
         final boolean[] armed = {false};
         unlink.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             if (!armed[0]) {
                 armed[0] = true;
-                unlink.setText("Tap to Unlink");
+                unlink.setText("Tap to unlink");
                 unlink.setTextColor(Ui.LOW);
-                unlink.setBackground(Ui.glass(999, Ui.alpha(Ui.LOW, 0x1F), Ui.alpha(Ui.LOW, 0x66)));
+                unlink.setBackground(Ui.glass(Ui.R_BTN, Ui.alpha(Ui.LOW, 0x1F), Ui.alpha(Ui.LOW, 0x99)));
                 return;
             }
             unlinkFolder(f);
@@ -3241,32 +3221,20 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
     /** Explains why, then opens Android's folder picker on that folder so you can allow changes. */
     void askWrite(final Store.Folder f, final Runnable then, final Runnable notNow) {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.addView(Sheet.title(this, "Allow changes in “" + ellip(f.name, 28) + "”?"));
-        TextView m = Ui.text(this, "Folio was only given permission to read this folder, so it can't optimize, edit or delete the books in it. Android will show the folder: tap “Use this folder”, then “Allow”. You only do this once per folder.", 14, Ui.TEXT2, Ui.REG);
-        m.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
-        m.setLineSpacing(Ui.dp(3), 1f);
-        c.addView(m);
-        c.addView(Sheet.row(this, Ic.CHECK, "Allow changes", Ui.ACCENT, new View.OnClickListener() {
-            public void onClick(View v) {
-                Sheet.dismissCurrent();
-                writeTarget = f.uri;
-                afterWrite = then;
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                try {
-                    Uri tree = Uri.parse(f.uri);
-                    i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
-                            android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree)));
-                } catch (Exception ignored) {}
-                try { startActivityForResult(i, REQ_FOLDER_WRITE); } catch (Exception e) { Ui.toast(LibraryActivity.this, "No folder picker available"); }
-            }
-        }));
-        c.addView(Sheet.row(this, Ic.CLOSE, "Not now", Ui.TEXT, new View.OnClickListener() {
-            public void onClick(View v) { Sheet.dismissCurrent(); if (notNow != null) notNow.run(); }
-        }));
-        Sheet.show(this, root, c, list);
+        Sheet.confirm(this, root, list, "Allow changes in “" + ellip(f.name, 28) + "”?",
+                "Folio was only given permission to read this folder, so it can't optimize, edit or delete the books in it. Android will show the folder: tap “Use this folder”, then “Allow”. You only do this once per folder.",
+                "Allow changes", false, new Runnable() { public void run() {
+            writeTarget = f.uri;
+            afterWrite = then;
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try {
+                Uri tree = Uri.parse(f.uri);
+                i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                        android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree)));
+            } catch (Exception ignored) {}
+            try { startActivityForResult(i, REQ_FOLDER_WRITE); } catch (Exception e) { Ui.toast(LibraryActivity.this, "No folder picker available"); }
+        } }, "Not now", notNow);
     }
 
     void writeGranted(Uri tree) {
@@ -3383,20 +3351,11 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             return;
         }
         endSelection();
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
         String what = files.size() == 1 ? "“" + ellip(files.get(0).title, 40) + "”" : files.size() + " books";
-        c.addView(Sheet.title(this, "Delete " + what + "?"));
-        TextView msg = Ui.text(this, "The file" + (files.size() == 1 ? " is" : "s are") + " removed from your folder, not just from Folio. This can't be undone.", 14, Ui.TEXT2, Ui.REG);
-        msg.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
-        c.addView(msg);
-        c.addView(Sheet.row(this, Ic.TRASH, "Delete " + (files.size() == 1 ? "file" : files.size() + " files"), Ui.DANGER, new View.OnClickListener() {
-            public void onClick(View v) { Sheet.dismissCurrent(); deleteFiles(files); }
-        }));
-        c.addView(Sheet.row(this, Ic.UNDO, "Cancel", Ui.TEXT, new View.OnClickListener() {
-            public void onClick(View v) { Sheet.dismissCurrent(); }
-        }));
-        Sheet.show(this, root, c, list);
+        Sheet.confirm(this, root, list, "Delete " + what + "?",
+                "The file" + (files.size() == 1 ? " is" : "s are") + " removed from your folder, not just from Folio. This can't be undone.",
+                "Delete " + (files.size() == 1 ? "file" : files.size() + " files"), true,
+                new Runnable() { public void run() { deleteFiles(files); } }, "Cancel", null);
     }
 
     void deleteFiles(final List<Store.Book> files) {
@@ -3433,7 +3392,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         hideUndo();
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackground(new Glass(Glass.FLOAT, 999).noGlare());   // a toast with an action: a pill, no glare
+        bar.setBackground(new Glass(Glass.TOAST, 999));   // a toast with an action: a full pill
         bar.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(6), Ui.dp(6));
         bar.setElevation(Ui.dp(12));
         TextView t = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);
@@ -3474,7 +3433,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         hideFileUndo.run();
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackground(new Glass(Glass.FLOAT, 999).noGlare());   // a toast with an action: a pill, no glare
+        bar.setBackground(new Glass(Glass.TOAST, 999));   // a toast with an action: a full pill
         bar.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(6), Ui.dp(6));
         bar.setElevation(Ui.dp(12));
         TextView t = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);

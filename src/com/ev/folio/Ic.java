@@ -28,7 +28,7 @@ public class Ic extends Drawable {
         c.save();
         c.translate(b.left + (b.width() - 24 * s) / 2, b.top + (b.height() - 24 * s) / 2);
         c.scale(s, s);
-        p.setStrokeWidth(1.75f);
+        p.setStrokeWidth(2.1f * 24f / 22f);   // Duskfall: 2.1 at 22dp
         p.setStyle(Paint.Style.STROKE);
         path.reset();
         switch (type) {

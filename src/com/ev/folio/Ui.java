@@ -11,69 +11,62 @@ import android.view.*;
 import android.widget.*;
 
 /**
- * Shared look: Moonglass (Ev's standard from Dec 19 2026, replacing Skyglass). A night sky with orbit rings and passing
- * comets, everything on Frosted Satin glass (a 21% white edge and an inner line 6dp inside every card), Bai Jamjuree
- * for everything, and one light: the palette gradient (first colour to third, left to right) on the main action,
- * progress, the current choice and the screen headline. Three palettes: Selenite (default), Moonstone and Holo; they
- * change only the colours. Motion floats (cubic-bezier(.45,.05,.25,1), no overshoot). Pressing dips to 96% and eases
- * back; no ripples, no flash.
+ * Shared look: Duskfall 1.1 (Ev's standard of Dec 20 2026, replacing Moonglass). One dark palette: a still vertical
+ * fade behind everything, soft raised surfaces (#0A0E18 with the five-layer shadow and a 145° sheen, see {@link Glass}),
+ * Jost for everything, uppercase headings tracked 0.16em, sentence case elsewhere, and one sweep of colour (#BAF8F0 →
+ * #B4C0FF at 55% → #E4C0F4) kept for the main action, key numbers, the active marker and progress. Motion is Glide:
+ * cubic-bezier(.45,.05,.25,1), content rises 24dp over 900ms, 65ms between blocks, 480ms for travel, a press swells to
+ * 1.045 over 160ms and settles; no ripples, flashes, bounce or anything that moves at rest.
  */
 public final class Ui {
-    /** The three palettes, in the order Settings shows them. */
-    public static final String[] PALETTES = {"selenite", "moonstone", "holo"};
-    public static final String[] PALETTE_NAMES = {"Selenite", "Moonstone", "Holo"};
-    // per palette: sky top, sky, glow 1, glow 2, muted text, ink, accent 1, 2, 3, soft accent, panel rgb, star
-    static final int[][] PAL = {
-            {0xFF0A0D16, 0xFF06070D, 0x1F8CE6EB, 0x1ADCB4FF, 0xFFC6CDE0, 0xFF0B0E1C, 0xFFBDF5EE, 0xFFB4C0FF, 0xFFE3C2F2, 0xFFD6F6F2, 0xFF0E1220, 0xFFE8EEFF},
-            {0xFF0A0E18, 0xFF05070D, 0x2196BEFF, 0x17D2C8FF, 0xFFC3CCE0, 0xFF0A1020, 0xFFD8E8FF, 0xFFA9C4FF, 0xFFC9B8FF, 0xFFDCE7FF, 0xFF0C1222, 0xFFE1EBFF},
-            {0xFF0B0C14, 0xFF07080D, 0x1C78FFDC, 0x1CFF96DC, 0xFFC9CDE0, 0xFF0D0B18, 0xFF9FFFE6, 0xFFC3B5FF, 0xFFFFC2E6, 0xFFCFFFF2, 0xFF10121E, 0xFFF0F0FF}};
+    /** Duskfall has a single palette (no theme picker); the names are kept for older call sites. */
+    public static final String[] PALETTES = {"duskfall"};
+    public static final String[] PALETTE_NAMES = {"Duskfall"};
     public static int palette = 0;
 
-    public static int BG = 0xFF06070D, SKY_TOP = 0xFF0A0D16, GLOW1 = 0x1F8CE6EB, GLOW2 = 0x1ADCB4FF, STAR = 0xFFE8EEFF;
-    /** The glass panel colour (rgb; alpha set where it is used). */
-    public static int PANEL_RGB = 0xFF0E1220;
-    /** A solid stand-in for glass where nothing can be blurred, a lit slate for chosen things, and the hairline between rows. */
-    public static int VOID = 0xFF111522;
-    public static final int CARD = 0xA00E1220, TILE = CARD, RAISED = 0x29FFFFFF, DIVIDER = 0x1FFFFFFF;
-    /** The palette gradient: accent 1, 2, 3. */
-    public static int TEAL = 0xFFBDF5EE, MINT = TEAL, BLUE = 0xFFB4C0FF, VIOLET = 0xFFE3C2F2;
-    public static int[] AURORA = {MINT, BLUE, VIOLET};
-    public static final float[] AURORA_STOPS = {0f, 0.5f, 1f};
-    /** Status colours, used only to say how something stands: good, close, behind. The same in every palette. */
+    /** Backdrop: sky top, dusk blue (at 55%) and true black. */
+    public static final int SKY_TOP = 0xFF04091A, SKY_MID = 0xFF141F38, BG = 0xFF000103;
+    /** The raised surface's panel colour (rgb; the no-blur fill is {@link Glass#RAISED}). */
+    public static final int PANEL_RGB = 0xFF050810;
+    /** A solid surface where something must be opaque. */
+    public static final int VOID = Glass.RAISED;
+    public static final int CARD = Glass.RAISED, TILE = CARD, RAISED = 0x1FFFFFFF, DIVIDER = 0x1AFFFFFF;
+    /** Track behind progress, sliders and rings: white 16%. */
+    public static final int TRACK = 0x29FFFFFF;
+    /** The accent gradient: accent 1, 2 (at 55%), 3. */
+    public static final int TEAL = 0xFFBAF8F0, MINT = TEAL, BLUE = 0xFFB4C0FF, VIOLET = 0xFFE4C0F4;
+    public static final int[] AURORA = {MINT, BLUE, VIOLET};
+    public static final float[] AURORA_STOPS = {0f, 0.55f, 1f};
+    /** Status colours: good, close, behind or error. Always paired with text or a shape. */
     public static final int GREEN = 0xFF9FFFE6, OK = GREEN, NEAR = 0xFFC3D4FF, LOW = 0xFFFFB0C8, AMBER = LOW;
-    /** Soft accent: quiet links and labels that name a thing. */
-    public static int SOFT_TEAL = 0xFFD6F6F2, MINT_SOFT = SOFT_TEAL;
-    public static int ACCENT = SOFT_TEAL;
-    public static int ACCENT_DIM = 0x33D6F6F2;
-    /** Dark ink for text and icons on the palette gradient. */
-    public static int INK = 0xFF0B0E1C;
-    public static int ON_ACCENT = INK;
-    public static int ORB2 = BLUE, ORB3 = VIOLET;
-    public static final int TEXT = 0xFFFFFFFF;
-    public static int TEXT2 = 0xFFC6CDE0;
-    public static final int TEXT3 = 0xFFAEB8D0;
-    /** Kept names from the older looks. */
-    public static final int GLASS = TILE;
-    public static final int GLASS_HI = RAISED;
-    /** Edge of glass: white at 21%. */
-    public static final int STROKE = 0x36FFFFFF;
-    public static int PANEL = 0xFF111522;
-    public static int BAR = 0xF0111522;
+    /** Soft accent text: quiet links and labels that name a thing. */
+    public static final int SOFT_TEAL = 0xFFD6F6F2, MINT_SOFT = SOFT_TEAL, ACCENT = SOFT_TEAL, ACCENT_DIM = 0x33D6F6F2;
+    /** Ink on the accent gradient. */
+    public static final int INK = 0xFF060A14, ON_ACCENT = INK;
+    public static final int ORB2 = BLUE, ORB3 = VIOLET;
+    /** Content and secondary text (Duskfall has two levels; TEXT3 is kept as a name for the second). */
+    public static final int TEXT = 0xFFF4F6FA, TEXT2 = 0xFFAEB6CC, TEXT3 = TEXT2;
+    public static final int GLASS = TILE, GLASS_HI = RAISED;
+    /** "No edge" for surfaces (a focused field takes accent 2). */
+    public static final int STROKE = 0x29FFFFFF;
+    public static final int PANEL = Glass.RAISED, BAR = Glass.RAISED;
     public static final int DANGER = LOW;
-    /** Corners: cards and fields 22, the bottom bar 40, sheets 34 at the top. */
-    public static final float R_CARD = 22, R_NAV = 40, R_SHEET = 34;
+    /** Corners: cards and navigation 14, buttons, fields, chips and tiles 12, sheet tops 22, checkboxes 7. */
+    public static final float R_CARD = 14, R_NAV = 14, R_SHEET = 22, R_BTN = 12, R_CHECK = 7;
 
-    /** Bai Jamjuree, bundled; init() loads it. Test code may set these first. */
+    /** Jost, bundled (300 numbers, 400 titles and body, 500-600 labels and actions); init() loads it. */
     public static Typeface REG = Typeface.create("sans-serif", Typeface.NORMAL);
     public static Typeface MED = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     public static Typeface SEMI = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-    public static Typeface LIGHT = REG;
-    /** Headlines and numbers: Bai Jamjuree 600. */
-    public static Typeface DISPLAY = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-    /** Kept names: small labels and the old wide face. */
+    public static Typeface LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL);
+    /** Titles: Jost 400. */
+    public static Typeface DISPLAY = REG;
+    /** Kept names. */
     public static Typeface MONO = SEMI;
     public static final float DISPLAY_SPACING = 0f;
     public static Typeface WIDE = DISPLAY;
+    /** Heading tracking: 0.16em. */
+    public static final float TRACK_EM = 0.16f;
     static boolean fontsLoaded;
 
     static Typeface font(Context c, String file) {
@@ -82,70 +75,78 @@ public final class Ui {
 
     static void loadFonts(Context c) {
         if (fontsLoaded) return;
-        Typeface r = font(c, "BaiJamjuree-Regular.ttf"), m = font(c, "BaiJamjuree-Medium.ttf"), sb = font(c, "BaiJamjuree-SemiBold.ttf");
+        Typeface l = font(c, "Jost-Light.ttf"), r = font(c, "Jost-Regular.ttf"), m = font(c, "Jost-Medium.ttf"), sb = font(c, "Jost-SemiBold.ttf");
+        if (l != null) LIGHT = l;
         if (r != null) REG = r;
         if (m != null) MED = m;
-        if (sb != null) { SEMI = sb; DISPLAY = sb; }
-        LIGHT = REG; MONO = SEMI; WIDE = DISPLAY;
+        if (sb != null) SEMI = sb;
+        DISPLAY = REG; MONO = SEMI; WIDE = DISPLAY;
         fontsLoaded = r != null;
     }
 
-    /** Applies one of the three palettes (0 Selenite, 1 Moonstone, 2 Holo); anything else reads as Selenite. */
-    public static void applyPalette(int i) {
-        if (i < 0 || i >= PAL.length) i = 0;
-        palette = i;
-        int[] v = PAL[i];
-        SKY_TOP = v[0]; BG = v[1]; GLOW1 = v[2]; GLOW2 = v[3]; TEXT2 = v[4]; INK = v[5];
-        MINT = TEAL = v[6]; BLUE = v[7]; VIOLET = v[8]; SOFT_TEAL = MINT_SOFT = v[9]; PANEL_RGB = v[10]; STAR = v[11];
-        AURORA = new int[]{MINT, BLUE, VIOLET};
-        ACCENT = SOFT_TEAL; ACCENT_DIM = alpha(ACCENT, 0x33); ON_ACCENT = INK; ORB2 = BLUE; ORB3 = VIOLET;
-    }
+    /** Kept for older call sites: there is one palette. */
+    public static void applyPalette(int i) { palette = 0; }
 
-    public static int paletteIndex(String key) {
-        for (int i = 0; i < PALETTES.length; i++) if (PALETTES[i].equals(key)) return i;
-        return 0;
-    }
+    public static int paletteIndex(String key) { return 0; }
 
-    /** Title Case for headings, buttons and row labels: small words stay lower case unless they come first. */
-    public static String titleCase(String s) {
-        if (s == null || s.isEmpty()) return s;
-        String[] w = s.split(" ", -1);
-        StringBuilder b = new StringBuilder();
-        for (int i = 0; i < w.length; i++) {
-            String x = w[i];
-            if (i > 0) b.append(' ');
-            if (x.isEmpty()) continue;
-            String low = x.toLowerCase(java.util.Locale.ROOT);
-            boolean small = i > 0 && SMALL.contains(low);
-            int k = 0;
-            while (k < x.length() && !Character.isLetterOrDigit(x.charAt(k))) k++;
-            if (small || k >= x.length() || x.equals(low) == false && Character.isUpperCase(x.charAt(k))) b.append(small ? low : x);
-            else b.append(x, 0, k).append(Character.toUpperCase(x.charAt(k))).append(x.substring(k + 1));
-        }
-        return b.toString();
-    }
-    static final java.util.Set<String> SMALL = new java.util.HashSet<>(java.util.Arrays.asList(
-            "a", "an", "and", "as", "at", "but", "by", "for", "in", "nor", "of", "on", "or", "per", "the", "to", "vs"));
+    /**
+     * Kept name. Duskfall keeps body copy, rows and labels in sentence case, as Folio's wording is written; headings and
+     * buttons are set in capitals by {@link #caps}. So this returns the text unchanged.
+     */
+    public static String titleCase(String s) { return s; }
 
-    /** A heading in Bai Jamjuree 600 (card titles, sheet titles). */
-    public static TextView heading(Context c, CharSequence s, float sp) {
-        TextView t = text(c, s, sp, TEXT, DISPLAY);
+    /**
+     * Uppercase with 0.16em tracking: headings, kickers and buttons. The text itself is set in capitals (a single-line
+     * TextView drops setAllCaps), and setAllCaps covers text set later; {@link Caps} labels keep capitals whatever is set.
+     */
+    public static <T extends TextView> T caps(T t) {
+        CharSequence c = t.getText();
+        if (c != null && !(t instanceof Caps)) t.setText(c.toString().toUpperCase(java.util.Locale.getDefault()));
+        t.setAllCaps(true);
+        t.setLetterSpacing(TRACK_EM);
         return t;
     }
 
-    /** The screen headline: Bai Jamjuree 600 in Title Case, filled with the palette gradient. */
-    public static TextView title(Context c, CharSequence s, float sp) {
-        AuroraText t = new AuroraText(c);
-        t.setText(titleCase(s.toString()));
+    /** A label that is always shown in capitals, however its text is set later (a count, a heading). */
+    public static class Caps extends TextView {
+        public Caps(Context c) { super(c); }
+        @Override public void setText(CharSequence text, BufferType type) {
+            super.setText(text == null ? null : text.toString().toUpperCase(java.util.Locale.getDefault()), type);
+        }
+    }
+
+    static TextView capsText(Context c, CharSequence s, float sp, int color, Typeface tf) {
+        Caps t = new Caps(c);
+        t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTypeface(DISPLAY);
+        t.setTextColor(color);
+        t.setTypeface(tf);
         t.setIncludeFontPadding(false);
-        t.setTextColor(TEXT);
+        t.setLetterSpacing(TRACK_EM);
+        return t;
+    }
+
+    /** Tabular figures, for numbers that change. */
+    public static <T extends TextView> T tabular(T t) { t.setFontFeatureSettings("tnum"); return t; }
+
+    /** A card or sheet heading: Jost 400, uppercase, tracked 0.16em (14.5 for cards; a bit larger for a sheet's title). */
+    public static TextView h2(Context c, CharSequence s, float sp) {
+        return capsText(c, s, sp, TEXT, REG);
+    }
+
+    /** A content heading (a book's title on a card or sheet): Jost 500, as written. */
+    public static TextView heading(Context c, CharSequence s, float sp) {
+        return text(c, s, sp, TEXT, MED);
+    }
+
+    /** The screen title: Jost 400, uppercase, tracked 0.16em (21-23sp in the standard). */
+    public static TextView title(Context c, CharSequence s, float sp) {
+        TextView t = capsText(c, s, Math.min(sp, 23), TEXT, REG);
         t.setSingleLine(true);
         return t;
     }
 
-    /** Text painted with the aurora, left to right across the words themselves. */
+    /** Text painted with the accent gradient, left to right across the words themselves (key numbers). */
     public static class AuroraText extends TextView {
         public AuroraText(Context c) { super(c); }
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -156,89 +157,98 @@ public final class Ui {
         }
     }
 
-    /** The one main action on a screen: a 56dp pill filled with the palette gradient, dark ink label, shimmering. */
+    /** The one main action on a screen: 54dp, 12dp corners, the accent gradient, ink label in tracked capitals. */
     public static TextView primary(Context c, String s) {
-        TextView t = text(c, titleCase(s), 15, INK, SEMI);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(24), 0, dp(24), 0);
-        t.setMinHeight(dp(56));
+        TextView t = capsText(c, s, 15, INK, SEMI);
+        t.setPadding(dp(22), 0, dp(22), 0);
         openPrimary(t);
         t.setClickable(true);
         pressable(t);
         return t;
     }
 
-    /** Turns a button into the main action: palette fill, ink label, a soft accent-2 glow under it. */
+    /** Turns a button into the main action: gradient fill, ink label in capitals, and its soft accent shadow. */
     public static void openPrimary(TextView t) {
         t.setTextColor(INK);
         t.setTypeface(SEMI);
+        caps(t);
         t.setGravity(Gravity.CENTER);
-        if (t.getMinHeight() < dp(48)) t.setMinHeight(dp(56));
+        t.setMinHeight(dp(54));
+        t.setMinimumHeight(dp(54));
         t.setBackground(auroraPill());
-        t.setElevation(dp(8));
+        t.setElevation(dp(10));
         if (Build.VERSION.SDK_INT >= 28) { t.setOutlineSpotShadowColor(BLUE); t.setOutlineAmbientShadowColor(BLUE); }
     }
 
-    /** The main action: a pill filled with the palette gradient, a 50% white line just inside its top, and the shimmer. */
-    public static Drawable auroraPill() { return new AuroraFill(999, true).shimmer(); }
+    /** A quiet text button (Cancel, Not now): muted tracked capitals, no fill, 44dp tall. */
+    public static TextView quiet(Context c, String s) {
+        TextView t = capsText(c, s, 15, TEXT2, SEMI);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(dp(44));
+        t.setPadding(dp(18), 0, dp(18), 0);
+        t.setClickable(true);
+        t.setFocusable(true);
+        pressable(t);
+        return t;
+    }
 
-    /**
-     * A palette fill: the gradient first colour to third, left to right, across the shape. Used for the main action,
-     * a chosen chip and progress. Only the main action has the shimmer sweeping over it every 3.2s (a 110° band of 55%
-     * white); chips and bars hold still, so a screen at rest does not keep redrawing.
-     */
+    /** A secondary button: 54dp, 12dp corners, white 8% with a 40% white edge; colour for the label (rose for a destructive one). */
+    public static TextView outline(Context c, String s, int color) {
+        TextView t = capsText(c, s, 15, color, SEMI);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(dp(54));
+        t.setPadding(dp(22), 0, dp(22), 0);
+        t.setBackground(glass(R_BTN, 0x14FFFFFF, color == TEXT ? 0x66FFFFFF : alpha(color, 0x99)));
+        t.setClickable(true);
+        t.setFocusable(true);
+        pressable(t);
+        return t;
+    }
+
+    /** The main action's fill: the accent gradient on 12dp corners. */
+    public static Drawable auroraPill() { return new AuroraFill(R_BTN, false); }
+
+    /** An accent-gradient fill, left to right across the shape: the main action, a chosen chip, progress. Never animated. */
     public static class AuroraFill extends Drawable {
         final float rDp;
-        final boolean topLine;
-        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), sh = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         final RectF box = new RectF();
-        boolean shimmer;
-        public AuroraFill(float radiusDp, boolean topLine) { rDp = radiusDp; this.topLine = topLine; }
-        /** Lets the shimmer sweep across it (the main action only). */
-        public AuroraFill shimmer() { shimmer = true; Fx.register(this, Fx.SHIMMER); return this; }
-        @Override public boolean setVisible(boolean visible, boolean restart) {
-            boolean changed = super.setVisible(visible, restart);
-            if (visible && shimmer) Fx.wake();
-            return changed;
-        }
+        int[] colors = AURORA;
+        float[] stops = AURORA_STOPS;
+        public AuroraFill(float radiusDp, boolean ignored) { rDp = radiusDp; }
+        /** Two-stop variant (chips run accent 1 to 3). */
+        public AuroraFill colors(int[] c, float[] st) { colors = c; stops = st; onBoundsChange(getBounds()); return this; }
+        /** Kept for older call sites: nothing shimmers. */
+        public AuroraFill shimmer() { return this; }
         @Override protected void onBoundsChange(Rect b) {
             box.set(b);
-            p.setShader(new LinearGradient(b.left, 0, b.right, 0, AURORA, AURORA_STOPS, Shader.TileMode.CLAMP));
+            if (!b.isEmpty()) p.setShader(new LinearGradient(b.left, 0, b.right, 0, colors, stops, Shader.TileMode.CLAMP));
         }
         @Override public void draw(Canvas c) {
             if (box.isEmpty()) return;
             float r = Math.min(dp(rDp), Math.min(box.width(), box.height()) / 2f);
             p.setColor(0xFFFFFFFF);
             c.drawRoundRect(box, r, r, p);
-            if (shimmer) Fx.shimmer(c, box, r, r, sh);
-            if (topLine) {
-                sh.setShader(new LinearGradient(0, box.top, 0, box.top + Math.max(dp(3), r * 0.7f), 0x80FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-                sh.setStyle(Paint.Style.STROKE);
-                sh.setStrokeWidth(Math.max(1, dp(1)));
-                float px = Math.max(1, dp(1)) * 1.5f;
-                c.drawRoundRect(box.left + px, box.top + px, box.right - px, box.bottom - px, r - px, r - px, sh);
-                sh.setStyle(Paint.Style.FILL);
-                sh.setShader(null);
-            }
         }
         @Override public void getOutline(Outline o) {
             Rect b = getBounds();
             o.setRoundRect(b, Math.min(dp(rDp), Math.min(b.width(), b.height()) / 2f));
+            o.setAlpha(0.45f);   // the soft accent shadow (accent 2 at 45%)
         }
         @Override public void setAlpha(int a) { p.setAlpha(a); }
         @Override public void setColorFilter(ColorFilter cf) {}
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    /** Kept for older call sites: the aurora pill. */
+    /** Kept for older call sites: the main action's fill. */
     public static Drawable underline() { return auroraPill(); }
 
-    /** Frosted Satin glass card with the inner line; the corner is 22dp whatever older call sites ask for. */
-    public static Drawable glassCard(float radiusDp) { return new Glass(Glass.CARD, Math.max(radiusDp, R_CARD)); }
+    /** A raised card; 14dp corners whatever older call sites ask for (12 for small things). */
+    public static Drawable glassCard(float radiusDp) { return new Glass(Glass.CARD, radiusDp <= R_BTN ? R_BTN : R_CARD); }
 
     public static Drawable card() { return glassCard(R_CARD); }
 
-    /** A glass list: rows stacked inside one card with hairlines between them. */
+    /** A list on a raised card: rows of at least 58dp with 10% white hairlines between them, 26dp side padding. */
     public static LinearLayout glassList(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -252,21 +262,19 @@ public final class Ui {
         return l;
     }
 
-    /** A small label: semibold caps, spaced 0.16em (soft accent for a label that names a thing, muted for a section). */
+    /** A small label: 11sp Jost 600, uppercase, tracked 0.16em; soft accent for a label that names a thing, muted for a section. */
     public static TextView kicker(Context c, String s, boolean quiet) {
-        TextView t = text(c, s.toUpperCase(java.util.Locale.ROOT), 11, quiet ? TEXT2 : MINT_SOFT, SEMI);
-        t.setLetterSpacing(0.16f);
-        return t;
+        return capsText(c, s, 11, quiet ? TEXT2 : MINT_SOFT, SEMI);
     }
 
-    /** A section heading row: card title (19, white) on the left, a quiet note or link on the right. */
+    /** A section heading row: a card heading (14.5, capitals) on the left, a quiet note or link on the right. */
     public static LinearLayout section(Context c, String label, CharSequence right) {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
         LinearLayout row = new LinearLayout(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(32));
-        TextView l = heading(c, titleCase(label), 19);
+        TextView l = h2(c, label, 14.5f);
         l.setSingleLine(true);
         l.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(l, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -277,7 +285,7 @@ public final class Ui {
         return box;
     }
 
-    /** The aurora mark: sixteen short rays (kept for the launch art). */
+    /** The mark: sixteen short rays (kept for the launch art). */
     public static class Mark extends View {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         public Mark(Context c) { super(c); p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); }
@@ -293,12 +301,12 @@ public final class Ui {
         }
     }
 
-    /** Aurora gradient across a span (mint, blue, violet). */
+    /** The accent gradient across a span. */
     public static LinearGradient auroraShader(float x0, float y0, float x1, float y1) {
         return new LinearGradient(x0, y0, x1, y1, AURORA, AURORA_STOPS, Shader.TileMode.CLAMP);
     }
 
-    /** Progress bar: a 14% white track with the palette fill, full pill ends, no glow. It holds still. */
+    /** Progress bar: 7dp, a 16% white track, the gradient fill with round ends. Holds still. */
     public static class AuroraBar extends View {
         float value;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -307,7 +315,7 @@ public final class Ui {
         int pad = -1;
         LinearGradient fill;
         int fillW = -1;
-        public AuroraBar(Context c, float thickDp) { super(c); thick = dp(thickDp); }
+        public AuroraBar(Context c, float thickDp) { super(c); thick = dp(7); }
         public void setValue(float v) {
             v = Math.max(0f, Math.min(1f, v));
             if (v == value) return;
@@ -322,7 +330,7 @@ public final class Ui {
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), cy = getHeight() / 2f, r = thick / 2f;
             p.setShader(null);
-            p.setColor(0x24FFFFFF);
+            p.setColor(TRACK);
             rf.set(0, cy - r, w, cy + r);
             c.drawRoundRect(rf, r, r, p);
             if (value <= 0f) return;
@@ -336,40 +344,43 @@ public final class Ui {
     }
 
     /**
-     * Progress ring: a 14% white track and a palette arc with round ends, starting at the top, with the number in
-     * Bai Jamjuree 600 at the centre ("48" and a small muted "%"). The hero ring glows.
+     * Progress ring: a 16% white track and a gradient arc with round ends from the top, no glow, and the number in
+     * light Jost at the centre ("48" and a smaller muted "%" on its baseline).
      */
     public static class Ring extends View {
         float value;
         String num = "", unit = "";
-        boolean glow = true;
         final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG), arc = new Paint(Paint.ANTI_ALIAS_FLAG);
         final android.text.TextPaint tp = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG), up = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
         final RectF rf = new RectF();
         public Ring(Context c) {
             super(c);
-            // the glow is a shadow layer, drawn by the GPU since Android 9 (no software layer to redraw on the CPU)
-            track.setStyle(Paint.Style.STROKE); track.setColor(0x24FFFFFF);
+            track.setStyle(Paint.Style.STROKE); track.setColor(TRACK);
             arc.setStyle(Paint.Style.STROKE); arc.setStrokeCap(Paint.Cap.ROUND);
-            tp.setColor(TEXT); tp.setTypeface(DISPLAY); tp.setTextAlign(Paint.Align.LEFT);
-            up.setColor(TEXT2); up.setTypeface(DISPLAY);
+            tp.setColor(TEXT); tp.setTypeface(LIGHT); tp.setTextAlign(Paint.Align.LEFT); tp.setFontFeatureSettings("tnum");
+            up.setColor(TEXT2); up.setTypeface(REG);
         }
-        public Ring set(float v, String num, String unit) { value = Math.max(0, Math.min(1, v)); this.num = num; this.unit = unit == null ? "" : unit; invalidate(); return this; }
+        public Ring set(float v, String num, String unit) {
+            value = Math.max(0, Math.min(1, v)); this.num = num; this.unit = unit == null ? "" : unit;
+            setContentDescription(num + unit);
+            invalidate();
+            return this;
+        }
         public Ring percent(float v) { return set(v, String.valueOf(Math.round(v * 100)), "%"); }
-        public Ring glow(boolean g) { glow = g; invalidate(); return this; }
+        /** Kept for older call sites: rings do not glow. */
+        public Ring glow(boolean g) { return this; }
         @Override protected void onDraw(Canvas c) {
             float s = Math.min(getWidth(), getHeight()), k = s / 104f;
-            float sw = (glow ? 12 : 9) * k, r = (glow ? 41 : 43) * k, cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float sw = 9 * k, r = 45 * k, cx = getWidth() / 2f, cy = getHeight() / 2f;
             track.setStrokeWidth(sw);
             c.drawCircle(cx, cy, r, track);
             if (value > 0.001f) {
                 arc.setStrokeWidth(sw);
                 arc.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r, AURORA, AURORA_STOPS, Shader.TileMode.CLAMP));
-                if (glow) arc.setShadowLayer(8 * k, 0, 0, alpha(BLUE, 0x95)); else arc.clearShadowLayer();
                 rf.set(cx - r, cy - r, cx + r, cy + r);
                 c.drawArc(rf, -90, Math.max(1, 360 * value), false, arc);
             }
-            float big = (unit.isEmpty() ? 30 : 26) * k, small = 15 * k;
+            float big = (unit.isEmpty() ? 32 : 30) * k, small = 15 * k;
             tp.setTextSize(big); up.setTextSize(small);
             float w1 = tp.measureText(num), w2 = unit.isEmpty() ? 0 : up.measureText(unit) + k;
             float x = cx - (w1 + w2) / 2f;
@@ -380,11 +391,11 @@ public final class Ui {
         }
     }
 
-    /** Slider: an 8dp track, aurora up to the thumb and empty after it, a white 26dp thumb with a soft halo. */
+    /** Slider: an 8dp 16% white track, the gradient only before the thumb, a white 26dp thumb with a 6dp 14% white halo. */
     public static void styleSlider(SeekBar sb, int[] colors) {
         int h = dp(8);
         GradientDrawable track = new GradientDrawable();
-        track.setColor(0x24FFFFFF);
+        track.setColor(TRACK);
         track.setCornerRadius(h / 2f);
         GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, colors == null ? AURORA : colors);
         fill.setCornerRadius(h / 2f);
@@ -399,7 +410,7 @@ public final class Ui {
         sb.setProgressDrawable(ld);
         GradientDrawable halo = new GradientDrawable();
         halo.setShape(GradientDrawable.OVAL);
-        halo.setColor(0x2EFFFFFF);
+        halo.setColor(0x24FFFFFF);
         halo.setSize(dp(38), dp(38));
         GradientDrawable knob = new GradientDrawable();
         knob.setShape(GradientDrawable.OVAL);
@@ -410,86 +421,112 @@ public final class Ui {
         sb.setSplitTrack(false);
         sb.setMinHeight(h);
         sb.setMaxHeight(h);
+        sb.setMinimumHeight(dp(44));
         sb.setBackground(null);
     }
 
-    /** A choice among a few (the segmented look): the chosen one sits on a lit glass pill, white; the rest are muted. */
+    /** A choice among a few, drawn as a chip: chosen = the chip gradient with ink text, the rest quiet chips. */
     public static void styleChoice(TextView t, boolean on, float radiusDp) {
-        t.setTextColor(on ? TEXT : TEXT2);
-        t.setTypeface(MED);
-        t.setBackground(on ? glass(999, 0x29FFFFFF, 0x4DFFFFFF) : glass(999, 0x0FFFFFFF, 0));
+        stylePill(t, on);
     }
 
     /**
-     * A segmented switch whose highlight slides: a glass pill holding the choices, and one lit pill (16% white, a 30%
-     * white edge) that glides to the chosen one in 0.7s with no overshoot. Children are the choices (TextViews).
+     * Day / Week / Month style choices: the options as text, the chosen one in white 600 over a 3dp gradient underline
+     * as wide as its word. On a change the underline stretches toward the new choice for 240ms, then settles under it
+     * for 240ms; a tap during the move starts from wherever the underline is. Children are the choices (TextViews).
      */
     public static class Seg extends LinearLayout {
-        final GradientDrawable ind = glass(999, 0x29FFFFFF, 0x4DFFFFFF);
+        final Paint ind = new Paint(Paint.ANTI_ALIAS_FLAG);
         int chosen = -1;
-        float x, w;
+        float l = -1, r = -1;
         android.animation.ValueAnimator anim;
         public Seg(Context c) {
             super(c);
-            setPadding(dp(5), dp(5), dp(5), dp(5));
-            setBackground(new Glass(Glass.FLOAT, 999).inner(false));
             setWillNotDraw(false);
+            setMinimumHeight(dp(44));
         }
         public TextView add(String label) {
-            TextView t = text(getContext(), label, 14, TEXT2, MED);
+            TextView t = text(getContext(), label, 14, TEXT2, REG);
             t.setGravity(Gravity.CENTER);
             t.setSingleLine(true);
-            LayoutParams lp = new LayoutParams(0, dp(40), 1f);
+            LayoutParams lp = new LayoutParams(0, dp(44), 1f);
             if (getChildCount() > 0) lp.leftMargin = dp(4);
             addView(t, lp);
             pressable(t);
             return t;
         }
-        /** Chooses a child; slides the highlight there unless this is the first placement. */
+        @Override public void addView(View child, int index, ViewGroup.LayoutParams params) {
+            if (child instanceof TextView) {
+                TextView t = (TextView) child;
+                t.setBackground(null);
+                t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                t.setTypeface(REG);
+                t.setTextColor(TEXT2);
+                if (t.getMinHeight() < dp(44)) t.setMinHeight(dp(44));
+                t.setFocusable(true);
+            }
+            super.addView(child, index, params);
+        }
+        float[] target(View v) {
+            float w = v instanceof TextView ? Math.min(v.getWidth(), ((TextView) v).getPaint().measureText(((TextView) v).getText().toString())) : v.getWidth();
+            w = Math.max(w, dp(20));
+            float cx = v.getLeft() + v.getWidth() / 2f;
+            return new float[]{cx - w / 2f, cx + w / 2f};
+        }
+        /** Chooses a child; the underline travels there unless this is the first placement or motion is off. */
         public void choose(int i, boolean animate) {
             if (i == chosen) return;
             int prev = chosen;
             chosen = i;
-            for (int k = 0; k < getChildCount(); k++) if (getChildAt(k) instanceof TextView) ((TextView) getChildAt(k)).setTextColor(k == i ? TEXT : TEXT2);
+            for (int k = 0; k < getChildCount(); k++) if (getChildAt(k) instanceof TextView) {
+                TextView t = (TextView) getChildAt(k);
+                t.setTextColor(k == i ? TEXT : TEXT2);
+                t.setTypeface(k == i ? SEMI : REG);
+                t.setSelected(k == i);
+            }
             final View to = getChildAt(i);
             if (to == null) return;
-            if (!animate || prev < 0 || to.getWidth() == 0 || !Fx.motion()) { x = -1; invalidate(); return; }
-            final float fx = x, fw = w;
+            if (!animate || prev < 0 || to.getWidth() == 0 || l < 0 || !Fx.motion()) { l = r = -1; invalidate(); return; }
+            final float fl = l, fr = r;
+            final float[] d = target(to);
             if (anim != null) anim.cancel();
             anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
-            anim.setDuration(700);
-            anim.setInterpolator(floaty());
+            anim.setDuration(SLIDE);
+            anim.setInterpolator(new android.view.animation.LinearInterpolator());
+            final android.view.animation.Interpolator e = floaty();
+            final boolean right = d[0] > fl;
             anim.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
                 public void onAnimationUpdate(android.animation.ValueAnimator a) {
                     float f = (Float) a.getAnimatedValue();
-                    x = fx + (to.getLeft() - fx) * f;
-                    w = fw + (to.getWidth() - fw) * f;
+                    // first half: the leading edge reaches the new word; second half: the trailing edge follows it
+                    float lead = e.getInterpolation(Math.min(1f, f * 2f)), trail = e.getInterpolation(Math.max(0f, f * 2f - 1f));
+                    if (right) { r = fr + (d[1] - fr) * lead; l = fl + (d[0] - fl) * trail; }
+                    else { l = fl + (d[0] - fl) * lead; r = fr + (d[1] - fr) * trail; }
                     invalidate();
                 }
             });
             anim.start();
-            Fx.spark(to);
         }
-        @Override protected void onLayout(boolean ch, int l, int t, int r, int b) {
-            super.onLayout(ch, l, t, r, b);
-            if ((anim == null || !anim.isRunning()) && chosen >= 0 && chosen < getChildCount()) x = -1;
+        @Override protected void onLayout(boolean ch, int lft, int t, int rt, int b) {
+            super.onLayout(ch, lft, t, rt, b);
+            if ((anim == null || !anim.isRunning()) && chosen >= 0 && chosen < getChildCount()) l = r = -1;
         }
         @Override protected void dispatchDraw(Canvas c) {
-            View to = chosen >= 0 && chosen < getChildCount() ? getChildAt(chosen) : null;
-            if (to != null) {
-                if (x < 0) { x = to.getLeft(); w = to.getWidth(); }
-                ind.setBounds(Math.round(x), to.getTop(), Math.round(x + w), to.getBottom());
-                ind.draw(c);
-            }
             super.dispatchDraw(c);
+            View to = chosen >= 0 && chosen < getChildCount() ? getChildAt(chosen) : null;
+            if (to == null || to.getWidth() == 0) return;
+            if (l < 0) { float[] d = target(to); l = d[0]; r = d[1]; }
+            float h = dp(3), y = to.getBottom() - h - dp(2);
+            ind.setShader(new LinearGradient(l, 0, r, 0, AURORA, AURORA_STOPS, Shader.TileMode.CLAMP));
+            c.drawRoundRect(l, y, r, y + h, h / 2, h / 2, ind);
         }
     }
 
     /** Warm cover tones (dusk, ember, moss, clay): books stay warm and distinct from the slate UI. */
     public static final int[] COVER_TONES = {0xFF635C71, 0xFF5F5951, 0xFF4F5E57, 0xFF6E5452};
 
-    /** Glass for floating things (bars, the dock, the resume pill, the search pill): denser, so pages never show through. */
-    public static Drawable frost(float radiusDp) { return new Glass(Glass.FLOAT, radiusDp); }
+    /** The raised surface for floating things (bars, the dock, the resume card, the search field). Opaque, so pages never show through. */
+    public static Drawable frost(float radiusDp) { return new Glass(Glass.FLOAT, radiusDp >= 999 ? R_BTN : Math.min(radiusDp, R_CARD)); }
 
     static int blend(int a, int b, float t) {
         int r = Math.round(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t);
@@ -503,10 +540,9 @@ public final class Ui {
     public static void init(Context c) {
         density = c.getResources().getDisplayMetrics().density;
         loadFonts(c);
-        applyPalette(paletteIndex(c.getSharedPreferences("folio", Context.MODE_PRIVATE).getString("palette", "selenite")));
     }
 
-    /** Moonglass has one light per palette; any old accent choice reads as it. */
+    /** Duskfall has one soft accent; any old accent choice reads as it. */
     public static int accentColor(Context c, String key) { return SOFT_TEAL; }
 
     public static int alpha(int color, int a) { return (color & 0x00FFFFFF) | (a << 24); }
@@ -543,17 +579,21 @@ public final class Ui {
         return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
-    /** Press: dips to 96% and eases back, 0.3s each way on the float curve. Returns false so clicks still fire. */
+    /** Press: swells to 1.045 over 160ms, then eases back over 160ms. Returns false so clicks still fire. */
     public static void pressable(final View v) {
         v.setOnTouchListener(new View.OnTouchListener() {
             public boolean onTouch(View view, MotionEvent e) {
+                if (!Fx.motion()) return false;
                 switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(300).setInterpolator(floaty()).start();
+                    case MotionEvent.ACTION_DOWN: {
+                        // buttons swell to 1.045; wide surfaces (rows, cards) grow by at most 6dp a side so they stay inside their list
+                        float k = view.getWidth() > 0 ? Math.min(1.045f, 1f + dp(12) / (float) view.getWidth()) : 1.045f;
+                        view.animate().scaleX(k).scaleY(k).setDuration(PRESS).setInterpolator(floaty()).start();
                         break;
+                    }
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        view.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(floaty()).start();
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(PRESS).setInterpolator(floaty()).start();
                         break;
                 }
                 return false;
@@ -561,25 +601,54 @@ public final class Ui {
         });
     }
 
-    /** The Moonglass float, cubic-bezier(.45,.05,.25,1): slow and weightless, no overshoot. */
+    /** Glide: cubic-bezier(.45,.05,.25,1), no overshoot. */
     public static android.view.animation.Interpolator floaty() { return new android.view.animation.PathInterpolator(0.45f, 0.05f, 0.25f, 1f); }
 
-    /** Kept name: Moonglass has no spring, so this is the float. */
+    /** Kept names: everything uses Glide. */
     public static android.view.animation.Interpolator spring() { return floaty(); }
-
-    /** Things coming on screen and leaving it: the float. */
     public static android.view.animation.Interpolator easeOut() { return floaty(); }
     public static android.view.animation.Interpolator easeIn() { return floaty(); }
 
-    /** Motion timings (ms): a highlight slides in 700, new content rises 34dp over 1100, 60 between blocks. */
-    public static final int SLIDE = 700, RISE = 1100, STAGGER = 60, RISE_DP = 34;
+    /** Glide timings (ms): travel 480, content rises 24dp over 900, 65 between groups (at most five steps), a press 160. */
+    public static final int SLIDE = 480, RISE = 900, STAGGER = 65, RISE_DP = 24, PRESS = 160, MAX_STAGGER_STEPS = 5;
 
-    /** New content rises in: from 34dp below and clear, over 1.1s, after the given number of blocks. */
+    /** New content rises in from 24dp below over 900ms, 65ms after the block before it (up to 325ms). Never blocks input. */
     public static void rise(View v, int index) {
         if (!Fx.motion()) return;
         v.setAlpha(0f);
         v.setTranslationY(dp(RISE_DP));
-        v.animate().alpha(1f).translationY(0).setStartDelay((long) STAGGER * Math.min(index, 6)).setDuration(RISE).setInterpolator(floaty()).start();
+        v.animate().alpha(1f).translationY(0).setStartDelay((long) STAGGER * Math.min(index, MAX_STAGGER_STEPS)).setDuration(RISE).setInterpolator(floaty()).start();
+    }
+
+    /**
+     * Raised surfaces draw their shadows past their own bounds, so the views holding them must not clip their children.
+     * Walks a screen and turns child clipping off everywhere except in a group holding a scrolling list that draws past
+     * its padding and does not fill the group (that one still has to be cut at its edge).
+     */
+    public static void unclip(View v) {
+        if (!(v instanceof ViewGroup)) return;
+        ViewGroup g = (ViewGroup) v;
+        boolean keep = false;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View ch = g.getChildAt(i);
+            if (scroller(ch) && !((ViewGroup) ch).getClipToPadding()
+                    && (ch.getLeft() > 0 || ch.getTop() > 0 || ch.getRight() < g.getWidth() || ch.getBottom() < g.getHeight())) keep = true;
+        }
+        if (!keep && g.getClipChildren()) g.setClipChildren(false);
+        // a group also cuts its children at its own edges unless told otherwise; a scrolling list keeps that (it is its viewport)
+        if (!keep && !scroller(g) && g.getClipToPadding()) g.setClipToPadding(false);
+        for (int i = 0; i < g.getChildCount(); i++) unclip(g.getChildAt(i));
+    }
+
+    static boolean scroller(View v) {
+        return v instanceof ScrollView || v instanceof HorizontalScrollView || v instanceof AbsListView;
+    }
+
+    /** Keeps a screen unclipped as it changes (sheets, rows and bars come and go). */
+    public static void keepUnclipped(final View root) {
+        root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            public void onGlobalLayout() { unclip(root); }
+        });
     }
 
     public static int dp(float v) { return Math.round(v * density); }
@@ -634,77 +703,92 @@ public final class Ui {
         return t;
     }
 
-    /** A 44dp round glass button with a line icon; the main action (accent fill asked for) is filled with the aurora. */
+    /** A 48dp round icon button: white 12% with a 22dp line icon; the main one (accent fill asked for) takes the accent 1-2 gradient and ink. */
     public static View iconButton(Context c, int icon, int iconColor, int fill) {
         FrameLayout f = new FrameLayout(c);
         boolean main = fill == ACCENT;
-        if (main) f.setBackground(new AuroraFill(999, false));
-        else f.setBackground(glassCircle());
+        if (main) {
+            GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{MINT, BLUE});
+            g.setShape(GradientDrawable.OVAL);
+            f.setBackground(g);
+        } else f.setBackground(glassCircle());
         ImageView iv = new ImageView(c);
-        iv.setImageDrawable(new Ic(icon, main ? INK : iconColor == TEXT ? TEXT : iconColor));
-        f.addView(iv, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
-        f.setLayoutParams(new ViewGroup.LayoutParams(dp(44), dp(44)));
+        iv.setImageDrawable(new Ic(icon, main ? INK : iconColor));
+        f.addView(iv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        f.setLayoutParams(new ViewGroup.LayoutParams(dp(48), dp(48)));
         f.setClickable(true);
+        f.setFocusable(true);
         return f;
     }
 
-    public static Drawable glassCircle() { return new Glass(Glass.CIRCLE, 0); }
+    /** The round icon button's fill: white 12%. */
+    public static Drawable glassCircle() {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(RAISED);
+        return g;
+    }
 
-    /** A bare line icon (no circle) for bars and docks. */
+    /** A bare 22dp line icon (no circle) for bars and docks, on a 48dp touch target. */
     public static View barButton(Context c, int icon, int color) {
         FrameLayout f = new FrameLayout(c);
         ImageView iv = new ImageView(c);
         iv.setImageDrawable(new Ic(icon, color));
         iv.setTag("icon");
         f.addView(iv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-        f.setLayoutParams(new ViewGroup.LayoutParams(dp(46), dp(46)));
+        f.setLayoutParams(new ViewGroup.LayoutParams(dp(48), dp(48)));
         f.setClickable(true);
+        f.setFocusable(true);
         pressable(f);
         return f;
     }
 
-    /** A chip: a 40dp pill. Chosen = palette fill with ink text and the shimmer; not chosen = 6% white with a 30% white edge. */
+    /** A chip: 44dp tall, 12dp corners. Chosen = accent 1 to 3 with ink 600; not chosen = white 7% with a 28% white edge. */
     public static TextView pill(Context c, String s, boolean on) {
-        TextView t = text(c, s, 14, TEXT, MED);
+        TextView t = text(c, s, 14, TEXT, REG);
         t.setPadding(dp(16), 0, dp(16), 0);
-        t.setMinHeight(dp(40));
+        t.setMinHeight(dp(44));
         t.setGravity(Gravity.CENTER);
+        t.setFocusable(true);
         stylePill(t, on);
         return t;
     }
 
+    static final int[] CHIP = {0xFFBAF8F0, 0xFFE4C0F4};
+    static final float[] CHIP_STOPS = {0f, 1f};
+
     public static void stylePill(TextView t, boolean on) {
         t.setTextColor(on ? INK : TEXT);
-        if (on) t.setBackground(new AuroraFill(999, false));
-        else t.setBackground(glass(999, 0x0FFFFFFF, 0x4DFFFFFF));
+        t.setTypeface(on ? SEMI : REG);
+        t.setSelected(on);
+        if (on) t.setBackground(new AuroraFill(R_BTN, false).colors(CHIP, CHIP_STOPS));
+        else t.setBackground(glass(R_BTN, 0x12FFFFFF, 0x47FFFFFF));
     }
 
-    /**
-     * A text field on glass (search is a full pill, a box field has 22dp corners): 56dp tall, muted placeholder, and
-     * the edge turns accent 2 while it has focus.
-     */
+    /** A field on a raised surface: 54dp, 12dp corners, muted placeholder; the edge turns accent 2 while it has focus. */
     public static void fieldGlass(final EditText et, boolean pill) {
-        final Glass g = new Glass(Glass.CARD, pill ? 999 : R_CARD).inner(false);
+        final Glass g = new Glass(Glass.CARD, R_BTN);
         et.setBackground(g);
-        et.setMinHeight(dp(56));
+        et.setMinHeight(dp(54));
         et.setPadding(dp(18), dp(14), dp(18), dp(14));
         et.setTextColor(TEXT);
         et.setHintTextColor(TEXT2);
         et.setTypeface(REG);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         et.setHighlightColor(alpha(BLUE, 0x55));
         focusEdge(et, g);
     }
 
-    /** Turns a glass's edge accent 2 while the field has focus. */
+    /** Turns a surface's edge accent 2 while the field has focus. */
     public static void focusEdge(final View field, final Glass g) {
         final View.OnFocusChangeListener prev = field.getOnFocusChangeListener();
         field.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean has) { g.edge(has ? BLUE : STROKE); if (prev != null) prev.onFocusChange(v, has); }
+            public void onFocusChange(View v, boolean has) { g.edge(has ? BLUE : 0); if (prev != null) prev.onFocusChange(v, has); }
         });
         if (field.hasFocus()) g.edge(BLUE);
     }
 
-    /** An underline field, for inside a card or sheet: 44dp, a 1.5dp 40% white line, the palette gradient when focused. */
+    /** An underline field, for inside a card or sheet: 44dp, a 1.5dp 35% white line, the accent gradient when focused. */
     public static void underline(final EditText et) {
         final Underline u = new Underline();
         et.setBackground(u);
@@ -728,7 +812,7 @@ public final class Ui {
             Rect b = getBounds();
             float h = dp(1.5f);
             if (focused) { p.setColor(0xFFFFFFFF); p.setShader(auroraShader(b.left, 0, b.right, 0)); }
-            else { p.setShader(null); p.setColor(0x66FFFFFF); }
+            else { p.setShader(null); p.setColor(0x59FFFFFF); }
             c.drawRect(b.left, b.bottom - h, b.right, b.bottom, p);
         }
         @Override public boolean getPadding(Rect r) { r.set(0, dp(10), 0, dp(10)); return true; }
@@ -737,11 +821,17 @@ public final class Ui {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    /** A checkbox: 26dp, 9dp corners, a 55% white edge on 6% white; checked = the palette (diagonal) with an ink tick. */
+    /** A checkbox: 26dp, 7dp corners, a 1.5dp 50% white edge on white 6%; checked = the gradient (diagonal) with an ink tick. */
     public static Drawable checkbox(boolean on) {
-        if (!on) return glass(9, 0x0FFFFFFF, 0x8CFFFFFF);
+        if (!on) {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(0x0FFFFFFF);
+            g.setCornerRadius(dp(R_CHECK));
+            g.setStroke(Math.max(1, dp(1.5f)), 0x80FFFFFF);
+            return g;
+        }
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, AURORA);
-        g.setCornerRadius(dp(9));
+        g.setCornerRadius(dp(R_CHECK));
         Ic tick = new Ic(Ic.CHECK, INK);
         LayerDrawable ld = new LayerDrawable(new Drawable[]{g, tick});
         ld.setLayerInset(1, dp(4), dp(4), dp(4), dp(4));
@@ -760,9 +850,10 @@ public final class Ui {
         WindowManager.LayoutParams lp = w.getAttributes();
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         w.setAttributes(lp);
-        w.setBackgroundDrawable(new Backdrop(a instanceof LibraryActivity));
+        w.setBackgroundDrawable(new Backdrop());
         WindowInsetsController ic = insets(a);
         if (ic != null) ic.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        keepUnclipped(w.getDecorView());
     }
 
     /** Window insets controller, safe to call before setContentView (Android 17 returns no decor until it's built). */
@@ -774,8 +865,8 @@ public final class Ui {
     }
 
     /**
-     * A toast: a glass pill with a palette dot that slides up near the bottom for about two seconds. Inside an activity
-     * it is drawn in the app (so it wears Moonglass); elsewhere it falls back to the system toast.
+     * A toast: a full pill in the sheet fill with an accent 1 dot, rising 30dp into place 98dp above the bottom over
+     * 480ms, for about two seconds. Inside an activity it is drawn in the app; elsewhere it is the system toast.
      */
     public static void toast(Context c, String s) {
         if (!(c instanceof Activity)) { Toast.makeText(c, s, Toast.LENGTH_SHORT).show(); return; }
@@ -789,7 +880,8 @@ public final class Ui {
         t.setTag("sk-toast");
         t.setGravity(Gravity.CENTER_VERTICAL);
         t.setPadding(dp(18), dp(12), dp(20), dp(12));
-        t.setBackground(new Glass(Glass.FLOAT, 999).noGlare());
+        t.setBackground(new Glass(Glass.TOAST, 999));
+        t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         View dot = new View(a);
         GradientDrawable dg = new GradientDrawable();
         dg.setShape(GradientDrawable.OVAL);
@@ -798,7 +890,7 @@ public final class Ui {
         LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(10), dp(10));
         dl.rightMargin = dp(12);
         t.addView(dot, dl);
-        TextView tv = text(a, s, 14, TEXT, MED);
+        TextView tv = text(a, s, 14, TEXT, REG);
         tv.setMaxLines(3);
         t.addView(tv, new LinearLayout.LayoutParams(-2, -2));
         int navB = 0;
@@ -809,10 +901,13 @@ public final class Ui {
         lp.leftMargin = lp.rightMargin = dp(24);
         t.setElevation(dp(48));
         host.addView(t, lp);
-        t.setAlpha(0f);
-        t.setTranslationY(dp(30));
-        t.animate().alpha(1f).translationY(0).setDuration(SLIDE).setInterpolator(floaty()).start();
+        if (Fx.motion()) {
+            t.setAlpha(0f);
+            t.setTranslationY(dp(30));
+            t.animate().alpha(1f).translationY(0).setDuration(SLIDE).setInterpolator(floaty()).start();
+        }
         t.postDelayed(new Runnable() { public void run() {
+            if (!Fx.motion()) { host.removeView(t); return; }
             t.animate().alpha(0f).translationY(dp(30)).setDuration(SLIDE).setInterpolator(floaty())
                     .withEndAction(new Runnable() { public void run() { host.removeView(t); } }).start();
         } }, 1800 + SLIDE);

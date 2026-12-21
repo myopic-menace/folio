@@ -560,8 +560,8 @@ public class ReaderActivity extends Activity {
                 boolean changed = cut.top != cutTop || cut.left != cutLeft || cut.right != cutRight;
                 cutTop = cut.top; cutLeft = cut.left; cutRight = cut.right;
                 sysTop = sys.top; sysBottom = sys.bottom;
-                topBar.setPadding(Ui.dp(12) + sys.left, sys.top + Ui.dp(10), Ui.dp(12) + sys.right, Ui.dp(6));
-                bottomBar.setPadding(Ui.dp(12) + sys.left, 0, Ui.dp(12) + sys.right, sys.bottom + Ui.dp(14));
+                topBar.setPadding(Ui.dp(20) + sys.left, sys.top + Ui.dp(10), Ui.dp(20) + sys.right, Ui.dp(6));
+                bottomBar.setPadding(Ui.dp(20) + sys.left, 0, Ui.dp(20) + sys.right, sys.bottom + Ui.dp(14));
                 if (changed && web.getUrl() != null) pushCss();
                 return in;
             }
@@ -1213,7 +1213,7 @@ public class ReaderActivity extends Activity {
         size.setGravity(Gravity.CENTER_VERTICAL);
         size.setBackground(Ui.glassCard(14));
         size.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
-        final TextView sizeVal = Ui.text(this, String.valueOf(st.fontSize()), 26, Ui.TEXT, Ui.DISPLAY);
+        final TextView sizeVal = Ui.tabular(Ui.text(this, String.valueOf(st.fontSize()), 30, Ui.TEXT, Ui.LIGHT));
         sizeVal.setGravity(Gravity.CENTER);
         sizeVal.setIncludeFontPadding(false);
         View minus = Ui.iconButton(this, Ic.MINUS, Ui.TEXT, 0);
@@ -1226,7 +1226,7 @@ public class ReaderActivity extends Activity {
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setGravity(Gravity.CENTER_HORIZONTAL);
         mid.addView(sizeVal);
-        TextView sizeLab = Ui.text(this, "Text Size", 13, Ui.TEXT2, Ui.REG);
+        TextView sizeLab = Ui.text(this, "Text size", 13, Ui.TEXT2, Ui.REG);
         sizeLab.setGravity(Gravity.CENTER);
         sizeLab.setPadding(0, Ui.dp(4), 0, 0);
         mid.addView(sizeLab);
@@ -1254,8 +1254,8 @@ public class ReaderActivity extends Activity {
         } }));
         if (!sheet && !deck) list.addView(choiceRow("Layout", new String[]{"Pages", "Scroll"}, paged() ? 0 : 1, new Pick() { public void pick(int i) {
             st.put(note ? "paged_note" : "paged_book", i == 0); pushCss(); } }));
-        if (!sheet) list.addView(choiceRow("Page Turn", new String[]{"Slide", "Fade", "Instant"}, st.prefs.getInt("turn", 0), new Pick() { public void pick(int i) { st.put("turn", i); pushOpts(); } }));
-        list.addView(linkRow("More Settings", sheet || deck ? "Volume keys, warm tint, rotation" : "Justify, tap zones, warm tint, clock", new Runnable() { public void run() { moreSheet(); } }));
+        if (!sheet) list.addView(choiceRow("Page turn", new String[]{"Slide", "Fade", "Instant"}, st.prefs.getInt("turn", 0), new Pick() { public void pick(int i) { st.put("turn", i); pushOpts(); } }));
+        list.addView(linkRow("More settings", sheet || deck ? "Volume keys, warm tint, rotation" : "Justify, tap zones, warm tint, clock", new Runnable() { public void run() { moreSheet(); } }));
         c.addView(list, lp(12));
         if (sheet || deck) {
             TextView zh = Ui.text(this, sheet ? "Pinch the grid to zoom. Tap anywhere for the menu." : "Pinch to zoom into slides.", 12, Ui.TEXT3, Ui.REG);
@@ -1282,14 +1282,14 @@ public class ReaderActivity extends Activity {
         c.addView(Sheet.toggleRow(this, "Clock & battery in footer", null, st.prefs.getBoolean("clock", false), new Sheet.OnToggle() {
             public void toggled(boolean on) { st.put("clock", on); updateTick(); updateFooter(); } }));
         if (!sheet) {
-            View tz = choiceRow("Tap Zones", new String[]{"Back · Next", "All next", "Next · Back"}, st.prefs.getInt("tapmode", 0), new Pick() { public void pick(int i) { st.put("tapmode", i); pushOpts(); } });
+            View tz = choiceRow("Tap zones", new String[]{"Back · Next", "All next", "Next · Back"}, st.prefs.getInt("tapmode", 0), new Pick() { public void pick(int i) { st.put("tapmode", i); pushOpts(); } });
             tz.setTag(Sheet.ROW);
             c.addView(tz);
         }
         View rot = choiceRow("Rotation", new String[]{"Auto", "Portrait", "Landscape"}, st.prefs.getInt("rotation", 0), new Pick() { public void pick(int i) { st.put("rotation", i); applyRotation(ReaderActivity.this, st); } });
         rot.setTag(Sheet.ROW);
         c.addView(rot);
-        TextView wl = Ui.text(this, "Warm Tint", 17, Ui.TEXT, Ui.DISPLAY);
+        TextView wl = Ui.kicker(this, "Warm tint", true);
         wl.setPadding(Ui.dp(22), Ui.dp(18), Ui.dp(22), Ui.dp(10));
         c.addView(wl);
         View warm = warmSlider();
@@ -1318,7 +1318,7 @@ public class ReaderActivity extends Activity {
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setMinimumHeight(Ui.dp(52));
-        TextView n = Ui.text(this, Ui.titleCase(name), 15, Ui.TEXT, Ui.SEMI);
+        TextView n = Ui.text(this, name, 15, Ui.TEXT, Ui.REG);
         head.addView(n, new LinearLayout.LayoutParams(0, -2, 1f));
         final TextView val = Ui.text(this, opts[Math.max(0, Math.min(sel, opts.length - 1))], 14, Ui.TEXT2, Ui.REG);
         head.addView(val);
@@ -1357,7 +1357,7 @@ public class ReaderActivity extends Activity {
         head.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(Ui.text(this, Ui.titleCase(name), 15, Ui.TEXT, Ui.SEMI));
+        col.addView(Ui.text(this, name, 15, Ui.TEXT, Ui.REG));
         TextView st2 = Ui.text(this, sub, 13, Ui.TEXT2, Ui.REG);
         st2.setPadding(0, Ui.dp(3), 0, 0);
         st2.setSingleLine(true);
@@ -1462,7 +1462,7 @@ public class ReaderActivity extends Activity {
 
     void styleSeg(TextView t, boolean on) {
         t.setTextColor(on ? Ui.TEXT : Ui.TEXT2);
-        t.setBackground(on ? Ui.glass(999, 0x29FFFFFF, 0x4DFFFFFF) : null);
+        t.setBackground(on ? Ui.glass(Ui.R_BTN, 0x1FFFFFFF, 0x29FFFFFF) : null);
     }
 
 
@@ -1597,7 +1597,7 @@ public class ReaderActivity extends Activity {
         noteEt.setMaxLines(6);
         noteEt.setGravity(Gravity.TOP);
         noteEt.setText(hl.note == null ? "" : hl.note);
-        noteEt.setBackground(Ui.glass(16, 0, Ui.STROKE));
+        noteEt.setBackground(Ui.glass(Ui.R_BTN, 0x0FFFFFFF, Ui.STROKE));
         noteEt.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
         LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, -2);
         nl.topMargin = Ui.dp(12);
@@ -1635,7 +1635,7 @@ public class ReaderActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
         sv.addView(c);
-        Sheet.show(this, root, sv, null).lightScrim().onDismiss(new Runnable() { public void run() { hideKeyboard(noteEt); } });
+        Sheet.show(this, root, sv, null).lightScrim().onDismiss(new Runnable() { public void run() { hideKeyboard(noteEt); } }).guard(null);
         if (focusNote) {
             noteEt.requestFocus();
             noteEt.postDelayed(new Runnable() { public void run() {
@@ -1773,7 +1773,7 @@ public class ReaderActivity extends Activity {
         et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         et.setText(lastQuery);
         et.setSelection(lastQuery.length());
-        et.setBackground(Ui.glass(20, 0, Ui.STROKE));
+        et.setBackground(Ui.glass(Ui.R_BTN, 0x0FFFFFFF, Ui.STROKE));
         et.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
         Ic sic = new Ic(Ic.SEARCH, Ui.TEXT2);
         sic.setBounds(0, 0, Ui.dp(18), Ui.dp(18));
@@ -1974,17 +1974,23 @@ public class ReaderActivity extends Activity {
         imageOverlay.setElevation(Ui.dp(30));
         ZoomView zv = new ZoomView(bm);
         imageOverlay.addView(zv, new FrameLayout.LayoutParams(-1, -1));
-        View x = Ui.iconButton(this, Ic.CLOSE, Ui.TEXT, 0x66000000);
+        // Duskfall overlays have no X: a quiet Close (Back closes it too)
+        TextView x = Ui.quiet(this, "Close");
+        x.setTextColor(Ui.TEXT);
+        x.setBackground(Ui.glass(Ui.R_BTN, 0x66000000, 0));
+        x.setContentDescription("Close picture");
         x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { closeImage(); } });
-        FrameLayout.LayoutParams xl = new FrameLayout.LayoutParams(Ui.dp(44), Ui.dp(44), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams xl = new FrameLayout.LayoutParams(-2, Ui.dp(48), Gravity.TOP | Gravity.END);
         xl.topMargin = Math.max(cutTop, sysTop) + Ui.dp(10);
         xl.rightMargin = Ui.dp(14);
         imageOverlay.addView(x, xl);
         root.addView(imageOverlay, new FrameLayout.LayoutParams(-1, -1));
-        imageOverlay.setAlpha(0f);
-        imageOverlay.animate().alpha(1f).setDuration(220).start();
-        zv.setScaleX(0.92f); zv.setScaleY(0.92f);
-        zv.animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(Ui.easeOut()).start();
+        if (Fx.motion()) {
+            imageOverlay.setAlpha(0f);
+            imageOverlay.animate().alpha(1f).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
+            zv.setTranslationY(Ui.dp(Ui.RISE_DP));
+            zv.animate().translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             android.window.OnBackInvokedCallback cb = new android.window.OnBackInvokedCallback() { public void onBackInvoked() { closeImage(); } };
             imageBack = cb;
@@ -2084,7 +2090,7 @@ public class ReaderActivity extends Activity {
             float v = drag >= 0 ? drag : value;
             float l = pad(), r = getWidth() - pad(), cy = getHeight() / 2f, th = Ui.dp(8);
             p.setShader(null);
-            p.setColor(0x24FFFFFF);
+            p.setColor(Ui.TRACK);
             c.drawRoundRect(l, cy - th / 2, r, cy + th / 2, th, th, p);
             float x = l + (r - l) * v;
             p.setColor(0xFFFFFFFF);   // a shader takes the paint's alpha
@@ -2100,7 +2106,7 @@ public class ReaderActivity extends Activity {
                 }
             }
             float k = Ui.dp(drag >= 0 ? 15 : 13);
-            p.setColor(0x2EFFFFFF);
+            p.setColor(0x24FFFFFF);
             c.drawCircle(x, cy, k + Ui.dp(6), p);
             p.setColor(0xFFFFFFFF);
             p.setShadowLayer(Ui.dp(6), 0, Ui.dp(2), 0x80000000);

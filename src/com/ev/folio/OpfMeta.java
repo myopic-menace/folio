@@ -178,7 +178,13 @@ final class OpfMeta {
         return v.replaceAll("[ \\t\\r]+", " ").replaceAll(" ?\\n ?", "\n").replaceAll("\\n{3,}", "\n\n").trim();
     }
 
-    static float num(String s) { try { return s == null ? 0 : Float.parseFloat(s.trim()); } catch (Exception e) { return 0; } }
+    /** A place in a series; 0 when it isn't a number (or is "NaN" or endless, which Java would read as one). */
+    static float num(String s) {
+        try {
+            float f = s == null ? 0 : Float.parseFloat(s.trim());
+            return Float.isNaN(f) || Float.isInfinite(f) ? 0 : f;
+        } catch (Exception e) { return 0; }
+    }
 
     // ---------------- write ----------------
     /** Applies only what differs between old and now, so untouched parts of the OPF keep their exact bytes. */

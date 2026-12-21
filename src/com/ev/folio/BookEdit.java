@@ -40,15 +40,54 @@ final class BookEdit {
         return n;
     }
 
+    /** The file as it was, put here just before its book is overwritten and made the Undo copy once that went well. */
+    static File aside(Context c, Store.Book b) { return new File(dir(c), b.id + ASIDE); }
+    static final String ASIDE = ".next.epub";
+
     /** Deletes backups older than the given number of days (0 keeps everything; -1 deletes all). */
     static void prune(Context c, int days) {
         if (days == 0) return;
         long cut = System.currentTimeMillis() - days * 86400000L;
         File[] fs = dir(c).listFiles();
-        if (fs != null) for (File f : fs) if (days < 0 || f.lastModified() < cut) f.delete();
+        if (fs != null) for (File f : fs) if (!f.getName().endsWith(ASIDE) && (days < 0 || f.lastModified() < cut)) f.delete();
     }
 
-    static void forget(Context c, Store.Book b) { original(c, b).delete(); previous(c, b).delete(); }
+    /**
+     * Folio was closed (or the phone went off) while a book was being overwritten: a book that no longer opens gets its
+     * earlier file back, any other keeps that file for Undo. Run once when the library opens, before old backups go.
+     */
+    static void recover(Context c) {
+        File[] fs = dir(c).listFiles();
+        if (fs == null) return;
+        boolean any = false;
+        for (File f : fs) {
+            if (!f.getName().endsWith(ASIDE)) continue;
+            any = true;
+            Store.Book b = Store.get(c).byId(f.getName().substring(0, f.getName().length() - ASIDE.length()));
+            if (b == null) { f.delete(); continue; }
+            if (!claim(b)) continue;        // being changed right now
+            try {
+                boolean opens, same = false;
+                try (Docs.Handle h = Docs.file(c, b); Epub e = new Epub(h.file)) { opens = !e.spine.isEmpty(); same = h.file.length() == f.length(); } catch (Throwable t) { opens = false; }
+                if (opens && same) { f.delete(); continue; }        // it hadn't started writing
+                if (!opens && replace(c, b, f, null) == null) { f.delete(); continue; }
+                keep(c, b, f);
+            } catch (Throwable t) {
+                t.printStackTrace();
+            } finally { release(b); }
+        }
+        if (any) Store.get(c).save();
+    }
+
+    /** Makes a copy of the book as it was the one Undo goes back to. */
+    private static void keep(Context c, Store.Book b, File was) throws IOException {
+        File first = original(c, b), prev = previous(c, b);
+        if (!first.exists() && prev.exists()) move(prev, first);    // the original's time was up: the next oldest takes its place
+        if (!first.exists()) move(was, first);
+        else { prev.delete(); move(was, prev); }
+    }
+
+    static void forget(Context c, Store.Book b) { original(c, b).delete(); previous(c, b).delete(); aside(c, b).delete(); }
 
     // ---------------- the one way files get changed ----------------
     /** Returns null when the file was changed, NO_CHANGE when the job had nothing to do, otherwise a short reason (file untouched). */
@@ -57,6 +96,8 @@ final class BookEdit {
 
     /** Reason given when another change to the same book is still running. */
     static final String BUSY = "Folio is still changing this book — try again in a moment";
+    /** Reason given when the reader has the book open. */
+    static final String OPEN = "the book is open — close it first";
     /** Books whose file is being changed right now: two changes at once would share the same work files. */
     private static final java.util.Set<String> working = new java.util.HashSet<>();
 
@@ -66,7 +107,7 @@ final class BookEdit {
     static String apply(Context c, Store.Book b, Job job) {
         lastDetail = null;
         if (!"epub".equals(b.fmt)) return "only EPUB files can be changed";
-        if (b.id.equals(ReaderActivity.OPEN_ID)) return "the book is open — close it first";
+        if (b.id.equals(ReaderActivity.OPEN_ID)) return OPEN;
         if (!claim(b)) return BUSY;
         try { return applyClaimed(c, b, job); } finally { release(b); }
     }
@@ -83,17 +124,20 @@ final class BookEdit {
                 if (chk.spine.isEmpty()) return "the changed book didn't check out";
             }
             int[] map = pageMap(orig, out);
-            String err = replace(c, b, out, orig);
+            if (b.id.equals(ReaderActivity.OPEN_ID)) return OPEN;      // opened while the new file was being made
+            // the pre-change copy is put in a safe place first: if Folio is closed while it writes, recover() finds it there
+            File was = aside(c, b);
+            was.delete();
+            move(orig, was);
+            String err = replace(c, b, out, was);
             if (err != null) {
                 // if writing went wrong midway, never lose the only good copy: keep it where Undo can find it
-                if (err.startsWith("writing failed") && !original(c, b).exists()) move(orig, original(c, b));
+                if (err.startsWith("writing failed") && !original(c, b).exists()) move(was, original(c, b));
+                else was.delete();
                 return err;
             }
             if (map != null) movePlaces(b, map);
-            // keep the pre-change copy for Undo
-            File first = original(c, b), prev = previous(c, b);
-            if (!first.exists()) move(orig, first);
-            else { prev.delete(); move(orig, prev); }
+            keep(c, b, was);
             return null;
         } catch (SecurityException se) {
             return "Folio isn't allowed to change files in that folder";
@@ -174,6 +218,7 @@ final class BookEdit {
                 File dst = new File(b.file);
                 File tmp = new File(b.file + ".new");
                 try (InputStream in = new FileInputStream(src); OutputStream o = new FileOutputStream(tmp)) { copy(in, o); }
+                catch (IOException full) { tmp.delete(); return "there wasn't room for the new file"; }
                 if (!tmp.renameTo(dst)) { tmp.delete(); return "couldn't replace Folio's copy"; }
                 b.size = dst.length(); b.mtime = dst.lastModified();
             }
@@ -225,8 +270,8 @@ final class BookEdit {
             return rep[0].changed ? null : NO_CHANGE;
         } });
         EpubOptimizer.Report r = rep[0];
-        if (BUSY.equals(err)) {
-            // another change is running: leave the book's state alone so it is looked at again later
+        if (BUSY.equals(err) || OPEN.equals(err)) {
+            // another change is running, or the book is being read: leave its state alone so it is looked at again later
             r = new EpubOptimizer.Report(); r.failure = err;
             return r;
         }

@@ -19,7 +19,7 @@ import java.util.regex.*;
 import org.json.JSONObject;
 
 /** Reader for EPUB, Markdown, plain text and Office files, rendered in a paginated WebView. */
-public class ReaderActivity extends Activity {
+public class ReaderActivity extends Activity implements Ui.Floor {
     static final String HOST = "folio.local";
     static final String BASE = "https://" + HOST + "/";
 
@@ -95,6 +95,8 @@ public class ReaderActivity extends Activity {
     final List<TextIndex.Hit> hits = new ArrayList<>();
     int hitIdx = -1, searchSeq;
     final Map<Integer, String[]> textCache = new HashMap<>();
+    /** For each section in textCache, where a new line starts without a space in the file. */
+    final Map<Integer, int[]> breakCache = new HashMap<>();
     LinearLayout hitPill;
     TextView hitText;
     // jump targets consumed by the next openSection
@@ -127,17 +129,22 @@ public class ReaderActivity extends Activity {
             if (!office) loadBook();
         } catch (Throwable e) {
             e.printStackTrace();
-            Ui.toast(this, book.linked() ? "Couldn't open this file — it may have been moved or deleted" : "Couldn't open this file");
+            // the system's own message: one drawn in this screen would close with it
+            Ui.toast(getApplicationContext(), book.linked() ? "Couldn't open this file — it may have been moved or deleted" : "Couldn't open this file");
             if (epub != null) epub.close();
             if (epubFile != null) epubFile.close();
             finish();
             return;
         }
         buildUi();
+        if (office) loadOffice();
+        else { opened(); restorePosition(); }
+    }
+
+    /** The book did open: it is now the one to continue reading. */
+    void opened() {
         book.opened = System.currentTimeMillis();
         st.save();
-        if (office) loadOffice();
-        else restorePosition();
     }
 
     /** Word / Excel / PowerPoint are converted off the main thread; a spinner shows meanwhile. */
@@ -162,6 +169,7 @@ public class ReaderActivity extends Activity {
                     offZip = fz;
                     applyOffice(d);
                     if (loading != null) { root.removeView(loading); loading = null; }
+                    opened();
                     restorePosition();
                 } });
             } catch (final Throwable e) {
@@ -169,7 +177,7 @@ public class ReaderActivity extends Activity {
                 closeQuietly(zf, hd);
                 h.post(new Runnable() { public void run() {
                     if (isFinishing() || isDestroyed()) return;
-                    Ui.toast(ReaderActivity.this, e instanceof java.util.zip.ZipException || e instanceof java.io.FileNotFoundException
+                    Ui.toast(getApplicationContext(), e instanceof java.util.zip.ZipException || e instanceof java.io.FileNotFoundException
                             ? "Couldn't open this file — it may be damaged or password-protected" : "Couldn't open this file");
                     finish();
                 } });
@@ -351,7 +359,12 @@ public class ReaderActivity extends Activity {
                 return resp("text/html", chapterHtml(path).getBytes(StandardCharsets.UTF_8));
             try (InputStream in = epub.entry(path)) { return resp(m, Store.readAll(in)); }
         } catch (Exception e) {
-            return resp("text/plain", new byte[0], 404);
+            if (!mainFrame) return resp("text/plain", new byte[0], 404);
+            // a chapter that is missing or can't be read says so; an empty page would never show, nor answer a tap
+            Section s = new Section();
+            s.cls = "folio-doc";
+            s.html = "<p class=\"empty-doc\">This part of the book can't be read.</p>";
+            return resp("text/html", docHtml(s).getBytes(StandardCharsets.UTF_8));
         }
     }
 
@@ -372,15 +385,19 @@ public class ReaderActivity extends Activity {
 
     String css() {
         String[] t = theme();
-        String link = st.theme() >= 2 ? Ui.hex(Ui.luminance(Ui.ACCENT) < 0.2f ? Ui.ACCENT : Ui.darken(Ui.ACCENT, 0.55f)) : Ui.hex(Ui.readableOnDark(Ui.ACCENT));
+        // the accent is nearly white: light pages use their own deep teal for links, selected text and search hits
+        String link = st.theme() >= 2 ? t[3] : Ui.hex(Ui.readableOnDark(Ui.ACCENT));
+        String acc = Ui.rgb(st.theme() >= 2 ? Color.parseColor(t[3]) : Ui.ACCENT);
         int m = MARGINS[st.margin()] + Math.round(Math.max(cutLeft, cutRight) / Ui.density);
         String family = FONTS[fontIdx()];
         String fontRule = family == null ? "" : "font-family: " + family + " !important;";
         String lh = String.valueOf(LINE[Math.min(2, Math.max(0, lineIdx()))] / 10f);
         return cssTemplate
-                .replace("{BG}", t[0]).replace("{TEXT}", t[1]).replace("{TEXT2}", t[2]).replace("{LINK}", link).replace("{ACC}", Ui.rgb(Ui.ACCENT))
+                .replace("{BG}", t[0]).replace("{TEXT}", t[1]).replace("{TEXT2}", t[2]).replace("{LINK}", link).replace("{ACC}", acc)
                 .replace("{RULE}", t[4]).replace("{CODEBG}", t[5])
                 .replace("{CALLOUTBG}", t[5]).replace("{CALLOUTBORDER}", t[4])
+                // a search result: dark letters on the bright accent on dark pages, a teal wash on light ones
+                .replace("{HITA}", st.theme() >= 2 ? "0.32" : "0.9").replace("{HITTEXT}", st.theme() >= 2 ? "inherit" : Ui.hex(Ui.INK))
                 .replace("{HLA}", st.theme() >= 2 ? "0.42" : "0.30").replace("{POPBG}", t[6]).replace("{POPBOTTOM}", "18")
                 .replace("{IMGFILTER}", st.prefs.getInt("warm", 0) > 0 ? "sepia(" + (st.prefs.getInt("warm", 0) * 0.004f) + ")" : "none")
                 .replace("{INKFILTER}", st.theme() >= 2 ? (st.prefs.getInt("warm", 0) > 0 ? "sepia(" + (st.prefs.getInt("warm", 0) * 0.004f) + ")" : "none") : "invert(0.86) hue-rotate(180deg)")
@@ -388,7 +405,10 @@ public class ReaderActivity extends Activity {
                 .replace("{BODYFONT}", fontRule).replace("{FONT}", fontRule).replace("{HFONT}", fontRule).replace("{DOCFONT}", "")
                 .replace("{JUSTIFY}", st.justify() ? "text-align: justify !important; hyphens: auto; -webkit-hyphens: auto;" : "")
                 .replace("{CD}", st.theme() >= 2 ? "rgb(var(--c))" : "inherit").replace("{CL}", st.theme() >= 2 ? "inherit" : "rgb(var(--c))")
-                .replace("{FILLA}", st.theme() >= 2 ? "0.55" : "0.28").replace("{LMIN}", st.theme() >= 2 ? "0" : "62").replace("{LMAX}", st.theme() >= 2 ? "40" : "100")
+                // the coloured callout titles are dark enough to read on the light pages
+                .replace("{COWARN}", st.theme() >= 2 ? "#855200" : "#F5B94A").replace("{COSTOP}", st.theme() >= 2 ? "#B3261E" : "#FF6B7A")
+                .replace("{COGOOD}", st.theme() >= 2 ? "#14693A" : "#4FE3A2").replace("{COSAID}", st.theme() >= 2 ? "#5F3FC0" : "#A98BFF")
+                .replace("{FILLA}", st.theme() >= 2 ? "0.55" : "0.28").replace("{LMIN}", st.theme() >= 2 ? "0" : "0.69").replace("{LMAX}", st.theme() >= 2 ? "0.5" : "1")
                 .replace("{HEADBG}", Ui.hex(blend(Color.parseColor(t[0]), Color.parseColor(t[1]), 0.07f)))
                 .replace("{CUT}", String.valueOf(Math.round(Math.max(cutLeft, cutRight) / Ui.density)))
                 .replace("{T}", String.valueOf(topPad())).replace("{B}", String.valueOf(bottomPad()))
@@ -448,7 +468,24 @@ public class ReaderActivity extends Activity {
                 }
                 String scheme = u.getScheme() == null ? "" : u.getScheme();
                 if (scheme.equals("http") || scheme.equals("https") || scheme.equals("mailto")) {
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) {}
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, u)); }
+                    catch (Exception e) { Ui.toast(ReaderActivity.this, "No app here can open this link"); }
+                }
+                return true;
+            }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                // Android stopped the process that draws pages (usually to free memory). Without this Folio would close too.
+                if (v != web) return true;
+                root.removeView(web);
+                web.destroy();
+                if (isFinishing() || isDestroyed()) return true;
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (lastGone > 0 && now - lastGone < 15000) {
+                    Ui.toast(getApplicationContext(), "This phone couldn't show that page");
+                    finish();
+                } else {
+                    lastGone = now;
+                    recreate();     // comes back at the same place
                 }
                 return true;
             }
@@ -465,7 +502,7 @@ public class ReaderActivity extends Activity {
         foot.addView(footLeft, new LinearLayout.LayoutParams(0, -2, 1f));
         foot.addView(footRight);
         FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        fl.leftMargin = fl.rightMargin = Ui.dp(MARGINS[st.margin()]);
+        fl.leftMargin = fl.rightMargin = footSide();
         fl.bottomMargin = Ui.dp(16);
         foot.setTag("foot");
         root.addView(foot, fl);
@@ -560,13 +597,44 @@ public class ReaderActivity extends Activity {
                 boolean changed = cut.top != cutTop || cut.left != cutLeft || cut.right != cutRight;
                 cutTop = cut.top; cutLeft = cut.left; cutRight = cut.right;
                 sysTop = sys.top; sysBottom = sys.bottom;
-                topBar.setPadding(Ui.dp(20) + sys.left, sys.top + Ui.dp(10), Ui.dp(20) + sys.right, Ui.dp(6));
-                bottomBar.setPadding(Ui.dp(20) + sys.left, 0, Ui.dp(20) + sys.right, sys.bottom + Ui.dp(14));
+                int left = Math.max(sys.left, cut.left), right = Math.max(sys.right, cut.right);    // the camera is at the side when the phone is turned
+                topBar.setPadding(Ui.dp(20) + left, Math.max(sys.top, cut.top) + Ui.dp(10), Ui.dp(20) + right, Ui.dp(6));
+                bottomBar.setPadding(Ui.dp(20) + left, 0, Ui.dp(20) + right, sys.bottom + Ui.dp(14));
+                placeFooter();
+                placeHitPill();
                 if (changed && web.getUrl() != null) pushCss();
                 return in;
             }
         });
         hideSystemBars();
+    }
+
+    /** When the page process last died, so a page that kills it again closes instead of going round for ever. */
+    static long lastGone;
+
+    /** The footer's side margin: the same as the text above it. */
+    int footSide() { return Ui.dp(MARGINS[st.margin()]) + Math.max(cutLeft, cutRight); }
+
+    void placeFooter() {
+        View foot = root.findViewWithTag("foot");
+        if (foot == null) return;
+        FrameLayout.LayoutParams fl = (FrameLayout.LayoutParams) foot.getLayoutParams();
+        if (fl.leftMargin == footSide()) return;
+        fl.leftMargin = fl.rightMargin = footSide();
+        foot.setLayoutParams(fl);
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration cf) {
+        super.onConfigurationChanged(cf);
+        if (barTitle != null) barTitle.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
+        if (root != null) root.requestApplyInsets();
+    }
+
+    /** What the bottom of the page is taken up by: the dock while it is shown, and the search pill when it sits there. */
+    @Override public int floor() {
+        int f = barsShown && bottomBar != null ? bottomBar.getHeight() : 0;
+        if (hitPill != null && hitLow && hitPill.getHeight() > 0) f = Math.max(f, root.getHeight() - hitPill.getTop());
+        return f;
     }
 
     @Override public void onBackPressed() {
@@ -667,6 +735,7 @@ public class ReaderActivity extends Activity {
         applyThemeColors();
         View foot = root.findViewWithTag("foot");
         foot.animate().alpha(barsShown ? 0 : 1).setDuration(180).start();
+        placeHitPill();
     }
 
     void show(final View v, int dir) {
@@ -877,7 +946,7 @@ public class ReaderActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f && !barsShown) hideSystemBars(); }
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
-        if (st.volumeKeys() && Sheet.current == null && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
+        if (st.volumeKeys() && Sheet.current == null && imageOverlay == null && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
             web.evaluateJavascript(code == KeyEvent.KEYCODE_VOLUME_DOWN ? "F.next()" : "F.prev()", null);
             return true;
         }
@@ -885,7 +954,7 @@ public class ReaderActivity extends Activity {
     }
 
     @Override public boolean onKeyUp(int code, KeyEvent e) {
-        if (st.volumeKeys() && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) return true;
+        if (st.volumeKeys() && Sheet.current == null && imageOverlay == null && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) return true;
         return super.onKeyUp(code, e);
     }
 
@@ -925,6 +994,10 @@ public class ReaderActivity extends Activity {
             h.post(new Runnable() { public void run() {
                 for (Store.Highlight hl : book.highlights) if (hl.id.equals(id)) { highlightSheet(hl, false); return; }
             } });
+        }
+        /** Where the search result just shown ends, in dp from the top: the pill moves out of its way. */
+        @JavascriptInterface public void hitAt(final float bottom) {
+            h.post(new Runnable() { public void run() { hitBottom = bottom; placeHitPill(); } });
         }
         @JavascriptInterface public void image(final String src) { h.post(new Runnable() { public void run() { showImage(src); } }); }
         /** Raw html of another chapter, so footnotes that live elsewhere can pop up in place. */
@@ -1007,11 +1080,11 @@ public class ReaderActivity extends Activity {
         if (from >= 0 && from != tab) seg.post(new Runnable() { public void run() { seg.choose(tab, true); } });
         LinearLayout tabs;
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
-        tlp.setMargins(Ui.dp(16), Ui.dp(2), Ui.dp(16), Ui.dp(10));
+        tlp.setMargins(Ui.dp(20), Ui.dp(2), Ui.dp(20), Ui.dp(10));
         c.addView(seg, tlp);
         if (md && tab == 0 && !toc.isEmpty()) {
             tabs = new LinearLayout(this);
-            tabs.setPadding(Ui.dp(14), 0, Ui.dp(20), Ui.dp(8));
+            tabs.setPadding(Ui.dp(10), 0, Ui.dp(20), Ui.dp(8));      // with the labels' own padding they start 20dp in
             TextView fold = Ui.text(this, "Collapse all", 13, Ui.TEXT2, Ui.MED);
             TextView unfold = Ui.text(this, "Expand all", 13, Ui.TEXT2, Ui.MED);
             for (final TextView t : new TextView[]{fold, unfold}) {
@@ -1059,9 +1132,12 @@ public class ReaderActivity extends Activity {
                 });
                 lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
                     public void onItemClick(AdapterView<?> a, View v, int p, long id) {
-                        Epub.Toc t = items.get(p);
+                        // a heading over a group of chapters often has no page of its own: go to the first one under it that does
+                        int k = p;
+                        while (k < items.size() && items.get(k).spine < 0) k++;
                         Sheet.dismissCurrent();
-                        if (t.spine >= 0) openSection(t.spine, 0, t.frag);
+                        if (k < items.size()) openSection(items.get(k).spine, 0, items.get(k).frag);
+                        else Ui.toast(ReaderActivity.this, "This entry doesn't lead to a page");
                     }
                 });
                 if (current > 2) lv.setSelectionFromTop(current, Ui.dp(80));
@@ -1100,6 +1176,7 @@ public class ReaderActivity extends Activity {
                         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
                         View del = Ui.barButton(ReaderActivity.this, Ic.CLOSE, Ui.TEXT3);
                         del.setFocusable(false);
+                        del.setContentDescription("Remove bookmark");
                         del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                             book.bookmarks.remove(b);
                             st.save();
@@ -1206,7 +1283,7 @@ public class ReaderActivity extends Activity {
     void settingsSheet() {
         final LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(Ui.dp(16), 0, Ui.dp(16), Ui.dp(8));
+        c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(8));
         c.addView(themeSwatches());
         // text size: plain − and + around the number
         LinearLayout size = new LinearLayout(this);
@@ -1246,10 +1323,7 @@ public class ReaderActivity extends Activity {
         if (!sheet && !deck) list.addView(choiceRow("Spacing", new String[]{"Compact", "Normal", "Airy"}, lineIdx(), new Pick() { public void pick(int i) { st.put("lhi", i); pushCss(); } }));
         if (!sheet) list.addView(choiceRow("Margins", new String[]{"Narrow", "Normal", "Wide"}, st.margin(), new Pick() { public void pick(int i) {
             st.put("margin", i);
-            View foot = root.findViewWithTag("foot");
-            FrameLayout.LayoutParams fl = (FrameLayout.LayoutParams) foot.getLayoutParams();
-            fl.leftMargin = fl.rightMargin = Ui.dp(MARGINS[i]);
-            foot.setLayoutParams(fl);
+            placeFooter();
             pushCss();
         } }));
         if (!sheet && !deck) list.addView(choiceRow("Layout", new String[]{"Pages", "Scroll"}, paged() ? 0 : 1, new Pick() { public void pick(int i) {
@@ -1292,9 +1366,13 @@ public class ReaderActivity extends Activity {
         TextView wl = Ui.kicker(this, "Warm tint", true);
         wl.setPadding(Ui.dp(22), Ui.dp(18), Ui.dp(22), Ui.dp(10));
         c.addView(wl);
-        View warm = warmSlider();
+        View warm = Sheet.warmth(this, st.prefs.getInt("warm", 0), new Sheet.Warm() { public void set(int v) {
+            st.put("warm", v);
+            applyThemeColors();
+            pushCss();
+        } });
         LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-1, -2);
-        wlp.setMargins(Ui.dp(16), 0, Ui.dp(16), Ui.dp(4));
+        wlp.setMargins(Ui.dp(20), 0, Ui.dp(20), Ui.dp(4));
         c.addView(warm, wlp);
         if (!sheet) {
             TextView tapHint = Ui.text(this, "Tap zones: left edge · right edge. The middle always shows the menu.", 12, Ui.TEXT3, Ui.REG);
@@ -1317,7 +1395,7 @@ public class ReaderActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setMinimumHeight(Ui.dp(52));
+        head.setMinimumHeight(Ui.dp(58));      // as tall as the switch rows around it
         TextView n = Ui.text(this, name, 15, Ui.TEXT, Ui.REG);
         head.addView(n, new LinearLayout.LayoutParams(0, -2, 1f));
         final TextView val = Ui.text(this, opts[Math.max(0, Math.min(sel, opts.length - 1))], 14, Ui.TEXT2, Ui.REG);
@@ -1460,50 +1538,13 @@ public class ReaderActivity extends Activity {
         return seg;
     }
 
-    void styleSeg(TextView t, boolean on) {
-        t.setTextColor(on ? Ui.TEXT : Ui.TEXT2);
-        t.setBackground(on ? Ui.glass(Ui.R_BTN, 0x1FFFFFFF, 0x29FFFFFF) : null);
-    }
-
-
-
     // ---------------- page options ----------------
     void pushOpts() { web.evaluateJavascript("F.setOpts(" + st.prefs.getInt("tapmode", 0) + "," + st.prefs.getInt("turn", 0) + ")", null); }
 
-    View warmSlider() {
-        LinearLayout r = new LinearLayout(this);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setBackground(Ui.glassCard(14));
-        r.setPadding(Ui.dp(16), Ui.dp(6), Ui.dp(16), Ui.dp(6));
-        ImageView sun = new ImageView(this);
-        sun.setImageDrawable(new Ic(Ic.SUN, 0xFFE9D29C));
-        r.addView(sun, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
-        final TextView val = Ui.text(this, "", 13, Ui.TEXT2, Ui.MED);
-        SeekBar sb = new SeekBar(this);
-        sb.setMax(100);
-        sb.setProgress(st.prefs.getInt("warm", 0));
-        Ui.styleSlider(sb, new int[]{0xFFE9D29C, 0xFFF2B38A});
-        val.setText(sb.getProgress() == 0 ? "Off" : sb.getProgress() + "%");
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int v, boolean user) {
-                if (!user) return;
-                st.put("warm", v);
-                val.setText(v == 0 ? "Off" : v + "%");
-                applyThemeColors();
-                pushCss();
-            }
-            public void onStartTrackingTouch(SeekBar s) {}
-            public void onStopTrackingTouch(SeekBar s) {}
-        });
-        r.addView(sb, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
-        r.addView(val, new LinearLayout.LayoutParams(Ui.dp(40), -2));
-        return r;
-    }
-
     // ---------------- highlights ----------------
-    static final String[] HL_KEYS = {"y", "g", "b", "p"};
+    static final String[] HL_KEYS = {"y", "g", "b", "p"}, HL_NAMES = {"Yellow", "Green", "Blue", "Pink"};
     static int hlColor(String k) {
-        switch (k) { case "g": return 0xFF34E2A0; case "b": return Ui.ACCENT; case "p": return 0xFFFF6EB4; default: return 0xFFFFCD28; }
+        switch (k) { case "g": return 0xFF34E2A0; case "b": return 0xFF5A96FF; case "p": return 0xFFFF6EB4; default: return 0xFFFFCD28; }
     }
 
     static JSONObject hlJson(Store.Highlight h) {
@@ -1550,11 +1591,13 @@ public class ReaderActivity extends Activity {
         c.addView(quote);
         LinearLayout colors = new LinearLayout(this);
         colors.setGravity(Gravity.CENTER_VERTICAL);
-        colors.setPadding(0, Ui.dp(18), 0, Ui.dp(4));
+        colors.setPadding(0, Ui.dp(12), 0, 0);
         final List<View> dots = new ArrayList<>();
-        for (final String k : HL_KEYS) {
+        for (int i = 0; i < HL_KEYS.length; i++) {
+            final String k = HL_KEYS[i];
             final View d = new View(this);
             dots.add(d);
+            d.setContentDescription(HL_NAMES[i]);
             d.setTag(k);
             d.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 hl.color = k;
@@ -1565,40 +1608,49 @@ public class ReaderActivity extends Activity {
                 v.animate().scaleX(1.2f).scaleY(1.2f).setDuration(110).withEndAction(new Runnable() { public void run() {
                     d.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Ui.floaty()).start(); } }).start();
             } });
-            LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(Ui.dp(34), Ui.dp(34));
-            dl.rightMargin = Ui.dp(14);
+            // a 34dp dot in a 48dp target
+            LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48));
             colors.addView(d, dl);
         }
         paintDots(dots, hl.color);
         colors.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        View copy = Ui.barButton(this, Ic.LIST, Ui.TEXT2);
+        View copy = Ui.barButton(this, Ic.COPY, Ui.TEXT2);
         copy.setContentDescription("Copy");
         copy.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             cm.setPrimaryClip(android.content.ClipData.newPlainText("Highlight", hl.text));
+            if (Build.VERSION.SDK_INT < 33) Ui.toast(ReaderActivity.this, "Copied");       // newer phones say so themselves
         } });
         colors.addView(copy);
         View del = Ui.barButton(this, Ic.TRASH, Ui.DANGER);
+        del.setContentDescription("Delete highlight");
+        final Sheet[] me = new Sheet[1];
         del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            book.highlights.remove(hl);
-            st.save();
-            web.evaluateJavascript("F.removeHl(" + JSONObject.quote(hl.id) + ")", null);
-            Sheet.dismissCurrent();
-            Ui.toast(ReaderActivity.this, "Highlight deleted");
+            final Runnable go = new Runnable() { public void run() {
+                book.highlights.remove(hl);
+                st.save();
+                web.evaluateJavascript("F.removeHl(" + JSONObject.quote(hl.id) + ")", null);
+                if (me[0] != null) me[0].dismiss();
+                Ui.toast(ReaderActivity.this, "Highlight deleted");
+            } };
+            if (hl.note == null || hl.note.trim().isEmpty()) { go.run(); return; }
+            hideKeyboard(v);
+            Sheet.confirm(ReaderActivity.this, root, null, "Delete this highlight?", "The note you wrote on it goes with it.", "Delete", true, go, "Cancel", null);
         } });
         colors.addView(del);
-        c.addView(colors);
+        LinearLayout.LayoutParams rowl = new LinearLayout.LayoutParams(-1, -2);
+        rowl.leftMargin = -Ui.dp(7);        // the dots line up with the quote above, the bin with the field below
+        rowl.rightMargin = -Ui.dp(13);
+        c.addView(colors, rowl);
         final EditText noteEt = new EditText(this);
         noteEt.setHint("Add a note…");
-        noteEt.setHintTextColor(Ui.TEXT3);
-        noteEt.setTextColor(Ui.TEXT);
+        Ui.fieldGlass(noteEt, false);
         noteEt.setTextSize(15);
+        noteEt.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         noteEt.setMinLines(2);
         noteEt.setMaxLines(6);
         noteEt.setGravity(Gravity.TOP);
         noteEt.setText(hl.note == null ? "" : hl.note);
-        noteEt.setBackground(Ui.glass(Ui.R_BTN, 0x0FFFFFFF, Ui.STROKE));
-        noteEt.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
         LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, -2);
         nl.topMargin = Ui.dp(12);
         c.addView(noteEt, nl);
@@ -1612,7 +1664,7 @@ public class ReaderActivity extends Activity {
             Intent si = new Intent(Intent.ACTION_SEND);
             si.setType("text/plain");
             String body = "“" + hl.text + "”\n— " + book.title + (book.author != null && !book.author.isEmpty() ? ", " + book.author : "");
-            if (hl.note != null) body += "\n\n" + hl.note;
+            if (hl.note != null && !hl.note.trim().isEmpty()) body += "\n\n" + hl.note;
             si.putExtra(Intent.EXTRA_TEXT, body);
             startActivity(Intent.createChooser(si, "Share highlight"));
         } });
@@ -1635,7 +1687,7 @@ public class ReaderActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
         sv.addView(c);
-        Sheet.show(this, root, sv, null).lightScrim().onDismiss(new Runnable() { public void run() { hideKeyboard(noteEt); } }).guard(null);
+        me[0] = Sheet.show(this, root, sv, null).lightScrim().onDismiss(new Runnable() { public void run() { hideKeyboard(noteEt); } }).guard(null);
         if (focusNote) {
             noteEt.requestFocus();
             noteEt.postDelayed(new Runnable() { public void run() {
@@ -1651,7 +1703,8 @@ public class ReaderActivity extends Activity {
             g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
             g.setColor(hlColor(k));
             if (k.equals(sel)) g.setStroke(Ui.dp(3), 0xFFFFFFFF);
-            d.setBackground(g);
+            d.setBackground(new android.graphics.drawable.InsetDrawable(g, Ui.dp(7)));
+            d.setSelected(k.equals(sel));
         }
     }
 
@@ -1684,7 +1737,7 @@ public class ReaderActivity extends Activity {
                 t.setEllipsize(TextUtils.TruncateAt.END);
                 t.setLineSpacing(Ui.dp(2), 1f);
                 col.addView(t);
-                if (hl.note != null) {
+                if (hl.note != null && !hl.note.trim().isEmpty()) {
                     TextView n = Ui.text(ReaderActivity.this, hl.note, 13.5f, Ui.ACCENT, Ui.REG);
                     n.setMaxLines(3);
                     n.setEllipsize(TextUtils.TruncateAt.END);
@@ -1751,13 +1804,16 @@ public class ReaderActivity extends Activity {
             if (t != null) return t;
         }
         String text = "";
+        int[] breaks = {};
         try {
             Section s = sections.get(i);
-            if (s.html != null) text = TextIndex.ofHtml(s.html);
-            else try (InputStream in = epub.entry(s.path)) { text = TextIndex.ofHtml(Store.readText(in)); }
+            String html = s.html;
+            if (html == null) try (InputStream in = epub.entry(s.path)) { html = Store.readText(in); }
+            text = TextIndex.ofHtml(html);
+            breaks = TextIndex.breaks(html);
         } catch (Exception ignored) {}
         String[] t = {text, TextIndex.lower(text)};
-        synchronized (textCache) { textCache.put(i, t); }
+        synchronized (textCache) { textCache.put(i, t); breakCache.put(i, breaks); }
         return t;
     }
 
@@ -1766,23 +1822,20 @@ public class ReaderActivity extends Activity {
         c.setOrientation(LinearLayout.VERTICAL);
         final EditText et = new EditText(this);
         et.setSingleLine(true);
-        et.setHint("Search in this book");
-        et.setHintTextColor(Ui.TEXT3);
-        et.setTextColor(Ui.TEXT);
-        et.setTextSize(16);
+        et.setHint(note ? "Search in this document" : "Search in this book");
+        Ui.fieldGlass(et, false);
         et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         et.setText(lastQuery);
         et.setSelection(lastQuery.length());
-        et.setBackground(Ui.glass(Ui.R_BTN, 0x0FFFFFFF, Ui.STROKE));
-        et.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
         Ic sic = new Ic(Ic.SEARCH, Ui.TEXT2);
         sic.setBounds(0, 0, Ui.dp(18), Ui.dp(18));
         et.setCompoundDrawables(sic, null, null, null);
         et.setCompoundDrawablePadding(Ui.dp(10));
         LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
-        el.leftMargin = el.rightMargin = Ui.dp(18);
+        el.leftMargin = el.rightMargin = Ui.dp(20);
         c.addView(et, el);
-        final TextView status = Ui.text(this, "", 12.5f, Ui.TEXT3, Ui.REG);
+        final TextView status = Ui.text(this, lastQuery.isEmpty() ? SEARCH_HINT : "", 13, Ui.TEXT3, Ui.REG);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(Ui.dp(24), Ui.dp(10), Ui.dp(24), Ui.dp(6));
         c.addView(status);
         final ListView lv = new ListView(this);
@@ -1800,7 +1853,10 @@ public class ReaderActivity extends Activity {
                     row = new LinearLayout(ReaderActivity.this);
                     row.setOrientation(LinearLayout.VERTICAL);
                     row.setPadding(Ui.dp(24), Ui.dp(11), Ui.dp(22), Ui.dp(11));
-                    row.addView(Ui.text(ReaderActivity.this, "", 11.5f, Ui.ACCENT, Ui.MED));
+                    TextView in = Ui.kicker(ReaderActivity.this, "", false);
+                    in.setSingleLine(true);
+                    in.setEllipsize(TextUtils.TruncateAt.END);
+                    row.addView(in);
                     TextView sn = Ui.text(ReaderActivity.this, "", 14.5f, Ui.TEXT2, Ui.REG);
                     sn.setMaxLines(3);
                     sn.setEllipsize(TextUtils.TruncateAt.END);
@@ -1809,7 +1865,7 @@ public class ReaderActivity extends Activity {
                     row.addView(sn);
                 }
                 String t = hit.section < sections.size() && sections.get(hit.section).title != null ? sections.get(hit.section).title : (sections.size() > 1 ? "Section " + (hit.section + 1) : book.title);
-                ((TextView) row.getChildAt(0)).setText(t.toUpperCase(Locale.ROOT));
+                ((TextView) row.getChildAt(0)).setText(t);
                 android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
                 sb.append(hit.before);
                 int a = sb.length();
@@ -1826,12 +1882,15 @@ public class ReaderActivity extends Activity {
         lv.setAdapter(ad);
         lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> a, View v, int p, long id) {
+                if (p >= hits.size()) return;
+                searchSeq++;        // a search still running must not change the results under the pill
                 hideKeyboard(et);
                 Sheet.dismissCurrent();
                 goToHit(p);
             }
         });
-        c.addView(lv, new LinearLayout.LayoutParams(-1, Ui.dp(Math.min(520, Math.max(260, (int) (getResources().getConfiguration().screenHeightDp * 0.55f))))));
+        // as tall as there is room for, and shorter while the keyboard is up, so the last results can be reached
+        c.addView(lv, new LinearLayout.LayoutParams(-1, Ui.dp(Math.min(520, Math.max(260, (int) (getResources().getConfiguration().screenHeightDp * 0.55f)))), 1f));
         final Runnable[] run = new Runnable[1];
         run[0] = new Runnable() { public void run() { runSearch(et.getText().toString(), status, ad); } };
         et.addTextChangedListener(new android.text.TextWatcher() {
@@ -1851,6 +1910,8 @@ public class ReaderActivity extends Activity {
         if (hitIdx > 2) lv.setSelectionFromTop(hitIdx, Ui.dp(60));
     }
 
+    static final String SEARCH_HINT = "Finds a word or a phrase. Tap a result to go to its page.";
+
     String statusText() {
         Set<Integer> secs = new HashSet<>();
         for (TextIndex.Hit x : hits) secs.add(x.section);
@@ -1863,7 +1924,7 @@ public class ReaderActivity extends Activity {
         final int seq = ++searchSeq;
         if (query.length() < 2) {
             hits.clear(); hitIdx = -1; lastQuery = query;
-            status.setText(query.isEmpty() ? "" : "Type at least 2 letters");
+            status.setText(query.isEmpty() ? SEARCH_HINT : "Type at least 2 letters");
             ad.notifyDataSetChanged();
             return;
         }
@@ -1873,7 +1934,9 @@ public class ReaderActivity extends Activity {
             for (int i = 0; i < sections.size() && found.size() < 500; i++) {
                 if (seq != searchSeq) return;
                 String[] t = sectionText(i);
-                found.addAll(TextIndex.find(t[0], t[1], query, i, 500 - found.size()));
+                int[] breaks;
+                synchronized (textCache) { breaks = breakCache.get(i); }
+                found.addAll(TextIndex.find(t[0], t[1], query, i, 500 - found.size(), breaks));
             }
             h.post(new Runnable() { public void run() {
                 if (seq != searchSeq) return;
@@ -1908,27 +1971,56 @@ public class ReaderActivity extends Activity {
             hitPill.setBackground(Ui.frost(999));
             hitPill.setElevation(Ui.dp(10));
             hitPill.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(2));
+            hitPill.setClickable(true);     // a tap between its buttons doesn't turn the page behind it
             View prev = Ui.barButton(this, Ic.BACK, Ui.TEXT);
+            prev.setContentDescription("Previous match");
             prev.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (hitIdx > 0) goToHit(hitIdx - 1); } });
             hitPill.addView(prev);
             hitText = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
             hitText.setPadding(Ui.dp(2), 0, Ui.dp(2), 0);
+            hitText.setMinHeight(Ui.dp(48));
+            hitText.setGravity(Gravity.CENTER);
             hitText.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { searchSheet(); } });
             hitPill.addView(hitText);
             View next = Ui.barButton(this, Ic.CHEVRON, Ui.TEXT);
+            next.setContentDescription("Next match");
             next.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (hitIdx < hits.size() - 1) goToHit(hitIdx + 1); } });
             hitPill.addView(next);
             View x = Ui.barButton(this, Ic.CLOSE, Ui.TEXT2);
+            x.setContentDescription("Close search results");
             x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { closeHitPill(); } });
             hitPill.addView(x);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            lp.topMargin = Math.max(cutTop, sysTop) + Ui.dp(8);
-            root.addView(hitPill, lp);
+            root.addView(hitPill, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
             hitPill.setAlpha(0f);
             hitPill.setTranslationY(-Ui.dp(30));
             hitPill.animate().alpha(1f).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
         }
         hitText.setText((hitIdx + 1) + " of " + hits.size());
+        hitText.setContentDescription("Match " + (hitIdx + 1) + " of " + hits.size() + ", open the results");
+        placeHitPill();
+    }
+
+    /** Where the last search result ends on the page (dp from the top, -1 = not known yet), and whether the pill is at the bottom. */
+    float hitBottom = -1;
+    boolean hitLow;
+
+    /**
+     * The search pill sits at the top, under the title bar while that is shown. When the result itself is up there, on
+     * the first lines of the page, the pill goes to the bottom instead (above the dock while that is shown).
+     */
+    void placeHitPill() {
+        if (hitPill == null || topBar == null) return;
+        int top = Math.max(cutTop, sysTop) + Ui.dp(8), tall = Ui.dp(52);
+        int underBar = Math.max(cutTop, sysTop) + Ui.dp(10 + 44 + 10);
+        // the choice doesn't change as the bars come and go: a result under them is hidden either way until they leave
+        hitLow = hitBottom >= 0 && hitBottom * Ui.density < top + tall + Ui.dp(20);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) hitPill.getLayoutParams();
+        int gravity = (hitLow ? Gravity.BOTTOM : Gravity.TOP) | Gravity.CENTER_HORIZONTAL;
+        int tm = hitLow ? 0 : barsShown ? underBar : top;
+        int bm = !hitLow ? 0 : barsShown ? bottomBar.getHeight() + Ui.dp(10) : Math.max(sysBottom, Ui.dp(16)) + Ui.dp(28);
+        if (lp.gravity == gravity && lp.topMargin == tm && lp.bottomMargin == bm) return;
+        lp.gravity = gravity; lp.topMargin = tm; lp.bottomMargin = bm;
+        hitPill.setLayoutParams(lp);
     }
 
     void closeHitPill() {
@@ -1936,6 +2028,7 @@ public class ReaderActivity extends Activity {
         if (hitPill == null) return;
         final View p = hitPill;
         hitPill = null;
+        hitBottom = -1;
         p.animate().alpha(0f).translationY(-Ui.dp(30)).setDuration(200).setInterpolator(Ui.easeIn())
                 .withEndAction(new Runnable() { public void run() { root.removeView(p); } }).start();
     }
@@ -1960,9 +2053,12 @@ public class ReaderActivity extends Activity {
                 o = new BitmapFactory.Options();
                 o.inSampleSize = sample;
                 bm = BitmapFactory.decodeByteArray(data, 0, data.length, o);
-            } catch (Exception ignored) {}
+            } catch (Throwable ignored) {}      // also too large for memory
             final Bitmap fb = bm;
-            if (fb == null) return;
+            if (fb == null) {
+                h.post(new Runnable() { public void run() { if (!isDestroyed()) Ui.toast(ReaderActivity.this, "This picture can't be opened on its own"); } });
+                return;
+            }
             h.post(new Runnable() { public void run() { openImage(fb); } });
         } }).start();
     }
@@ -1982,7 +2078,7 @@ public class ReaderActivity extends Activity {
         x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { closeImage(); } });
         FrameLayout.LayoutParams xl = new FrameLayout.LayoutParams(-2, Ui.dp(48), Gravity.TOP | Gravity.END);
         xl.topMargin = Math.max(cutTop, sysTop) + Ui.dp(10);
-        xl.rightMargin = Ui.dp(14);
+        xl.rightMargin = Ui.dp(14) + cutRight;
         imageOverlay.addView(x, xl);
         root.addView(imageOverlay, new FrameLayout.LayoutParams(-1, -1));
         if (Fx.motion()) {
@@ -2075,7 +2171,6 @@ public class ReaderActivity extends Activity {
         }
     }
 
-    /** Progress scrubber: the thick aurora bar (teal, blue, violet) with a lit white knob in a violet halo. */
     /** The place-in-book slider: an 8dp track with the aurora fill, chapter dots, and a white knob with a soft halo. */
     class Slider extends View {
         float value, drag = -1;
@@ -2083,6 +2178,21 @@ public class ReaderActivity extends Activity {
         Slider() {
             super(ReaderActivity.this);
             // the knob's shadow is a shadow layer, drawn by the GPU (no software layer redrawn on every move)
+            setFocusable(true);
+        }
+        // a screen reader hears "Place in book, 42%" and can step through it, 5% at a time
+        @Override public CharSequence getAccessibilityClassName() { return SeekBar.class.getName(); }
+        @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo i) {
+            super.onInitializeAccessibilityNodeInfo(i);
+            i.setRangeInfo(android.view.accessibility.AccessibilityNodeInfo.RangeInfo.obtain(android.view.accessibility.AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_PERCENT, 0, 100, Math.round(value * 100)));
+            if (value < 0.9995f) i.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+            if (value > 0) i.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+        }
+        @Override public boolean performAccessibilityAction(int action, Bundle args) {
+            boolean fwd = action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+            if (!fwd && action != android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) return super.performAccessibilityAction(action, args);
+            jumpToGlobal(Math.max(0, Math.min(0.9995f, value + (fwd ? 0.05f : -0.05f))));
+            return true;
         }
         void setValue(float v) { if (v == value) return; value = v; invalidate(); }
         float pad() { return Ui.dp(14); }

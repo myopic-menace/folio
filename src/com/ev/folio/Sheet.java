@@ -43,8 +43,12 @@ public class Sheet {
         // a dialog asked from inside an open sheet sits on top of it; anything else replaces what is open
         Sheet under = null;
         if (current != null) {
+            Sheet below = current.under != null && !current.under.closing ? current.under : null;
             if (c && !current.centered && !current.closing) under = current;
-            else current.dismissNow();
+            else {
+                current.dismissNow();
+                if (c) under = below; else if (below != null) below.dismissNow();
+            }
         }
         Sheet s = new Sheet(a, host, content, blurTarget, c);
         s.under = under;
@@ -122,31 +126,54 @@ public class Sheet {
             m.setLineSpacing(Ui.dp(4), 1f);
             LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
             ml.topMargin = Ui.dp(14);
-            if (message.length() > 360) {
-                ScrollView sv = new ScrollView(a);
-                sv.setVerticalScrollBarEnabled(false);
-                sv.addView(m);
-                ml.height = 0; ml.weight = 1f;
-                c.addView(sv, ml);
-            } else c.addView(m, ml);
+            // takes the height it needs; on a small screen or with large text it scrolls and the buttons stay in view
+            ScrollView sv = new ScrollView(a);
+            sv.setVerticalScrollBarEnabled(false);
+            sv.addView(m);
+            ml.height = 0; ml.weight = 1f;
+            c.addView(sv, ml);
         }
         LinearLayout row = new LinearLayout(a);
         row.setGravity(Gravity.CENTER_VERTICAL);
         final TextView no = Ui.quiet(a, cancel == null ? "Cancel" : cancel);
         no.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
         no.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismissCurrent(); if (onCancel != null) onCancel.run(); } });
-        row.addView(no, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView yes = destructive ? Ui.outline(a, action, Ui.LOW) : Ui.primary(a, action);
+        yes.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
         yes.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismissCurrent(); onAction.run(); } });
-        LinearLayout.LayoutParams yl = new LinearLayout.LayoutParams(0, -2, 1f);
-        yl.leftMargin = Ui.dp(12);
-        row.addView(yes, yl);
+        // the two share the width; a long action takes what it needs, and when both don't fit on a line they stack
+        int room = dialogWidth(host.getWidth()) - 2 * Ui.dp(26), gap = Ui.dp(12);
+        int wantNo = Ui.wants(no), wantYes = Ui.wants(yes), half = (room - gap) / 2;
+        if (room > 0 && wantNo + wantYes + gap > room) {
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.addView(yes, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, -2);
+            nl.topMargin = Ui.dp(8);
+            row.addView(no, nl);
+        } else {
+            row.addView(no, new LinearLayout.LayoutParams(0, -2, 1f));
+            LinearLayout.LayoutParams yl = room > 0 && wantYes > half ? new LinearLayout.LayoutParams(wantYes, -2)
+                    : room > 0 && wantNo > half ? new LinearLayout.LayoutParams(room - gap - wantNo, -2) : new LinearLayout.LayoutParams(0, -2, 1f);
+            yl.leftMargin = gap;
+            row.addView(yes, yl);
+        }
         LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
         rl.topMargin = Ui.dp(24);
         c.addView(row, rl);
         Sheet s = dialog(a, host, c, blurTarget);
         yes.post(new Runnable() { public void run() { no.requestFocus(); } });
         return s;
+    }
+
+    /** A dialog is 90% of the screen's width, at most 410dp; a sheet is as wide as the screen, at most 640dp (phones on their side, tablets). */
+    static int dialogWidth(int hostWidth) { return Math.min(Math.round(hostWidth * 0.9f), Ui.dp(410)); }
+    static final int SHEET_MAX_DP = 640;
+
+    /** True if the content scrolls by itself (it is, or holds, a list or a scroll view). */
+    static boolean scrolls(View v) {
+        if (v instanceof ScrollView || v instanceof AbsListView) return true;
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) if (scrolls(((ViewGroup) v).getChildAt(i))) return true;
+        return false;
     }
 
     public static boolean dismissCurrent() {
@@ -169,21 +196,20 @@ public class Sheet {
         panel.setFocusable(false);
         int navBottom = 0;
         WindowInsets wi = host.getRootWindowInsets();
-        if (wi != null) navBottom = wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
-        int maxH;
+        if (wi != null) {
+            navBottom = wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            panel.top = wi.getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout()).top;
+        }
         FrameLayout.LayoutParams pl;
         if (centered) {
             panel.setBackground(new Glass(Glass.DIALOG, Ui.R_CARD).solid(true));
             int pad = Ui.dp(26);
             panel.setPadding(pad, pad, pad, Ui.dp(20));
             panel.addView(content, new LinearLayout.LayoutParams(-1, -2));
-            int w = Math.min(Math.round(host.getWidth() * 0.9f), Ui.dp(410));
-            pl = new FrameLayout.LayoutParams(w > 0 ? w : -1, -2, Gravity.CENTER);
-            maxH = (int) (host.getHeight() * 0.85f);
+            pl = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
         } else {
             boolean blurred = Build.VERSION.SDK_INT >= 31 && blurTarget != null;
             panel.setBackground(new Glass(Glass.SHEET, Ui.R_SHEET).solid(!blurred));
-            panel.setPadding(0, Ui.dp(12), 0, navBottom + Ui.dp(14));
             View handle = new View(a);
             handle.setBackground(Ui.glass(3, 0x59FFFFFF, 0));
             LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(5));
@@ -191,18 +217,33 @@ public class Sheet {
             hl.bottomMargin = Ui.dp(12);
             panel.addView(handle, hl);
             group(content);
-            panel.addView(content, new LinearLayout.LayoutParams(-1, -2));
-            pl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-            maxH = (int) (host.getHeight() * 0.85f);
+            View body = content;
+            if (!scrolls(content)) {
+                // a sheet that turns out taller than the screen scrolls; without this its last rows were squashed on top of each other
+                ScrollView sv = new ScrollView(a);
+                sv.setVerticalScrollBarEnabled(false);
+                sv.addView(content);
+                body = sv;
+            }
+            panel.addView(body, new LinearLayout.LayoutParams(-1, -2));
+            pl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            // the space at the foot scrolls with the content, so a long sheet runs on behind the gesture bar
+            // instead of stopping at a hard line above it
+            tail = tail(body);
+            if (tail instanceof ListView) {
+                foot = new View(a);
+                foot.setLayoutParams(new AbsListView.LayoutParams(-1, 0));
+                ((ListView) tail).setFooterDividersEnabled(false);
+                ((ListView) tail).addFooterView(foot, null, false);
+            } else if (tail != null) {
+                foot = tail.getChildAt(0);
+                footPad = foot.getPaddingBottom();
+            }
+            setFoot(navBottom + Ui.dp(14));
         }
         scrim.addView(panel, pl);
-        panel.measure(View.MeasureSpec.makeMeasureSpec(pl.width > 0 ? pl.width : host.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        panel.measure(View.MeasureSpec.makeMeasureSpec(host.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         int h = panel.getMeasuredHeight();
-        if (h > maxH && maxH > 0) {
-            pl.height = maxH;
-            content.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1f));
-            h = maxH;
-        }
         host.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
         // above everything else on screen (resume card, undo bar), whatever their shadows
         scrim.setElevation(Ui.dp(40));
@@ -210,7 +251,9 @@ public class Sheet {
         scrim.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
                 int ime = in.getInsets(WindowInsets.Type.ime()).bottom;
-                v.setPadding(0, 0, 0, Math.max(0, ime - nav));
+                boolean up = ime > nav;
+                v.setPadding(0, 0, 0, up ? ime : 0);
+                if (!Sheet.this.centered) setFoot(Ui.dp(14) + (up ? 0 : nav));
                 return in;
             }
         });
@@ -239,6 +282,34 @@ public class Sheet {
             backCb = cb;
             act.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb);
         }
+    }
+
+    /** The list or scroll view the sheet ends with (null if something else is at its foot), and what holds the space under its last line. */
+    ViewGroup tail;
+    View foot;
+    int footPad;
+
+    static ViewGroup tail(View v) {
+        if (v instanceof ListView) return (ViewGroup) v;
+        if (v instanceof ScrollView) return ((ScrollView) v).getChildCount() > 0 ? (ViewGroup) v : null;
+        if (!(v instanceof LinearLayout) || ((LinearLayout) v).getOrientation() != LinearLayout.VERTICAL || v.getPaddingBottom() > 0) return null;
+        for (int i = ((ViewGroup) v).getChildCount() - 1; i >= 0; i--) {
+            View c = ((ViewGroup) v).getChildAt(i);
+            if (c.getVisibility() == View.GONE) continue;
+            return ((LinearLayout.LayoutParams) c.getLayoutParams()).bottomMargin > 0 ? null : tail(c);
+        }
+        return null;
+    }
+
+    /** Leaves this much room under the last line of the sheet. */
+    void setFoot(int room) {
+        panel.setPadding(0, Ui.dp(12), 0, foot == null ? room : 0);
+        if (tail instanceof ListView) {
+            if (foot.getLayoutParams().height == room) return;
+            foot.getLayoutParams().height = room;
+            foot.setMinimumHeight(room);
+            foot.requestLayout();
+        } else if (foot != null) foot.setPadding(foot.getPaddingLeft(), foot.getPaddingTop(), foot.getPaddingRight(), footPad + room);
     }
 
     /** Hides the screen under the overlay from touch-exploration and keyboard focus (the scrim already takes touches). */
@@ -323,7 +394,9 @@ public class Sheet {
     void unregister() {
         if (Build.VERSION.SDK_INT >= 33 && backCb != null)
             act.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCb);
-        if (blurTarget != null && Build.VERSION.SDK_INT >= 31) blurTarget.setRenderEffect(null);
+        // the sheet below a dialog keeps the screen behind it blurred
+        boolean stillBlurred = under != null && !under.closing && under.blurTarget == blurTarget;
+        if (blurTarget != null && !stillBlurred && Build.VERSION.SDK_INT >= 31) blurTarget.setRenderEffect(null);
         setInert(false);
         if (under != null && !under.closing) under.setInert(true);   // the sheet below is still open
     }
@@ -341,10 +414,25 @@ public class Sheet {
         boolean dragging, tracking;
         VelocityTracker vt;
         final int slop;
+        /** Height of the status bar (or cutout), which a sheet never slides under. */
+        int top;
 
         DragPanel() {
             super(act);
             slop = ViewConfiguration.get(act).getScaledTouchSlop();
+        }
+
+        /**
+         * At most 85% of the screen, and with the keyboard up at most what is left above it, so the top of the sheet is
+         * always on screen. Worked out on every measure, so it holds when the content grows, the keyboard comes or the
+         * phone turns.
+         */
+        @Override protected void onMeasure(int w, int h) {
+            int width = MeasureSpec.getSize(w), wide = centered ? dialogWidth(width) : Math.min(width, Ui.dp(SHEET_MAX_DP));
+            int tall = host.getHeight() > 0 ? host.getHeight() : MeasureSpec.getSize(h);
+            int cap = Math.round(tall * 0.85f);
+            if (MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) cap = Math.min(cap, MeasureSpec.getSize(h) - top - Ui.dp(8));
+            super.onMeasure(MeasureSpec.makeMeasureSpec(wide, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(Math.max(0, cap), MeasureSpec.AT_MOST));
         }
 
         @Override public boolean onInterceptTouchEvent(MotionEvent e) {
@@ -526,8 +614,51 @@ public class Sheet {
         return t;
     }
 
+    public interface Warm { void set(int value); }
+
+    /** The warm tint: a sun, the slider in warm colours and the amount, on a card of its own. */
+    public static View warmth(Activity a, int value, final Warm w) {
+        LinearLayout r = new LinearLayout(a);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setBackground(Ui.glassCard(14));
+        r.setPadding(Ui.dp(18), Ui.dp(7), Ui.dp(18), Ui.dp(7));
+        ImageView sun = new ImageView(a);
+        sun.setImageDrawable(new Ic(Ic.SUN, 0xFFE9D29C));
+        r.addView(sun, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+        final TextView val = Ui.tabular(Ui.text(a, value == 0 ? "Off" : value + "%", 13, Ui.TEXT2, Ui.MED));
+        val.setGravity(Gravity.END);
+        val.setSingleLine(true);
+        SeekBar sb = new SeekBar(a);
+        sb.setMax(100);
+        sb.setProgress(value);
+        sb.setContentDescription("Warm tint");
+        Ui.styleSlider(sb, new int[]{0xFFE9D29C, 0xFFF2B38A});
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (!user) return;
+                val.setText(v == 0 ? "Off" : v + "%");
+                w.set(v);
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, Ui.dp(44), 1f);
+        bl.leftMargin = Ui.dp(4);
+        r.addView(sb, bl);
+        r.addView(val, new LinearLayout.LayoutParams((int) Math.ceil(val.getPaint().measureText("100%")) + Ui.dp(2), -2));
+        return r;
+    }
+
     public static View row(Activity a, int icon, String label, int color, View.OnClickListener l) {
         return row(a, icon, label, null, color, l);
+    }
+
+    /** A row in a list where one is chosen: a tick before the chosen one, and the same space before the others so the labels line up. */
+    public static View choice(Activity a, String label, String sub, boolean chosen, View.OnClickListener l) {
+        LinearLayout r = (LinearLayout) row(a, Ic.CHECK, label, sub, chosen ? Ui.ACCENT : Ui.TEXT, l);
+        if (!chosen) r.getChildAt(0).setVisibility(View.INVISIBLE);
+        r.setSelected(chosen);
+        return r;
     }
 
     /** A list row, at least 58dp: a 22dp line icon, the label in sentence case and an optional muted line under it. */

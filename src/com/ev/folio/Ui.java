@@ -111,7 +111,12 @@ public final class Ui {
     public static class Caps extends TextView {
         public Caps(Context c) { super(c); }
         @Override public void setText(CharSequence text, BufferType type) {
-            super.setText(text == null ? null : text.toString().toUpperCase(java.util.Locale.getDefault()), type);
+            String up = text == null ? null : text.toString().toUpperCase(java.util.Locale.getDefault());
+            if (!(text instanceof android.text.Spanned)) { super.setText(up, type); return; }
+            // an icon set into the label stays (see leading)
+            android.text.SpannableString s = new android.text.SpannableString(up);
+            android.text.TextUtils.copySpansFrom((android.text.Spanned) text, 0, Math.min(text.length(), up.length()), Object.class, s, 0);
+            super.setText(s, type);
         }
     }
 
@@ -190,6 +195,87 @@ public final class Ui {
         t.setFocusable(true);
         pressable(t);
         return t;
+    }
+
+    /** Keeps a label on one line: when its place is narrow or the phone's text is large it gets smaller, down to the given share of its size. */
+    public static <T extends TextView> T oneLine(T t, float least) {
+        t.setMaxLines(1);   // not setSingleLine, which would let the line run on for ever and never shrink
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        int max = Math.max(2, Math.round(t.getTextSize())), min = Math.max(1, Math.min(max - 1, Math.round(max * least)));
+        t.setAutoSizeTextTypeUniformWithConfiguration(min, max, 1, TypedValue.COMPLEX_UNIT_PX);
+        return t;
+    }
+
+    /** A one-line label that says something shorter when there is no room for all of it (small screens, large text). */
+    public static <T extends TextView> T orShort(final T t, final String brief) {
+        t.setMaxLines(1);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        final CharSequence full = t.getText();
+        t.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            public void onLayoutChange(View v, int l, int tp, int r, int b, int ol, int ot, int or, int ob) {
+                if (t.getLayout() == null || t.getLayout().getEllipsisCount(0) == 0) return;
+                t.removeOnLayoutChangeListener(this);
+                t.setContentDescription(full);
+                t.post(new Runnable() { public void run() { t.setText(brief); } });
+            }
+        });
+        return t;
+    }
+
+    /** Cells side by side whose labels all have one size: when the longest doesn't fit its cell they all get smaller together. */
+    public static class Even extends LinearLayout {
+        final java.util.List<TextView> labels = new java.util.ArrayList<>();
+        final float sizePx, least;
+        public Even(Context c, float sp, float least) {
+            super(c);
+            sizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, c.getResources().getDisplayMetrics());
+            this.least = least;
+        }
+        public void label(TextView t) {
+            t.setMaxLines(1);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
+            labels.add(t);
+        }
+        @Override public void removeAllViews() { super.removeAllViews(); labels.clear(); }
+        @Override protected void onMeasure(int w, int h) {
+            int n = Math.max(1, getChildCount());
+            float cell = (MeasureSpec.getSize(w) - getPaddingLeft() - getPaddingRight()) / (float) n, share = 1f;
+            for (TextView t : labels) {
+                Paint p = new Paint(t.getPaint());
+                p.setTextSize(sizePx);
+                float want = p.measureText(t.getText().toString()), room = cell - t.getPaddingLeft() - t.getPaddingRight() - 1;
+                if (want > room) share = Math.min(share, room / want);
+            }
+            float px = (float) Math.floor(sizePx * Math.max(least, share) * 4) / 4;
+            for (TextView t : labels) if (Math.abs(t.getTextSize() - px) > 0.1f) t.setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
+            super.onMeasure(w, h);
+        }
+    }
+
+    /** Puts an icon in front of a centred label so that the two are centred together (a side drawable would push the label off centre). */
+    public static <T extends TextView> T leading(T t, int icon, int color, float sizeDp, float gapDp) {
+        Ic ic = new Ic(icon, color);
+        final int size = dp(sizeDp), gap = dp(gapDp);
+        ic.setBounds(0, 0, size, size);
+        android.text.SpannableString s = new android.text.SpannableString("\uFFFC" + t.getText());
+        s.setSpan(new android.text.style.ImageSpan(ic, android.text.style.DynamicDrawableSpan.ALIGN_CENTER) {
+            @Override public int getSize(Paint p, CharSequence x, int a, int b, Paint.FontMetricsInt fm) { return size + gap; }
+            @Override public void draw(Canvas c, CharSequence x, int a, int b, float left, int top, int base, int bottom, Paint p) {
+                c.save();
+                c.translate(left, (top + bottom - size) / 2f);
+                getDrawable().draw(c);
+                c.restore();
+            }
+        }, 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        t.setContentDescription(t.getText());
+        t.setText(s);
+        return t;
+    }
+
+    /** How wide a one-line label wants to be, with its padding. */
+    public static int wants(TextView t) {
+        return (int) Math.ceil(t.getPaint().measureText(t.getText().toString())) + t.getPaddingLeft() + t.getPaddingRight() + dp(2);
     }
 
     /** A secondary button: 54dp, 12dp corners, white 8% with a 40% white edge; colour for the label (rose for a destructive one). */
@@ -637,6 +723,10 @@ public final class Ui {
         if (!keep && g.getClipChildren()) g.setClipChildren(false);
         // a group also cuts its children at its own edges unless told otherwise; a scrolling list keeps that (it is its viewport)
         if (!keep && !scroller(g) && g.getClipToPadding()) g.setClipToPadding(false);
+        // but Android only cuts at the padding when there is some: with none, what scrolls away would be drawn over the
+        // rest of the screen (its parent no longer cuts it either), so the list gets one pixel of it
+        if (scroller(g) && g.getClipToPadding() && g.getPaddingLeft() == 0 && g.getPaddingTop() == 0 && g.getPaddingRight() == 0 && g.getPaddingBottom() == 0)
+            g.setPadding(0, 0, 0, 1);
         for (int i = 0; i < g.getChildCount(); i++) unclip(g.getChildAt(i));
     }
 
@@ -866,10 +956,12 @@ public final class Ui {
 
     /**
      * A toast: a full pill in the sheet fill with an accent 1 dot, rising 30dp into place 98dp above the bottom over
-     * 480ms, for about two seconds. Inside an activity it is drawn in the app; elsewhere it is the system toast.
+     * 480ms, long enough to read (two seconds, more for a longer message). A screen with something at the bottom (a dock,
+     * a progress card) says so with {@link Floor} and the toast stays above it. Inside an activity it is drawn in the
+     * app; elsewhere it is the system toast.
      */
     public static void toast(Context c, String s) {
-        if (!(c instanceof Activity)) { Toast.makeText(c, s, Toast.LENGTH_SHORT).show(); return; }
+        if (!(c instanceof Activity)) { Toast.makeText(c, s, s.length() > 40 ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show(); return; }
         Activity a = (Activity) c;
         View content = a.findViewById(android.R.id.content);
         if (!(content instanceof FrameLayout)) { Toast.makeText(c, s, Toast.LENGTH_SHORT).show(); return; }
@@ -897,7 +989,8 @@ public final class Ui {
         WindowInsets wi = host.getRootWindowInsets();
         if (wi != null) navB = Math.max(wi.getInsets(WindowInsets.Type.navigationBars()).bottom, wi.getInsets(WindowInsets.Type.ime()).bottom);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        lp.bottomMargin = navB + dp(98);
+        int floor = c instanceof Floor && Sheet.current == null ? ((Floor) c).floor() : 0;
+        lp.bottomMargin = Math.max(navB + dp(98), floor > 0 ? floor + dp(12) : 0);
         lp.leftMargin = lp.rightMargin = dp(24);
         t.setElevation(dp(48));
         host.addView(t, lp);
@@ -910,6 +1003,12 @@ public final class Ui {
             if (!Fx.motion()) { host.removeView(t); return; }
             t.animate().alpha(0f).translationY(dp(30)).setDuration(SLIDE).setInterpolator(floaty())
                     .withEndAction(new Runnable() { public void run() { host.removeView(t); } }).start();
-        } }, 1800 + SLIDE);
+        } }, readingTime(s) + SLIDE);
     }
+
+    /** What the bottom of a screen is taken up by, in pixels from its lower edge (0 = nothing), so toasts and undo bars stay clear of it. */
+    public interface Floor { int floor(); }
+
+    /** How long a short message stays up: 1.8 seconds, or 65ms a letter if that is longer, at most 7 seconds. */
+    static int readingTime(String s) { return Math.max(1800, Math.min(7000, s == null ? 0 : s.length() * 65)); }
 }

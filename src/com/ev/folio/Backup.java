@@ -43,13 +43,7 @@ public final class Backup {
         }
         o.put("prefs", prefs);
         JSONArray books = new JSONArray();
-        for (Store.Book b : st.snapshot()) {
-            JSONObject j = b.toJson();
-            for (String drop : new String[]{"id", "file", "uri", "folder", "cover", "mtime", "missing", "sub", "meta"}) j.remove(drop);
-            j.put("key", key(b));
-            j.put("folds", new JSONArray(st.prefs.getString("folds_" + b.id, "[]")));
-            books.put(j);
-        }
+        for (Store.Book b : st.snapshot()) books.put(entry(st, b));
         o.put("books", books);
         return o;
     }
@@ -111,9 +105,44 @@ public final class Backup {
         b.bookmarks.clear(); b.bookmarks.addAll(s.bookmarks);
         b.highlights.clear(); b.highlights.addAll(s.highlights);
         b.cols.clear(); b.cols.addAll(s.cols);
-        if (s.edited) { b.edited = true; b.title = s.title; b.author = s.author; b.series = s.series; b.seriesIndex = s.seriesIndex; }
+        if (s.edited) {
+            // details changed in Folio only: all of them (backups from before 2.0 hold the first four)
+            b.edited = true;
+            b.title = s.title; b.author = s.author; b.series = s.series; b.seriesIndex = s.seriesIndex;
+            if (j.has("authors")) {
+                b.authors.clear(); b.authors.addAll(s.authors); b.authorSort = s.authorSort;
+                b.year = s.year; b.isbn = s.isbn; b.publisher = s.publisher; b.language = s.language; b.description = s.description;
+                b.subjects.clear(); b.subjects.addAll(s.subjects);
+            } else { b.authors.clear(); b.authorSort = null; }      // the editor and the sorting go by the author line
+        }
+        if (s.genreUser) { b.genreUser = true; b.genre = s.genre; }
         JSONArray folds = j.optJSONArray("folds");
         if (folds != null && folds.length() > 0) st.prefs.edit().putString("folds_" + b.id, folds.toString()).apply();
+    }
+
+    /**
+     * Keeps the reading state of books that are leaving with an unlinked folder, as entries waiting for their files:
+     * linking the folder again brings back places, bookmarks, highlights and collections.
+     */
+    static void hold(Context c, List<Store.Book> leaving) {
+        Store st = Store.get(c);
+        try {
+            JSONArray all = new JSONArray(st.prefs.getString("pending_restore", "[]"));
+            for (Store.Book b : leaving) {
+                if (b.opened == 0 && !b.finished && !b.hidden && !b.edited && !b.genreUser && b.bookmarks.isEmpty() && b.highlights.isEmpty() && b.cols.isEmpty()) continue;
+                all.put(entry(st, b));
+            }
+            st.prefs.edit().putString("pending_restore", all.toString()).apply();
+        } catch (JSONException ignored) {}
+    }
+
+    /** One book's reading state and details, without what only means something on this phone. */
+    static JSONObject entry(Store st, Store.Book b) throws JSONException {
+        JSONObject j = b.toJson();
+        for (String drop : new String[]{"id", "file", "uri", "folder", "cover", "mtime", "missing", "sub", "meta"}) j.remove(drop);
+        j.put("key", key(b));
+        j.put("folds", new JSONArray(st.prefs.getString("folds_" + b.id, "[]")));
+        return j;
     }
 
     /** Called when a book enters the library: applies any waiting restore entry for it. */

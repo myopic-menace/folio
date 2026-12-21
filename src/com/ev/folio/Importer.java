@@ -49,7 +49,7 @@ public final class Importer {
             size = total;
         } catch (Exception e) {
             dst.delete();
-            r.error = "Couldn't import " + name;
+            r.error = "Couldn't copy “" + name + "”";
             return r;
         }
         Store.Book dup = st.findDuplicate(name, size);
@@ -65,9 +65,19 @@ public final class Importer {
         } catch (Throwable e) {
             e.printStackTrace();
             if ("epub".equals(fmt) || "pdf".equals(fmt) || Office.is(fmt)) {
-                dst.delete();
-                r.error = name + " looks damaged";
-                return r;
+                boolean mended = false;
+                if ("epub".equals(fmt)) {
+                    // Optimize can put back together some books that don't open as they are
+                    try {
+                        if (BookEdit.optimize(c, b, true).changed) { describe(c, b); mended = true; }
+                    } catch (Throwable t) { t.printStackTrace(); }
+                }
+                if (!mended) {
+                    BookEdit.forget(c, b);
+                    dst.delete();
+                    r.error = "“" + name + "” looks damaged, so it wasn't added";
+                    return r;
+                }
             }
         }
         b.fresh = true;
@@ -192,38 +202,10 @@ public final class Importer {
 
     /** Best-effort /Title from the PDF info dictionary (plain-string form only). */
     static String pdfTitle(File f) {
-        try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
-            long len = raf.length();
-            int chunk = (int) Math.min(len, 65536);
-            byte[] tail = new byte[chunk];
-            raf.seek(len - chunk);
-            raf.readFully(tail);
-            String s = new String(tail, "ISO-8859-1");
-            int i = s.lastIndexOf("/Title");
-            if (i < 0) {
-                byte[] head = new byte[chunk];
-                raf.seek(0);
-                raf.readFully(head);
-                s = new String(head, "ISO-8859-1");
-                i = s.indexOf("/Title");
-            }
-            if (i < 0) return null;
-            int j = i + 6;
-            while (j < s.length() && s.charAt(j) == ' ') j++;
-            if (j >= s.length() || s.charAt(j) != '(') return null;
-            StringBuilder sb = new StringBuilder();
-            for (j = j + 1; j < s.length() && s.charAt(j) != ')'; j++) {
-                char ch = s.charAt(j);
-                if (ch == '\\' && j + 1 < s.length()) { j++; ch = s.charAt(j); }
-                sb.append(ch);
-            }
-            String t = sb.toString().trim();
-            if (t.length() < 2 || t.length() > 200 || t.startsWith("þÿ") || t.matches(".*[\\x00-\\x1f].*")) return null;
-            if (t.toLowerCase(Locale.ROOT).matches("(untitled|microsoft word.*|.*\\.(docx?|pdf|indd))")) return null;
-            return t;
-        } catch (Exception e) {
-            return null;
-        }
+        String t = PdfOutline.title(f);
+        if (t == null || t.length() < 2 || t.length() > 200 || t.indexOf('\uFFFD') >= 0) return null;
+        if (t.toLowerCase(Locale.ROOT).matches("(untitled.*|microsoft word.*|microsoft powerpoint.*|powerpoint presentation|.*\\.(docx?|pptx?|pdf|indd|tex|dvi))")) return null;
+        return t;
     }
 
     public static String formatOf(String name, String mime) {

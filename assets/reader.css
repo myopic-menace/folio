@@ -55,13 +55,14 @@ body.folio-doc { {DOCFONT} }
 .folio-doc li.task.done .box { background: {LINK} !important; border-color: {LINK} !important; color: {BG} !important; }
 .folio-doc li.task.done { color: {TEXT2} !important; text-decoration: line-through; text-decoration-color: {RULE}; }
 .folio-doc blockquote { margin: 0 0 1em; padding: 0.1em 0 0.1em 1em; border-left: 3px solid {LINK} !important; color: {TEXT2} !important; }
-.folio-doc .callout { margin: 0 0 1em; padding: 0.75em 1em 0.2em; border-radius: 12px; border: 1px solid {CALLOUTBORDER} !important;
+.folio-doc blockquote > :last-child, .folio-doc .callout > :last-child { margin-bottom: 0; }
+.folio-doc .callout { margin: 0 0 1em; padding: 0.75em 1em; border-radius: 12px; border: 1px solid {CALLOUTBORDER} !important;
   background: {CALLOUTBG} !important; break-inside: avoid; }
 .folio-doc .callout-title { font-weight: 600; margin-bottom: 0.45em; color: {LINK} !important; }
-.folio-doc .callout-warning .callout-title, .folio-doc .callout-caution .callout-title, .folio-doc .callout-attention .callout-title { color: #F5B94A !important; }
-.folio-doc .callout-danger .callout-title, .folio-doc .callout-error .callout-title, .folio-doc .callout-bug .callout-title { color: #FF6B7A !important; }
-.folio-doc .callout-tip .callout-title, .folio-doc .callout-success .callout-title, .folio-doc .callout-check .callout-title, .folio-doc .callout-done .callout-title { color: #4FE3A2 !important; }
-.folio-doc .callout-quote .callout-title, .folio-doc .callout-example .callout-title { color: #A98BFF !important; }
+.folio-doc .callout-warning .callout-title, .folio-doc .callout-caution .callout-title, .folio-doc .callout-attention .callout-title { color: {COWARN} !important; }
+.folio-doc .callout-danger .callout-title, .folio-doc .callout-error .callout-title, .folio-doc .callout-bug .callout-title { color: {COSTOP} !important; }
+.folio-doc .callout-tip .callout-title, .folio-doc .callout-success .callout-title, .folio-doc .callout-check .callout-title, .folio-doc .callout-done .callout-title { color: {COGOOD} !important; }
+.folio-doc .callout-quote .callout-title, .folio-doc .callout-example .callout-title { color: {COSAID} !important; }
 .folio-doc code { padding: 0.12em 0.4em; border-radius: 6px; background: {CODEBG} !important; }
 .folio-doc pre code { padding: 0; background: transparent !important; }
 .folio-doc .table { overflow-x: auto; margin: 0 0 1em; }
@@ -94,10 +95,10 @@ p:has(> img), p:has(> svg), div:has(> img:only-child) { text-indent: 0 !importan
 mark.folio-hl { color: inherit !important; border-radius: 3px; padding: 0.06em 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 mark.folio-hl.c-y { background: rgba(255, 205, 40, {HLA}) !important; }
 mark.folio-hl.c-g { background: rgba(52, 226, 160, {HLA}) !important; }
-mark.folio-hl.c-b { background: rgba({ACC}, {HLA}) !important; }
+mark.folio-hl.c-b { background: rgba(90, 150, 255, {HLA}) !important; }
 mark.folio-hl.c-p { background: rgba(255, 110, 180, {HLA}) !important; }
 mark.folio-hl.has-note { border-bottom: 2px dotted {TEXT2} !important; border-radius: 3px 3px 0 0; }
-mark.folio-hit { background: rgba({ACC}, 0.55) !important; color: inherit !important; border-radius: 3px; box-shadow: 0 0 0 2px rgba({ACC}, 0.35); }
+mark.folio-hit { background: rgba({ACC}, {HITA}) !important; color: {HITTEXT} !important; border-radius: 3px; padding: 0; box-shadow: 0 2px 0 rgba({ACC}, {HITA}), 0 -2px 0 rgba({ACC}, {HITA}); }
 img { filter: {IMGFILTER}; }
 /* dark line drawings on a see-through background (marked by Optimize): light lines on dark themes */
 img.folio-ink { filter: {INKFILTER} !important; }
@@ -119,7 +120,8 @@ img.folio-ink { filter: {INKFILTER} !important; }
 
 /* ---------- Office: theme-aware colours from documents ---------- */
 .bf { background: rgba(var(--f), {FILLA}) !important; }
-.cm { color: hsl(from rgb(var(--c)) h s clamp({LMIN}, l, {LMAX})) !important; }
+/* the colour keeps its hue and gets as light (dark pages) or as dark (light pages) as it takes to read it */
+.cm { color: oklch(from rgb(var(--c)) clamp({LMIN}, l, {LMAX}) c h) !important; }
 .cd { color: {CD} !important; }
 .cl { color: {CL} !important; }
 
@@ -141,7 +143,9 @@ html.folio-paged .folio-office .pb { break-before: column; -webkit-column-break-
 .folio-office .tbl { margin: 0.2em 0 1.1em; }
 .folio-office table { width: 100%; font-size: 0.9em; }
 .folio-office table.wide { font-size: 0.76em; }
-.folio-office td { border: 1px solid {RULE} !important; padding: 0.35em 0.5em; vertical-align: top; text-align: left; overflow-wrap: anywhere; }
+.folio-office td { border: 1px solid {RULE} !important; padding: 0.35em 0.5em; vertical-align: top; text-align: left; }
+/* only a table that is too wide even so (folio.js marks it) breaks its words */
+.folio-office table.tight td { overflow-wrap: anywhere; }
 .folio-office tr.hd td { font-weight: 600; }
 .folio-office td p { margin: 0 0 0.3em !important; text-indent: 0 !important; }
 .folio-office td p:last-child { margin-bottom: 0 !important; }

@@ -97,7 +97,7 @@ public final class Epub implements Closeable {
                     String name = attr(p, "name"), prop = attr(p, "property");
                     if ("cover".equals(name)) coverId = attr(p, "content");
                     else if ("calibre:series".equals(name)) { if (series == null) series = clean(attr(p, "content")); }
-                    else if ("calibre:series_index".equals(name)) { try { seriesIndex = Float.parseFloat(attr(p, "content").trim()); } catch (Exception ignored) {} }
+                    else if ("calibre:series_index".equals(name)) seriesIndex = OpfMeta.num(attr(p, "content"));
                     else if ("belongs-to-collection".equals(prop)) {
                         String id = attr(p, "id");
                         String v = clean(p.nextText());
@@ -105,7 +105,7 @@ public final class Epub implements Closeable {
                     } else if ("group-position".equals(prop)) {
                         String ref = attr(p, "refines");
                         String v = clean(p.nextText());
-                        if (ref != null) try { positions.put(ref.replace("#", ""), Float.parseFloat(v)); } catch (Exception ignored) {}
+                        if (ref != null) positions.put(ref.replace("#", ""), OpfMeta.num(v));
                     }
                     break;
                 }

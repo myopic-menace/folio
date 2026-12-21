@@ -37,6 +37,23 @@ public final class PdfOutline {
         }
     }
 
+    /** The title in the document's properties, or null when there is none or the file is locked. */
+    public static String title(File file) {
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            return new PdfOutline(raf).infoTitle();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    String infoTitle() throws IOException {
+        readXref();
+        if (trailer == null || trailer.containsKey("Encrypt")) return null;
+        Map<String, Object> info = dict(resolve(trailer.get("Info")));
+        Object t = info == null ? null : resolve(info.get("Title"));
+        return t instanceof Str ? text(((Str) t).b).replaceAll("[\\x00-\\x20\u00a0]+", " ").trim() : null;
+    }
+
     List<Item> outline() throws IOException {
         readXref();
         List<Item> out = new ArrayList<>();

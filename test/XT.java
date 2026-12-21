@@ -109,7 +109,7 @@ public class XT { static int bad = 0;
     ok(r.changed && r.repaired == 2 && r.attention == null, "a 2.5-optimized book with broken pages is redone and repaired: " + r.lines());
     ok(r.sizes == 1 && r.spans == 120, "sizes and spans: " + r.sizes + " " + r.spans);
     try (EpubPkg p = new EpubPkg(out)) {
-      ok(EpubOptimizer.marker(p.opf) == 2, "marked as version 2");
+      ok(EpubOptimizer.marker(p.opf) == EpubOptimizer.VERSION, "marked with the current version");
       ok(p.spine().size() == 2, "same pages in the same order (places and highlights stay put)");
       ok(words(p.read("p.html")).equals(words("<body>" + "<h1>One</h1>" + body.toString().replace("&", "&amp;") + "</body>")), "same words on the page");
     }

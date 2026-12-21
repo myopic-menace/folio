@@ -210,12 +210,16 @@ final class BookEdit {
     }
 
     /** Runs the optimizer on a book and records what it found. Never throws. */
-    static EpubOptimizer.Report optimize(Context c, final Store.Book b, final boolean force) {
+    static EpubOptimizer.Report optimize(Context c, final Store.Book b, final boolean force) { return optimize(c, b, force, null); }
+
+    /** The same, reporting each step to progress, which can also stop the run (the book is then left as it was). */
+    static EpubOptimizer.Report optimize(Context c, final Store.Book b, final boolean force, final EpubOptimizer.Progress progress) {
         final EpubOptimizer.Report[] rep = new EpubOptimizer.Report[1];
         String err = apply(c, b, new Job() { public String make(File orig, File out) {
             EpubOptimizer.Options o = new EpubOptimizer.Options();
             o.fileName = b.srcName;
             o.force = force;
+            o.progress = progress;
             if (b.genreUser && b.genre != null) o.fiction = Genre.FICTION.equals(b.genre);
             rep[0] = EpubOptimizer.run(orig, out, o, IMAGES);
             return rep[0].changed ? null : NO_CHANGE;
@@ -226,6 +230,8 @@ final class BookEdit {
             r = new EpubOptimizer.Report(); r.failure = err;
             return r;
         }
+        // stopped part way: nothing was written, and the book is offered again next time
+        if (r != null && r.stopped) return r;
         if (r == null) { r = new EpubOptimizer.Report(); r.failure = err == null ? "it couldn't be read" : err; }
         else if (err != null && !NO_CHANGE.equals(err)) { r.changed = false; r.failure = err; }
         b.opt = EpubOptimizer.VERSION;
@@ -235,6 +241,26 @@ final class BookEdit {
         b.optReport = sb.toString();
         b.optTime = System.currentTimeMillis();
         return r;
+    }
+
+    /**
+     * Progress for the small busy pill: shows "Optimizing 1 of 3 · 40%" through show() at most four times a second.
+     * It never stops a run. show() is called on the optimizing thread.
+     */
+    abstract static class Percent implements EpubOptimizer.Progress {
+        final String base;
+        long last;
+        int shown = -1;
+        Percent(String base) { this.base = base; }
+        public void at(String what, float done) {
+            int pc = Math.max(0, Math.min(99, Math.round(done * 100)));
+            long now = android.os.SystemClock.uptimeMillis();
+            if (pc == shown || now - last < 250) return;
+            last = now; shown = pc;
+            show(base + " · " + pc + "%");
+        }
+        public boolean stopped() { return false; }
+        abstract void show(String text);
     }
 
     /** Page map from the book's current file to another version of it. */
@@ -372,6 +398,32 @@ final class BookEdit {
                 return EpubTune.look(px);
             } catch (Throwable t) {
                 return null;
+            }
+        }
+
+        @Override public int[] pixels(byte[] src, int[] wh) {
+            Bitmap bm = null;
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(src, 0, src.length, o);
+                if (o.outWidth <= 0 || o.outHeight <= 0 || (long) o.outWidth * o.outHeight > EpubOptimizer.MAX_PACK_PIXELS) return null;
+                o = new BitmapFactory.Options();
+                o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                o.inPremultiplied = false;     // the stored values exactly, also where a pixel is part see-through
+                o.inScaled = false;
+                bm = BitmapFactory.decodeByteArray(src, 0, src.length, o);
+                if (bm == null || bm.getConfig() != Bitmap.Config.ARGB_8888) return null;
+                int w = bm.getWidth(), h = bm.getHeight();
+                int[] px = new int[w * h];
+                bm.getPixels(px, 0, w, 0, 0, w, h);
+                wh[0] = w;
+                wh[1] = h;
+                return px;
+            } catch (Throwable t) {
+                return null;
+            } finally {
+                if (bm != null) bm.recycle();
             }
         }
     };

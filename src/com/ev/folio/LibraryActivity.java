@@ -175,6 +175,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
     void applyListPadding() {
         int bottomSpace = selecting ? Ui.dp(84) : searching ? Ui.dp(72) : (pillBook != null ? Ui.dp(80) : 0);
+        if (optRun != null && optRun.card != null) bottomSpace += Ui.dp(116);     // room to scroll the last row above the Optimize card
         list.setPadding(Ui.dp(18) + insetLeft, insetTop + Ui.dp(14), Ui.dp(18) + insetRight, insetBottom + Ui.dp(28) + bottomSpace);
     }
 
@@ -266,9 +267,15 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     }
 
     boolean hasAttention() {
-        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && b.attention != null) return true; }
+        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && cantOptimize(b)) return true; }
         return false;
     }
+
+    /**
+     * True when this version of Optimize turned the book away. A flag from an older version doesn't count: 2.9 handles
+     * most books 2.8 refused, and Optimize whole library offers them again.
+     */
+    static boolean cantOptimize(Store.Book b) { return b.attention != null && b.opt >= EpubOptimizer.VERSION; }
 
     boolean hasGenre(String g) {
         synchronized (st) { for (Store.Book b : st.books) if (b.shown() && g.equals(b.genre)) return true; }
@@ -286,7 +293,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         if (key.equals("pdfs")) return b.fmt.equals("pdf");
         if (key.equals("notes")) return b.fmt.equals("md");
         if (key.equals("office")) return Office.is(b.fmt);
-        if (key.equals("attention")) return b.attention != null;
+        if (key.equals("attention")) return cantOptimize(b);
         if (key.equals("fiction")) return Genre.FICTION.equals(b.genre);
         if (key.equals("nonfiction")) return Genre.NONFICTION.equals(b.genre);
         if (key.startsWith("dir:")) return b.sub != null && b.sub.equalsIgnoreCase(key.substring(4));
@@ -2054,8 +2061,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             public void onClick(View v) { Sheet.dismissCurrent(); reloadFromFile(b); }
         }));
         if ("epub".equals(b.fmt)) {
-            String osub = b.attention != null ? "Can't optimize: " + b.attention : "Junk pages, contents, images, details";
-            c.addView(Sheet.row(this, Ic.SPARK, "Optimize", osub, b.attention != null ? Ui.LOW : Ui.TEXT, new View.OnClickListener() {
+            String osub = cantOptimize(b) ? "Can't optimize: " + b.attention : "Junk pages, contents, images, details";
+            c.addView(Sheet.row(this, Ic.SPARK, "Optimize", osub, cantOptimize(b) ? Ui.LOW : Ui.TEXT, new View.OnClickListener() {
                 public void onClick(View v) { Sheet.dismissCurrent(); optimizeBooks(Collections.singletonList(b), true); }
             }));
             if (b.optReport != null) c.addView(Sheet.row(this, Ic.LIST, "Optimize report", "What the last run changed", Ui.TEXT, new View.OnClickListener() {
@@ -2522,8 +2529,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     }
 
     // ---------------- optimize ----------------
-    /** Optimizes the given books in the background, then shows what changed. */
+    /** The Optimize run in progress (main thread only), or null. */
+    OptRun optRun;
+
+    /** Optimizes the given books in the background, with a progress card and Stop, then shows what changed. */
     void optimizeBooks(List<Store.Book> books, final boolean force) {
+        if (optRun != null) { Ui.toast(this, "Optimize is already running"); return; }
         final List<Store.Book> todo = new ArrayList<>();
         for (Store.Book b : books) if ("epub".equals(b.fmt) && !b.missing) todo.add(b);
         if (todo.isEmpty()) { Ui.toast(this, "Optimize works on EPUB books"); return; }
@@ -2534,14 +2545,18 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             return;
         }
         endSelection();
-        showBusy(todo.size() == 1 ? "Optimizing…" : "Optimizing 1 of " + todo.size() + "…");
+        final OptRun run = new OptRun(todo.size());
+        optRun = run;
+        run.showCard();
         new Thread(new Runnable() { public void run() {
             final Set<String> changed = new HashSet<>();
-            for (int i = 0; i < todo.size(); i++) {
-                final int k = i;
-                if (todo.size() > 1) h.post(new Runnable() { public void run() { showBusy("Optimizing " + (k + 1) + " of " + todo.size() + "…"); } });
+            final List<Store.Book> done = new ArrayList<>();
+            for (int i = 0; i < todo.size() && !run.stop; i++) {
                 Store.Book b = todo.get(i);
-                EpubOptimizer.Report r = BookEdit.optimize(LibraryActivity.this, b, force);
+                run.book(i, b.title);
+                EpubOptimizer.Report r = BookEdit.optimize(LibraryActivity.this, b, force, run);
+                if (r.stopped) break;
+                done.add(b);
                 if (r.changed) {
                     changed.add(b.id);
                     b.edited = false;
@@ -2550,12 +2565,119 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 if (i % 5 == 4) st.save();
             }
             st.save();
+            final int left = todo.size() - done.size();
             h.post(new Runnable() { public void run() {
-                hideBusy();
+                run.hideCard();
+                optRun = null;
                 refresh(true);
-                reportSheet(todo, changed);
+                if (done.isEmpty()) Ui.toast(LibraryActivity.this, "Stopped — nothing was changed");
+                else reportSheet(done, changed, left);
             } });
         } }).start();
+    }
+
+    /**
+     * One Optimize run: the glass card at the bottom (which book, which step, a bar for the whole run, and Stop), and
+     * the optimizer's progress. The optimizer calls at() on its own thread; the card catches up at most ten times a
+     * second, so a run with thousands of pictures costs the screen nothing.
+     */
+    final class OptRun implements EpubOptimizer.Progress {
+        final int n;
+        volatile boolean stop;
+        volatile int k;
+        volatile String title = "", what = "";
+        volatile float done;
+        private boolean posted;                 // an update is waiting on the main thread
+        LinearLayout card;
+        TextView head, name, step, stopBtn;
+        Ui.AuroraBar bar;
+
+        OptRun(int n) { this.n = n; }
+
+        /** Book k (from 0) starts. Optimizing thread. */
+        void book(int k, String title) {
+            this.k = k; this.title = title == null ? "" : title; this.what = "Starting"; this.done = 0;
+            post();
+        }
+
+        public void at(String what, float done) { this.what = what; this.done = done; post(); }
+
+        public boolean stopped() { return stop; }
+
+        private void post() {
+            synchronized (this) { if (posted) return; posted = true; }
+            h.postDelayed(update, 100);
+        }
+
+        final Runnable update = new Runnable() { public void run() {
+            synchronized (OptRun.this) { posted = false; }
+            if (card == null) return;
+            head.setText(n == 1 ? "Optimizing" : "Optimizing " + (k + 1) + " of " + n);
+            name.setText(title);
+            step.setText(stop ? "Stopping after this step…" : what);
+            bar.setValue((k + done) / n);
+        } };
+
+        void showCard() {
+            card = new LinearLayout(LibraryActivity.this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(Ui.frost(Ui.R_CARD));
+            card.setElevation(Ui.dp(12));
+            card.setPadding(Ui.dp(18), Ui.dp(12), Ui.dp(12), Ui.dp(10));
+            card.setClickable(true);            // taps on the card don't reach the books under it
+            LinearLayout top = new LinearLayout(LibraryActivity.this);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout col = new LinearLayout(LibraryActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            head = Ui.text(LibraryActivity.this, n == 1 ? "Optimizing" : "Optimizing 1 of " + n, 15, Ui.TEXT, Ui.SEMI);
+            head.setSingleLine(true);
+            col.addView(head);
+            name = Ui.text(LibraryActivity.this, "", 13, Ui.TEXT2, Ui.REG);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setPadding(0, Ui.dp(2), 0, 0);
+            col.addView(name);
+            step = Ui.text(LibraryActivity.this, "Starting", 13, Ui.TEXT3, Ui.REG);
+            step.setSingleLine(true);
+            step.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(step);
+            top.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+            stopBtn = Ui.pill(LibraryActivity.this, "Stop", false);
+            stopBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                if (stop) return;
+                stop = true;                    // the optimizer stops at its next step and leaves that book as it was
+                stopBtn.setText("Stopping…");
+                stopBtn.setEnabled(false);
+                stopBtn.setAlpha(0.6f);
+                step.setText("Stopping after this step…");
+            } });
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+            slp.setMargins(Ui.dp(12), 0, 0, 0);
+            top.addView(stopBtn, slp);
+            card.addView(top);
+            bar = new Ui.AuroraBar(LibraryActivity.this, 4).tight(0);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+            blp.setMargins(0, Ui.dp(10), Ui.dp(6), Ui.dp(4));
+            card.addView(bar, blp);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+            lp.leftMargin = lp.rightMargin = Ui.dp(16);
+            lp.bottomMargin = insetBottom + Ui.dp(16) + (pillBook != null ? Ui.dp(76) : 0);
+            root.addView(card, lp);
+            applyListPadding();
+            card.setAlpha(0f);
+            card.setTranslationY(Ui.dp(24));
+            card.animate().alpha(1f).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
+        }
+
+        void hideCard() {
+            h.removeCallbacks(update);
+            final View c = card;
+            card = null;
+            if (c == null) return;
+            applyListPadding();
+            c.animate().alpha(0f).translationY(Ui.dp(16)).setDuration(200).withEndAction(new Runnable() {
+                public void run() { root.removeView(c); } }).start();
+        }
     }
 
     /** What Optimize did to each book, with Undo. changed = ids changed in the run just finished (null when viewing later). */
@@ -2584,10 +2706,18 @@ public class LibraryActivity extends Activity implements Sync.Listener {
      * The Optimize report as a scoreboard: how many books changed, were already fine, or couldn't be optimized,
      * then one row per book (title, size before → after, status). Tap a row for what changed and its Undo.
      */
-    void reportSheet(final List<Store.Book> books, final Set<String> changed) {
+    void reportSheet(final List<Store.Book> books, final Set<String> changed) { reportSheet(books, changed, 0); }
+
+    /** left: books a stopped run didn't get to (they are offered again next time). */
+    void reportSheet(final List<Store.Book> books, final Set<String> changed, int left) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.addView(Sheet.title(this, "Optimize report"));
+        if (left > 0) {
+            TextView sn = Ui.text(this, "Stopped early. " + left + (left == 1 ? " book wasn't" : " books weren't") + " optimized and stay as they were.", 13, Ui.TEXT2, Ui.REG);
+            sn.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
+            c.addView(sn);
+        }
         int nChanged = 0, nFine = 0, nAttn = 0, nKept = 0;
         final int[] kind = new int[books.size()];   // 0 fine, 1 changed, 2 can't optimize, 3 kept the original
         for (int i = 0; i < books.size(); i++) {
@@ -2668,8 +2798,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             for (String line : rep.split("\n")) {
                 if (line.startsWith("Size: ")) continue;
                 boolean warn = line.startsWith("Needs attention") || line.startsWith("Kept the original");
+                boolean kept = line.startsWith("Left as is: ");     // safe-steps books: what stayed as it was
                 if (line.startsWith("Needs attention: ")) line = "Can't optimize: " + line.substring(17);
-                TextView l = Ui.text(this, (warn ? "" : "•  ") + line, 13, warn ? Ui.LOW : Ui.TEXT2, Ui.REG);
+                TextView l = Ui.text(this, (warn ? "" : "•  ") + line, 13, warn ? Ui.LOW : kept ? Ui.TEXT3 : Ui.TEXT2, Ui.REG);
                 l.setPadding(0, Ui.dp(4), 0, 0);
                 more.addView(l);
             }
@@ -2763,7 +2894,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.addView(Sheet.title(this, "Optimize " + all.size() + (all.size() == 1 ? " book?" : " books?")));
-        TextView msg = Ui.text(this, "Removes junk pages, fixes the contents list and broken pages, shrinks pictures, drops unused fonts, makes fixed text sizes follow your setting and line drawings readable in dark themes, and tidies details. Each original is backed up first, and you get a report with Undo. Your place, bookmarks and highlights stay put. Books already done by this version are skipped. This can take a while.", 14, Ui.TEXT2, Ui.REG);
+        TextView msg = Ui.text(this, "Repairs broken pages and garbled accents, removes junk pages, fixes the contents list, shrinks pictures and packs the rest without changing a pixel, drops unused fonts, makes fixed text sizes follow your setting and line drawings readable in dark themes, and tidies details. Books Folio couldn't optimize before (fixed-layout, one long page, partly broken) get the steps that are safe for them. Each original is backed up first, and you get a report with Undo. Your place, bookmarks and highlights stay put. Books already done by this version are skipped. You can stop at any time.", 14, Ui.TEXT2, Ui.REG);
         msg.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
         c.addView(msg);
         c.addView(Sheet.row(this, Ic.SPARK, "Optimize", Ui.ACCENT, new View.OnClickListener() {
@@ -3472,7 +3603,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                         if (r.existed) dup++; else added++;
                         if (!r.existed && st.autoOptimize() && "epub".equals(r.book.fmt) && r.book.opt < EpubOptimizer.VERSION) {
                             h.post(new Runnable() { public void run() { showBusy("Optimizing…"); } });
-                            EpubOptimizer.Report rep = BookEdit.optimize(LibraryActivity.this, r.book, false);
+                            EpubOptimizer.Report rep = BookEdit.optimize(LibraryActivity.this, r.book, false, new BookEdit.Percent("Optimizing") {
+                                void show(final String text) { h.post(new Runnable() { public void run() { if (busy != null) showBusy(text); } }); }
+                            });
                             if (rep.changed) { try { Importer.describe(LibraryActivity.this, r.book); } catch (Throwable ignored) {} optimized++; }
                             st.save();
                         }
@@ -3503,6 +3636,10 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             busy.setElevation(Ui.dp(12));
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             lp.bottomMargin = insetBottom + Ui.dp(18) + (pillBook != null ? Ui.dp(76) : 0);
+            if (optRun != null && optRun.card != null) {
+                int ch = optRun.card.getHeight();
+                lp.bottomMargin += (ch > 0 ? ch : Ui.dp(100)) + Ui.dp(10);     // above the Optimize card
+            }
             root.addView(busy, lp);
             busy.setAlpha(0f);
             busy.setTranslationY(Ui.dp(16));

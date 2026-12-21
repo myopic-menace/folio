@@ -27,7 +27,15 @@ public final class Sync {
         public int added, merged, missing, reattached, optimized, attention;
         public long freed;
         public boolean changed;
-        public final List<String> lost = new ArrayList<>();
+        /** Folders Android no longer lets Folio read, and folders that couldn't be read this time. */
+        public final List<String> lost = new ArrayList<>(), unread = new ArrayList<>();
+
+        void add(Result o) {
+            added += o.added; merged += o.merged; missing += o.missing; reattached += o.reattached; optimized += o.optimized; attention += o.attention;
+            freed += o.freed; changed |= o.changed;
+            lost.clear(); lost.addAll(o.lost);
+            unread.clear(); unread.addAll(o.unread);
+        }
     }
 
     static final class Entry { String uri, name, fmt, folder, sub; long size, mtime; boolean fresh; }
@@ -42,6 +50,8 @@ public final class Sync {
     static volatile Listener listener;
     public static void setListener(Listener l) { listener = l; }
     static volatile long lastRun;
+    /** A check was asked for while one was running (a folder was linked meanwhile): it runs once more. */
+    static volatile boolean again;
     static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public static boolean isRunning() { return running.get(); }
@@ -52,12 +62,13 @@ public final class Sync {
         final Context c = ctx.getApplicationContext();
         if (Store.get(c).folders().isEmpty() && !needsMigration(Store.get(c))) return false;
         if (!force && System.currentTimeMillis() - lastRun < 20000) return false;
-        if (!running.compareAndSet(false, true)) return false;
+        if (!running.compareAndSet(false, true)) { if (force) again = true; return false; }
         new Thread(new Runnable() {
             public void run() {
-                Result r;
-                try { r = scan(c); }
-                catch (Throwable t) { t.printStackTrace(); r = new Result(); }
+                Result r = new Result();
+                try {
+                    do { again = false; r.add(scan(c)); } while (again);
+                } catch (Throwable t) { t.printStackTrace(); }
                 finally { lastRun = System.currentTimeMillis(); running.set(false); }
                 final Result fr = r;
                 MAIN.post(new Runnable() { public void run() { Listener l = listener; if (l != null) l.onDone(fr); } });
@@ -73,9 +84,7 @@ public final class Sync {
         for (UriPermission p : c.getContentResolver().getPersistedUriPermissions()) if (p.isReadPermission()) held.add(p.getUri().toString());
         List<Entry> all = new ArrayList<>();
         Set<String> scanned = new HashSet<>();
-        List<Store.Folder> folders = st.folders();
-        boolean foldersChanged = false;
-        for (Store.Folder f : folders) {
+        for (Store.Folder f : st.folders()) {
             if (!held.contains(f.uri)) { r.lost.add(f.name); continue; }
             try {
                 Uri tree = Uri.parse(f.uri);
@@ -84,13 +93,14 @@ public final class Sync {
                 // books found in a folder's very first scan aren't "new" — only later arrivals get the badge
                 for (int i = before; i < all.size(); i++) all.get(i).fresh = f.scanned;
                 scanned.add(f.uri);
-                if (!f.scanned) { f.scanned = true; foldersChanged = true; }
             } catch (Exception e) {
                 e.printStackTrace();
-                r.lost.add(f.name);
+                r.unread.add(f.name);
             }
         }
-        if (foldersChanged) st.saveFolders(folders);
+        // the list may have changed while the folders were being read: only what was read is marked, in the list as it is now
+        Set<String> linked = st.markScanned(scanned);
+        for (Iterator<Entry> it = all.iterator(); it.hasNext(); ) if (!linked.contains(it.next().folder)) it.remove();
 
         List<Entry> fresh = new ArrayList<>();
         List<Store.Book> redescribe = new ArrayList<>();
@@ -126,6 +136,14 @@ public final class Sync {
                     if (copy.id.equals(ReaderActivity.OPEN_ID)) continue;
                     if (copy.file != null) {
                         File cf = new File(copy.file);
+                        if (copy.size != e.size) {
+                            // Folio had changed its copy (details, a new cover, Optimize): your edits stay, and the original can be optimized
+                            copy.edited = true;
+                            if (copy.cover != null) copy.customCover = true;
+                            copy.opt = 0; copy.optReport = null; copy.attention = null;
+                            BookEdit.forget(c, copy);       // those Undo copies were of Folio's file, not of this one
+                        }
+                        copy.size = e.size;
                         r.freed += cf.length();
                         cf.delete();
                     }
@@ -180,6 +198,10 @@ public final class Sync {
                 if (oldCustom != null && !oldCustom.equals(old.cover)) new File(oldCustom).delete();
                 if (b.cover != null && !b.cover.equals(old.cover)) new File(b.cover).delete();
                 r.reattached++; r.changed = true;
+                continue;
+            }
+            if (!st.linkedNow(b.folder)) {      // unlinked while its books were being added
+                if (b.cover != null) new File(b.cover).delete();
                 continue;
             }
             Backup.applyPending(c, b);
@@ -239,7 +261,8 @@ public final class Sync {
         Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
         List<String> dirs = new ArrayList<>(), dirNames = new ArrayList<>();
         try (Cursor cur = c.getContentResolver().query(kids, COLS, null, null, null)) {
-            if (cur == null) return;
+            // no answer is not an empty folder: its books would all be taken for deleted
+            if (cur == null) throw new IllegalStateException("The folder gave no list of files");
             while (cur.moveToNext()) {
                 String id = cur.getString(0), name = cur.getString(1), mime = cur.getString(2);
                 if (id == null || name == null) continue;

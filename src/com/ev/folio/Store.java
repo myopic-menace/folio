@@ -21,7 +21,7 @@ public final class Store {
         JSONObject toJson() throws JSONException {
             JSONObject o = new JSONObject();
             o.put("id", id); o.put("sec", sec); o.put("start", start); o.put("end", end); o.put("text", text);
-            o.put("note", note == null ? "" : note); o.put("color", color); o.put("time", time); o.put("progress", (double) progress);
+            o.put("note", note == null ? "" : note); o.put("color", color); o.put("time", time); o.put("progress", finite(progress));
             return o;
         }
         static Highlight fromJson(JSONObject o) {
@@ -145,19 +145,19 @@ public final class Store {
             o.put("uri", uri == null ? "" : uri); o.put("folder", folder == null ? "" : folder);
             o.put("src", srcName == null ? "" : srcName);
             o.put("size", size); o.put("srcSize", srcSize); o.put("added", added); o.put("opened", opened); o.put("mtime", mtime);
-            o.put("progress", (double) progress); o.put("pos", pos); o.put("where", where == null ? "" : where);
+            o.put("progress", finite(progress)); o.put("pos", pos); o.put("where", where == null ? "" : where);
             o.put("finished", finished); o.put("hidden", hidden); o.put("missing", missing);
             JSONArray bm = new JSONArray();
             for (Bookmark b : bookmarks) {
                 JSONObject j = new JSONObject();
-                j.put("pos", b.pos); j.put("label", b.label); j.put("progress", (double) b.progress); j.put("time", b.time);
+                j.put("pos", b.pos); j.put("label", b.label); j.put("progress", finite(b.progress)); j.put("time", b.time);
                 bm.put(j);
             }
             o.put("bookmarks", bm);
             JSONArray hl = new JSONArray();
             for (Highlight h : highlights) hl.put(h.toJson());
             o.put("highlights", hl);
-            o.put("series", series == null ? "" : series); o.put("seriesIndex", (double) seriesIndex);
+            o.put("series", series == null ? "" : series); o.put("seriesIndex", finite(seriesIndex));
             o.put("edited", edited); o.put("customCover", customCover);
             o.put("cols", new JSONArray(cols));
             o.put("sub", sub == null ? "" : sub); o.put("fresh", fresh); o.put("meta", meta);
@@ -217,6 +217,9 @@ public final class Store {
 
     public static final class Folder { public String uri, name; public boolean scanned; }
     public static final class Collection { public String id, name; }
+
+    /** JSON has no "not a number" or infinity, and one such value anywhere (a book that says it is number "NaN" in its series) would stop the whole library from being saved. */
+    static double finite(float v) { return Float.isNaN(v) || Float.isInfinite(v) ? 0 : v; }
 
     static String emptyNull(String s) { return s == null || s.isEmpty() ? null : s; }
 
@@ -440,6 +443,24 @@ public final class Store {
         prefs.edit().putString("folders", a.toString()).apply();
     }
 
+    /** Marks folders as read once. Returns the addresses of all folders linked right now. */
+    public synchronized Set<String> markScanned(Set<String> uris) {
+        List<Folder> fs = folders();
+        Set<String> now = new HashSet<>();
+        boolean changed = false;
+        for (Folder f : fs) {
+            now.add(f.uri);
+            if (!f.scanned && uris.contains(f.uri)) { f.scanned = true; changed = true; }
+        }
+        if (changed) saveFolders(fs);
+        return now;
+    }
+
+    public synchronized boolean linkedNow(String folderUri) {
+        for (Folder f : folders()) if (f.uri.equals(folderUri)) return true;
+        return false;
+    }
+
     public synchronized int countIn(String folderUri) {
         int n = 0;
         for (Book b : books) if (folderUri.equals(b.folder) && b.shown()) n++;
@@ -448,6 +469,9 @@ public final class Store {
 
     /** Drops every book that came from a folder (used when unlinking it). */
     public synchronized void removeFolderBooks(String folderUri) {
+        List<Book> leaving = new ArrayList<>();
+        for (Book b : books) if (folderUri.equals(b.folder)) leaving.add(b);
+        Backup.hold(ctx, leaving);
         Iterator<Book> it = books.iterator();
         while (it.hasNext()) {
             Book b = it.next();
@@ -554,12 +578,8 @@ public final class Store {
     }
 
     public static String readText(InputStream in) throws IOException {
-        byte[] d = readAll(in);
-        int off = 0;
-        if (d.length >= 3 && (d[0] & 0xff) == 0xEF && (d[1] & 0xff) == 0xBB && (d[2] & 0xff) == 0xBF) off = 3;
-        if (d.length >= 2 && (d[0] & 0xff) == 0xFF && (d[1] & 0xff) == 0xFE) return new String(d, 2, d.length - 2, StandardCharsets.UTF_16LE);
-        if (d.length >= 2 && (d[0] & 0xff) == 0xFE && (d[1] & 0xff) == 0xFF) return new String(d, 2, d.length - 2, StandardCharsets.UTF_16BE);
-        return new String(d, off, d.length - off, StandardCharsets.UTF_8);
+        // UTF-8 or UTF-16; older books and text files name another encoding or are plain Western text (é, “quotes”)
+        return Xh.decode(readAll(in))[0];
     }
 
     public static byte[] readAll(InputStream in) throws IOException {

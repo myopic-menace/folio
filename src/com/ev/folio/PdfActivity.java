@@ -13,13 +13,13 @@ import android.widget.*;
 import java.io.File;
 import java.util.*;
 
-public class PdfActivity extends Activity implements PdfView.Listener {
+public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor {
     Store st;
     Store.Book book;
     FrameLayout root;
     PdfView pdf;
     LinearLayout topBar, bottomBar;
-    TextView pill, barPage;
+    TextView pill, barPage, barTitle;
     SeekBar seek;
     View nightBtn, bookmarkBtn;
     boolean barsShown;
@@ -68,7 +68,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
         topBar.addView(back, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
         topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView title = Ui.heading(this, book.title, 15);
+        TextView title = barTitle = Ui.heading(this, book.title, 15);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setGravity(Gravity.CENTER);
@@ -109,7 +109,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         tools.setPadding(0, Ui.dp(4), 0, 0);
         View list = Ui.barButton(this, Ic.TOC, Ui.TEXT);
         list.setContentDescription("Contents");
-        list.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { tocSheet(outline != null && !outline.isEmpty() ? 0 : 1); } });
+        list.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { tocSheet(outline == null || !outline.isEmpty() ? 0 : 1); } });
         bookmarkBtn = Ui.barButton(this, Ic.BOOKMARK, Ui.TEXT);
         bookmarkBtn.setContentDescription("Bookmark");
         bookmarkBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleBookmark(); } });
@@ -156,8 +156,15 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         } catch (Exception ignored) {}
         pdf.goToPage(page, off);
         hideSystemBars();
-        book.opened = System.currentTimeMillis();
-        st.save();
+    }
+
+    /** What the bottom of the page is taken up by, so messages stay clear of the dock. */
+    @Override public int floor() { return barsShown && bottomBar != null ? bottomBar.getHeight() : 0; }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration cf) {
+        super.onConfigurationChanged(cf);
+        if (barTitle != null) barTitle.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
+        if (root != null) root.requestApplyInsets();
     }
 
     @Override public void onBackPressed() { if (!Sheet.dismissCurrent()) super.onBackPressed(); }
@@ -172,6 +179,8 @@ public class PdfActivity extends Activity implements PdfView.Listener {
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f && !barsShown) hideSystemBars(); }
 
     @Override public void onReady(int n) {
+        book.opened = System.currentTimeMillis();       // it did open: it is now the one to continue reading
+        st.save();
         count = n;
         seek.setMax(Math.max(0, n - 1));
         onPage(pdf.currentPage(), n);
@@ -207,7 +216,13 @@ public class PdfActivity extends Activity implements PdfView.Listener {
         }
     }
 
-    @Override public void onError() { Ui.toast(this, book.linked() ? "Couldn't open this PDF — it may have been moved or deleted" : "Couldn't open this PDF"); finish(); }
+    @Override public void onError(boolean locked) {
+        if (isFinishing() || isDestroyed()) return;
+        // the system's own message: one drawn in this screen would close with it
+        Ui.toast(getApplicationContext(), locked ? "This PDF needs a password, which Folio can't ask for"
+                : book.linked() ? "Couldn't open this PDF — it may have been moved or deleted" : "Couldn't open this PDF — it may be damaged");
+        finish();
+    }
 
     void reveal(View v, int dir) {
         v.setVisibility(View.VISIBLE);
@@ -251,7 +266,7 @@ public class PdfActivity extends Activity implements PdfView.Listener {
     }
 
     @Override public boolean onKeyUp(int code, KeyEvent e) {
-        if (st.volumeKeys() && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) return true;
+        if (st.volumeKeys() && Sheet.current == null && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) return true;
         return super.onKeyUp(code, e);
     }
 
@@ -294,26 +309,41 @@ public class PdfActivity extends Activity implements PdfView.Listener {
             try (Docs.Handle hd = Docs.file(PdfActivity.this, book)) { items = PdfOutline.read(hd.file); }
             catch (Exception ignored) {}
             final List<PdfOutline.Item> fi = items;
-            h.post(new Runnable() { public void run() { outline = fi; } });
+            h.post(new Runnable() { public void run() {
+                outline = fi;
+                // the sheet is open and waiting for it
+                if (waiting != null && Sheet.current == waiting && !waiting.closing) { Sheet.nextInPlace = true; tocSheet(0); }
+            } });
         } }, "folio-outline").start();
     }
+
+    /** The contents sheet opened before the outline was read, and the tab the sheet is switching from. */
+    Sheet waiting;
+    int tocFrom = -1;
 
     /** Contents (the PDF's own outline) and bookmarks. */
     void tocSheet(final int tab) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setPadding(Ui.dp(20), Ui.dp(2), Ui.dp(20), Ui.dp(12));
-        String[] names = {"Contents", "Bookmarks" + (book.bookmarks.isEmpty() ? "" : "  " + book.bookmarks.size())};
+        // the same switch as in a book: it swaps the sheet in place and the underline slides to the new tab
+        final Ui.Seg seg = new Ui.Seg(this);
+        String[] names = {"Contents", "Bookmarks" + (book.bookmarks.isEmpty() ? "" : " " + book.bookmarks.size())};
         for (int i = 0; i < 2; i++) {
             final int k = i;
-            TextView p = Ui.pill(this, names[i], tab == i);
-            p.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (k != tab) tocSheet(k); } });
-            LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-2, -2);
-            pl.rightMargin = Ui.dp(8);
-            tabs.addView(p, pl);
+            seg.add(names[i]).setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                if (k == tab) return;
+                tocFrom = tab;
+                Sheet.nextInPlace = true;
+                tocSheet(k);
+            } });
         }
-        c.addView(tabs);
+        final int from = tocFrom;
+        tocFrom = -1;
+        seg.choose(from >= 0 ? from : tab, false);
+        if (from >= 0 && from != tab) seg.post(new Runnable() { public void run() { seg.choose(tab, true); } });
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
+        tlp.setMargins(Ui.dp(20), Ui.dp(2), Ui.dp(20), Ui.dp(10));
+        c.addView(seg, tlp);
         if (tab == 0) {
             final List<PdfOutline.Item> items = outline == null ? new ArrayList<PdfOutline.Item>() : outline;
             if (items.isEmpty()) {
@@ -356,9 +386,12 @@ public class PdfActivity extends Activity implements PdfView.Listener {
                 });
                 lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
                     public void onItemClick(AdapterView<?> a, View v, int p, long id) {
-                        int page = items.get(p).page;
+                        // a heading over a group often has no page of its own: go to the first entry under it that does
+                        int k = p;
+                        while (k < items.size() && items.get(k).page < 0) k++;
                         Sheet.dismissCurrent();
-                        if (page >= 0) pdf.goToPage(page, 0);
+                        if (k < items.size()) pdf.goToPage(items.get(k).page, 0);
+                        else Ui.toast(PdfActivity.this, "This entry doesn't lead to a page");
                     }
                 });
                 if (current > 2) lv.setSelectionFromTop(current, Ui.dp(80));
@@ -384,7 +417,8 @@ public class PdfActivity extends Activity implements PdfView.Listener {
             sv.addView(inner);
             c.addView(sv);
         }
-        Sheet.show(this, root, c, pdf);
+        Sheet s = Sheet.show(this, root, c, pdf);
+        waiting = tab == 0 && outline == null ? s : null;
     }
 
     void settingsSheet() {
@@ -401,43 +435,22 @@ public class PdfActivity extends Activity implements PdfView.Listener {
             pdf.setCrop(on);
         } }));
         c.addView(Sheet.label(this, "Warm tint"));
-        LinearLayout wr = new LinearLayout(this);
-        wr.setGravity(Gravity.CENTER_VERTICAL);
-        wr.setPadding(Ui.dp(24), 0, Ui.dp(22), 0);
-        ImageView sun = new ImageView(this);
-        sun.setImageDrawable(new Ic(Ic.SUN, 0xFFE9D29C));
-        wr.addView(sun, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
-        final TextView val = Ui.text(this, "", 13, Ui.TEXT2, Ui.MED);
-        SeekBar sb = new SeekBar(this);
-        sb.setMax(100);
-        sb.setProgress(st.prefs.getInt("warm", 0));
-        Ui.styleSlider(sb, new int[]{0xFFE9D29C, 0xFFF2B38A});
-        val.setText(sb.getProgress() == 0 ? "Off" : sb.getProgress() + "%");
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s, int v, boolean user) {
-                if (!user) return;
-                st.put("warm", v);
-                val.setText(v == 0 ? "Off" : v + "%");
-                pdf.setWarmth(v / 100f);
-            }
-            public void onStartTrackingTouch(SeekBar s) {}
-            public void onStopTrackingTouch(SeekBar s) {}
-        });
-        wr.addView(sb, new LinearLayout.LayoutParams(0, Ui.dp(44), 1f));
-        wr.addView(val, new LinearLayout.LayoutParams(Ui.dp(40), -2));
-        c.addView(wr);
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, -2);
+        wl.setMargins(Ui.dp(20), Ui.dp(4), Ui.dp(20), 0);
+        c.addView(Sheet.warmth(this, st.prefs.getInt("warm", 0), new Sheet.Warm() { public void set(int v) {
+            st.put("warm", v);
+            pdf.setWarmth(v / 100f);
+        } }), wl);
         c.addView(Sheet.label(this, "Rotation"));
         String[] rot = {"Auto", "Portrait", "Landscape"};
         int cur = st.prefs.getInt("rotation", 0);
         for (int i = 0; i < 3; i++) {
             final int k = i;
-            View r = Sheet.row(this, cur == i ? Ic.CHECK : 0, rot[i], cur == i ? Ui.ACCENT : Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
+            c.addView(Sheet.choice(this, rot[i], null, cur == i, new View.OnClickListener() { public void onClick(View v) {
                 st.put("rotation", k);
                 ReaderActivity.applyRotation(PdfActivity.this, st);
                 Sheet.dismissCurrent();
-            } });
-            if (cur != i) r.setPadding(Ui.dp(60), 0, Ui.dp(22), 0);
-            c.addView(r);
+            } }));
         }
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);

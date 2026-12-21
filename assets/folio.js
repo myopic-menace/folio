@@ -11,6 +11,8 @@
   P.tap = P.tap | 0; P.turn = P.turn | 0;
 
   function W() { return window.innerWidth || 1; }
+  /** Text from a link, or as it is when its % codes are broken (that would stop the whole tap). */
+  function dec(s) { try { return decodeURIComponent(s); } catch (x) { return s; } }
   function body() { return document.body; }
   function modeClass() {
     root.classList.toggle('folio-paged', F.paged);
@@ -18,8 +20,18 @@
   }
   modeClass();
 
+  /** Word tables keep their words whole; one that is still wider than the page then breaks them instead of running off it. */
+  function fitTables() {
+    if (!body().classList.contains('folio-office')) return;
+    var ts = document.querySelectorAll('.tbl > table'), wide = [], i;
+    for (i = 0; i < ts.length; i++) ts[i].classList.remove('tight');
+    for (i = 0; i < ts.length; i++) if (ts[i].offsetWidth > ts[i].parentNode.clientWidth + 1) wide.push(ts[i]);
+    for (i = 0; i < wide.length; i++) wide[i].classList.add('tight');
+  }
   function measure() {
-    if (!F.paged || !body()) return;
+    if (!body()) return;
+    fitTables();
+    if (!F.paged) return;
     F.pages = Math.max(1, Math.round(body().scrollWidth / W()));
   }
   // spreadsheets scroll inside their own box; everything else scrolls the page
@@ -44,6 +56,88 @@
     else { var m = maxScroll(); end = m <= 0 ? 1 : Math.min(1, (scTop() + viewH()) / fullH()); if (scTop() >= m - 2) end = 1; }
     if (DECK && !F.paged) { var sl = currentSlide(); Folio.onPos(f, end, sl[0], sl[1]); return; }
     Folio.onPos(f, end, F.paged ? F.page : 0, F.paged ? F.pages : 0);
+  }
+
+  // ---- keeping the place when the page is laid out again (text size, margins, theme, a turned phone, late pictures) ----
+  // The first text on the page is remembered until the reader moves, and the new layout opens on the page that holds it.
+  // Keeping only the fraction read slipped back by up to a page at every change.
+  var KEEP = null, keepTimer = 0, heldTop = -1;
+  /** The reader moved: the place to keep is worked out afresh once they rest. */
+  function moved() {
+    KEEP = null;
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(remember, 300);
+  }
+  function charRect(n, o) {
+    var r = document.createRange();
+    r.setStart(n, o); r.setEnd(n, o + 1);
+    var l = r.getClientRects();
+    return l.length ? l[0] : null;
+  }
+  /** Is this rectangle on the page now shown, or after it? */
+  function reached(rect) { return F.paged ? rect.left > -1 : rect.top >= Math.min(P.top, 8); }
+  function middle() { return F.paged ? (F.page + 0.5) / F.pages : frac(); }
+  function remember() {
+    clearTimeout(keepTimer);
+    if (!F.ready || SB || DECK || dragging || !body()) return;
+    KEEP = { f: middle() };
+    if (F.paged) hold();
+    var w = document.createTreeWalker(body(), NodeFilter.SHOW_TEXT, null), n, nodes = [], r = document.createRange();
+    while ((n = w.nextNode())) if (/\S/.test(n.data) && !skipNode(n)) nodes.push(n);
+    /** The last box of a run of text; null when it isn't laid out (a folded section). */
+    function box(k) { r.selectNodeContents(nodes[k]); var l = r.getClientRects(); return l.length ? l[l.length - 1] : null; }
+    var lo = 0, hi = nodes.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1, k = mid, b = null;
+      while (k < hi && !(b = box(k))) k++;
+      if (!b || reached(b)) hi = mid; else lo = k + 1;
+    }
+    while (lo < nodes.length && !box(lo)) lo++;
+    if (lo >= nodes.length) return;
+    n = nodes[lo];
+    var a = 0, z = n.data.length - 1;
+    while (a < z) {
+      var m = (a + z) >> 1, q = m, c = null;
+      while (q < z && !(c = charRect(n, q))) q++;
+      if (!c || reached(c)) z = m; else a = q + 1;
+    }
+    while (a < n.data.length - 1 && !charRect(n, a)) a++;
+    var at = charRect(n, a);
+    // a page that holds only a picture has no text of its own: its fraction will do
+    if (!at || (F.paged ? at.left >= W() : at.top >= window.innerHeight)) return;
+    r = document.createRange();
+    r.setStart(n, a); r.collapse(true);     // stays right when highlights split the text around it
+    KEEP.r = r; KEEP.y = at.top;
+  }
+  /** Keeps exactly this place (an element, or a character of a text) rather than the first text on its page. */
+  function keepAt(n, o) {
+    if (!n || SB || DECK) return;
+    clearTimeout(keepTimer);
+    var r = document.createRange(), b = o === undefined ? n.getBoundingClientRect() : charRect(n, o);
+    if (o === undefined) r.setStartBefore(n); else r.setStart(n, o);
+    r.collapse(true);
+    KEEP = { f: middle(), r: r, y: b ? b.top : undefined };
+    heldTop = scTop();
+  }
+  /** The page exactly in place, with no slide under way, so that boxes can be measured. */
+  function hold() {
+    var b = body();
+    b.style.transition = 'none'; b.style.transform = 'translate3d(' + (-F.page * W()) + 'px,0,0)';
+  }
+  function putBack(k) {
+    var c = k.r && k.r.startContainer, rect = null;
+    if (F.paged && body()) hold();
+    if (c && c.isConnected) {
+      if (c.nodeType === 3) { for (var o = Math.min(k.r.startOffset, c.data.length - 1); o >= 0 && o < c.data.length && !rect; o++) rect = charRect(c, o); }
+      else rect = (c.childNodes[k.r.startOffset] && c.childNodes[k.r.startOffset].getBoundingClientRect ? c.childNodes[k.r.startOffset] : c).getBoundingClientRect();
+      if (rect && !rect.width && !rect.height) rect = null;
+    }
+    if (!rect) { if (F.paged) setPage(Math.floor(k.f * F.pages + 1e-4), false); else { scTo(Math.round(k.f * maxScroll())); report(); } }
+    else if (F.paged) setPage(Math.floor((rect.left + F.page * W() + 2) / W()), false);
+    else { scTo(scTop() + rect.top - (k.y === undefined ? P.top : k.y)); report(); }
+    clearTimeout(keepTimer);
+    KEEP = k;                               // still the same place, however many changes follow
+    heldTop = scTop();
   }
   /** [index of the slide in view (0-based, whole deck), slide count]. */
   function currentSlide() {
@@ -77,6 +171,7 @@
       b.style.transform = tf;
       b.style.opacity = '';
     }
+    moved();
     report();
   }
   function frac() {
@@ -279,8 +374,29 @@
     while (a < b && I.text.charAt(a) === ' ') a++;
     while (b > a && I.text.charAt(b - 1) === ' ') b--;
     if (b <= a) return null;
-    return JSON.stringify({ start: a, end: b, text: I.text.substring(a, b) });
+    return JSON.stringify({ start: a, end: b, text: spaced(I, a, b) });
   };
+  /** The nearest ancestor that starts a line of its own. */
+  function blockOf(n) {
+    for (var p = n.parentNode; p && p !== document.body; p = p.parentNode) if (!/^(inline|contents|ruby)/.test(getComputedStyle(p).display)) return p;
+    return document.body;
+  }
+  function breakBetween(a, b) {
+    if (blockOf(a) !== blockOf(b)) return true;
+    var w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null), n;
+    w.currentNode = a;
+    while ((n = w.nextNode()) && n !== b) if (n.nodeName.toLowerCase() === 'br') return true;
+    return false;
+  }
+  /** The text for people: two paragraphs whose file has nothing between them get a space ("end. Start", not "end.Start"). */
+  function spaced(I, a, b) {
+    var out = '', from = a;
+    for (var i = a + 1; i < b; i++) {
+      if (I.nodes[i] === I.nodes[i - 1] || I.text.charAt(i) === ' ' || I.text.charAt(i - 1) === ' ') continue;
+      if (breakBetween(I.nodes[i - 1], I.nodes[i])) { out += I.text.substring(from, i) + ' '; from = i; }
+    }
+    return out + I.text.substring(from, b);
+  }
   F.clearSel = function () { var s = window.getSelection(); if (s) s.removeAllRanges(); };
   function hlClass(h) { return 'folio-hl c-' + (h.c || 'y') + (h.note ? ' has-note' : ''); }
   F.addHl = function (h) {
@@ -315,6 +431,8 @@
     reveal(marks[0]);
     if (F.paged) measure();
     showEl(marks[0]);
+    var last = marks[marks.length - 1].getBoundingClientRect(), first = marks[0].getBoundingClientRect();
+    if (Folio.hitAt) Folio.hitAt(F.paged && last.left >= W() ? first.bottom : last.bottom);
     return true;
   };
   F.clearFind = function () { unwrap('mark.folio-hit'); };
@@ -338,24 +456,25 @@
     }
   };
   F.setCss = function (css, paged, top, bottom) {
-    var keep = frac();
+    if (!KEEP) remember();
+    var keep = KEEP || { f: frac() };
     P.top = top; P.bottom = bottom;
     style.textContent = css;
     F.paged = !!paged;
     modeClass();
     var b = body();
     if (b && !F.paged) { b.style.transform = 'none'; b.style.transition = 'none'; b.style.opacity = ''; }
-    requestAnimationFrame(function () { measure(); freeze(); goFrac(keep); });
+    requestAnimationFrame(function () { measure(); freeze(); putBack(keep); });
   };
   F.setOpts = function (tap, turn) { P.tap = tap | 0; P.turn = turn | 0; };
   F.frac = frac;
 
-  function relayout() {
+  function relayout(k) {
     if (!F.ready) return;
-    var keep = frac();
+    var keep = k || KEEP || { f: middle() };     // too late to look at the page: it has already been laid out again
     measure();
     freeze();
-    goFrac(keep);
+    putBack(keep);
   }
 
   // ---- spreadsheet frozen panes: sticky offsets for the frozen rows / columns ----
@@ -397,10 +516,20 @@
     applyFolds(P.folds);
     if (P.hls) for (var i = 0; i < P.hls.length; i++) F.addHl(P.hls[i]);
     measure();
-    var placed = false;
-    if (P.find) placed = F.find(P.find.start, P.find.len, P.find.q);
-    if (!placed && P.offset >= 0 && P.offset !== undefined && P.offset !== null) { F.goOffset(P.offset); placed = true; }
-    if (!placed && !(P.anchor && goAnchor(P.anchor))) goFrac(P.frac || 0);
+    // pictures still loading will change the layout: until the reader moves, the page belongs at the place asked for
+    var early = document.readyState !== 'complete', placed = false;
+    if (P.find) { placed = F.find(P.find.start, P.find.len, P.find.q); if (placed && early) keepAt(document.querySelector('mark.folio-hit')); }
+    if (!placed && P.offset >= 0 && P.offset !== undefined && P.offset !== null) {
+      F.goOffset(P.offset);
+      placed = true;
+      var I = index(), at = Math.max(0, Math.min(I.nodes.length - 1, P.offset));
+      if (early && I.nodes.length) keepAt(I.nodes[at], I.offs[at]);
+    }
+    if (!placed && P.anchor && goAnchor(P.anchor)) { placed = true; if (early) keepAt(findAnchor(P.anchor)); }
+    if (!placed) {
+      goFrac(P.frac || 0);
+      if (early) { clearTimeout(keepTimer); KEEP = { f: P.frac || 0 }; heldTop = scTop(); }
+    }
     root.classList.remove('folio-wait');
     Folio.ready();
   }
@@ -414,12 +543,13 @@
       else start();
     }
   });
-  window.addEventListener('load', function () { if (F.ready) relayout(); else start(); });
-  window.addEventListener('resize', function () { setTimeout(relayout, 60); });
+  window.addEventListener('load', function () { if (F.ready) { relayout(); if (KEEP && !KEEP.r) remember(); } else start(); });
+  window.addEventListener('resize', function () { var k = KEEP; setTimeout(function () { relayout(k); }, 60); });
 
   var scrollTimer = 0;
   document.addEventListener('scroll', function () {
     if (F.paged || !F.ready) return;
+    if (Math.abs(scTop() - heldTop) > 2) { heldTop = -1; moved(); }
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(report, 120);
   }, { passive: true, capture: true });
@@ -490,13 +620,13 @@
     var u;
     try { u = new URL(href, location.href); } catch (x) { return false; }
     if (!u.hash) return false;
-    var id = decodeURIComponent(u.hash.substring(1));
+    var id = dec(u.hash.substring(1));
     var block = null, go;
     if (u.pathname === location.pathname) {
       block = noteBlock(document, id);
       go = function () { goAnchor(id); };
     } else {
-      var html = Folio.footnote(decodeURIComponent(u.pathname.substring(1)));
+      var html = Folio.footnote(dec(u.pathname.substring(1)));
       if (html) {
         var doc = new DOMParser().parseFromString(html, 'text/html');
         block = noteBlock(doc, id);
@@ -644,7 +774,7 @@
     try { u = new URL(href, location.href); } catch (x) { return; }
     if (u.origin === location.origin && u.pathname === location.pathname) {
       e.preventDefault();
-      if (u.hash) goAnchor(decodeURIComponent(u.hash.substring(1)));
+      if (u.hash) goAnchor(dec(u.hash.substring(1)));
     }
   }, true);
 })();

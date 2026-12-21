@@ -21,7 +21,7 @@ import android.widget.*;
 import java.io.*;
 import java.util.*;
 
-public class LibraryActivity extends Activity implements Sync.Listener {
+public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor {
     static final int REQ_IMPORT = 7, REQ_FOLDER = 8, REQ_COVER = 9, REQ_BACKUP_SAVE = 10, REQ_RESTORE = 11, REQ_BACKUP_DIR = 12, REQ_FOLDER_WRITE = 13;
     static final String[] SORT_KEYS = {"recent", "title", "author", "series", "progress", "size", "added", "year"};
     static final String[] SORT_NAMES = {"Recently read", "Title", "Author", "Series", "Progress", "File size", "Date added", "First published"};
@@ -43,6 +43,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     boolean keyboardMoving;
     final Handler h = new Handler(Looper.getMainLooper());
     TextView busy, countText;
+    /** The busy pill is up for a folder check (its end can go unheard while the library is out of sight). */
+    boolean busySync;
     // resume pill
     LinearLayout pill;
     Store.Book pillBook;
@@ -59,7 +61,10 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     // multi-select
     final LinkedHashSet<String> selected = new LinkedHashSet<>();
     boolean selecting;
-    LinearLayout selTop, selBottom;
+    LinearLayout selTop;
+    Ui.Even selBottom;
+    /** The selection bar's button for the book menu, there while one book is chosen. */
+    View selMore;
     /** The header's title row, hidden while the selection bar is up. */
     View headTop;
     TextView selCount;
@@ -109,6 +114,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 navBottom = s.bottom;
                 applyListPadding();
                 if (!keyboardMoving) { barInset = insetBottom; placeSearchBar(); }
+                placeSelectionBar();
+                stack();
                 FrameLayout.LayoutParams pl = (FrameLayout.LayoutParams) pill.getLayoutParams();
                 pl.bottomMargin = s.bottom + Ui.dp(14);
                 pl.leftMargin = Ui.dp(16) + s.left; pl.rightMargin = Ui.dp(16) + s.right;
@@ -147,6 +154,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 keyboardMoving = false;
                 barInset = insetBottom;
                 if (searchBar != null) { searchBar.setTranslationY(0); placeSearchBar(); }
+                stack();
             }
         });
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
@@ -163,7 +171,13 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 else if (delta > Ui.dp(6) || atEnd) setPillHidden(false);
             }
         });
-        handleIntent(getIntent());
+        // the file another app sent is added once: not again when Android rebuilds the screen or Folio is reopened from recents
+        if (b == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) handleIntent(getIntent());
+        if (notice != null) {
+            final String n = notice;
+            notice = null;
+            root.post(new Runnable() { public void run() { Ui.toast(LibraryActivity.this, n); } });
+        }
         if (reopenSettings) {
             reopenSettings = false;
             root.post(new Runnable() { public void run() { if (root.getHeight() > 0) settingsSheet(); else root.post(this); } });
@@ -177,23 +191,89 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
     void applyListPadding() {
         int bottomSpace = selecting ? Ui.dp(84) : searching ? Ui.dp(72) : (pillBook != null ? Ui.dp(80) : 0);
-        if (optRun != null && optRun.card != null) bottomSpace += Ui.dp(116);     // room to scroll the last row above the Optimize card
+        if (optRun != null && optRun.card != null) bottomSpace += tall(optRun.card) + Ui.dp(10);     // room to scroll the last row above the Optimize card
         list.setPadding(Ui.dp(18) + insetLeft, insetTop + Ui.dp(14), Ui.dp(18) + insetRight, insetBottom + Ui.dp(28) + bottomSpace);
     }
 
+    // ---------------- what floats at the bottom ----------------
+    /** Height of something in the bottom stack, also just before its first layout. */
+    int tall(View v) {
+        if (v.getHeight() > 0) return v.getHeight();
+        int w = Math.max(0, root.getWidth() - Ui.dp(32) - insetLeft - insetRight);
+        v.measure(View.MeasureSpec.makeMeasureSpec(w, v == busy ? View.MeasureSpec.AT_MOST : View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        return v.getMeasuredHeight();
+    }
+
+    /** Pixels from the lower edge of the screen to the top of the search or selection bar, or to the navigation bar when neither is up. */
+    int barTop() {
+        if (selecting && selBottom != null) return insetBottom + Ui.dp(14) + tall(selBottom);
+        if (searchBar != null && searchBar.getVisibility() == View.VISIBLE) return Math.max(barInset, insetBottom) + Ui.dp(12) + tall(searchBar);
+        return 0;
+    }
+
+    /**
+     * Stands the floating things at the bottom on top of each other so none covers another: the search or selection
+     * bar, the Optimize card, an Undo bar, then the busy pill. Returns how much of the screen they take up, from its lower edge.
+     */
+    int stack() {
+        int top = barTop();
+        for (View v : new View[]{optRun == null ? null : optRun.card, undoBar, fileUndoBar, busy}) {
+            if (v == null) continue;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+            int at = top > 0 ? top + Ui.dp(10) : insetBottom + Ui.dp(16), l = Ui.dp(16) + insetLeft, r = Ui.dp(16) + insetRight;
+            if (lp.bottomMargin != at || lp.leftMargin != l || lp.rightMargin != r) {
+                int by = at - lp.bottomMargin;
+                lp.bottomMargin = at; lp.leftMargin = l; lp.rightMargin = r;
+                v.setLayoutParams(lp);
+                if (v.getHeight() > 0 && Fx.motion()) {     // already on screen: it glides to its new place
+                    v.setTranslationY(v.getTranslationY() + by);
+                    v.animate().alpha(1f).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
+                }
+            }
+            top = at + tall(v);
+        }
+        return top;
+    }
+
+    @Override public int floor() { return stack(); }
+
+    /** Keeps the selection bars clear of the system bars and the keyboard when those change under them. */
+    void placeSelectionBar() {
+        if (selTop == null || selBottom == null) return;
+        FrameLayout.LayoutParams t = (FrameLayout.LayoutParams) selTop.getLayoutParams(), b = (FrameLayout.LayoutParams) selBottom.getLayoutParams();
+        t.topMargin = insetTop + Ui.dp(8);
+        b.bottomMargin = insetBottom + Ui.dp(14);
+        t.leftMargin = b.leftMargin = Ui.dp(16) + insetLeft;
+        t.rightMargin = b.rightMargin = Ui.dp(16) + insetRight;
+        selTop.setLayoutParams(t);
+        selBottom.setLayoutParams(b);
+    }
+
+    /** The phone was turned or the window resized: the grid, its covers and the bars are laid out for the new width. */
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        refresh(true);
+        if (selecting) refreshSelection();
+    }
+
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); handleIntent(i); }
+
+    /** A message for the library to show once it has been rebuilt (restoring a backup rebuilds it). */
+    static String notice;
 
     @Override protected void onResume() {
         super.onResume();
         Sync.setListener(this);
         refresh(true);
+        // a folder check that ended while the library was out of sight had nobody to tell: take down what still says it is running
+        if (!Sync.isRunning()) { endRefresh(); if (busySync) hideBusy(); }
         if (Sync.start(this, false)) updateCount();
         if (!pruned) {
             pruned = true;
             final int keep = st.keepOriginals();
-            new Thread(new Runnable() { public void run() { BookEdit.prune(getApplicationContext(), keep); } }).start();
+            new Thread(new Runnable() { public void run() { BookEdit.recover(getApplicationContext()); BookEdit.prune(getApplicationContext(), keep); } }).start();
         }
-        else if (Sync.isRunning() && busy == null) showBusy("Checking folders…");
+        else if (Sync.isRunning() && busy == null) { showBusy("Checking folders…"); busySync = true; }
         Backup.maybeAuto(this);
     }
 
@@ -215,16 +295,17 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     }
 
     // ---------------- sync callbacks ----------------
-    @Override public void onProgress(String message) { showBusy(message); }
+    @Override public void onProgress(String message) { showBusy(message); busySync = true; }
     @Override public void onChanged() { refresh(false); }
     @Override public void onDone(Sync.Result r) {
         hideBusy();
         endRefresh();
         refresh(false);
         if (r.freed > 0) Ui.toast(this, "Replaced " + r.merged + (r.merged == 1 ? " copy" : " copies") + " with your folder's originals · freed " + sizeText(r.freed));
-        else if (r.optimized > 0) Ui.toast(this, "Added " + r.added + " · optimized " + r.optimized + (r.attention > 0 ? " · " + r.attention + " need attention" : "") + " — reports are in each book's menu");
+        else if (r.optimized > 0) Ui.toast(this, "Added " + r.added + " · optimized " + r.optimized + (r.attention > 0 ? " · " + r.attention + " can't be optimized" : "") + ". For a report, long-press a book, then tap ⋯");
         else if (r.added > 2) Ui.toast(this, "Added " + r.added + " from your folders");
         if (!r.lost.isEmpty()) Ui.toast(this, "Lost access to “" + r.lost.get(0) + "” — link it again in Settings");
+        else if (!r.unread.isEmpty()) Ui.toast(this, "Couldn't read “" + r.unread.get(0) + "” just now. Folio will try again next time.");
     }
 
     // ---------------- shelves / filter chips ----------------
@@ -636,6 +717,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             title.setText(b.title);
             sub.setText(cellSub(b, SORT_KEYS[sortIdx()].equals("series")));
             boolean reading = !b.finished && b.progress > 0.001f;
+            setContentDescription(b.title + ", " + sub.getText() + (b.finished ? ", finished" : reading ? ", " + Math.round(b.progress * 100) + "% read" : ""));
+            setStateDescription(selecting ? (selected.contains(b.id) ? "Selected" : "Not selected") : null);
             bar.setVisibility(reading ? View.VISIBLE : View.GONE);
             bar.setValue(b.progress);
             done.setVisibility(b.finished ? View.VISIBLE : View.GONE);
@@ -815,7 +898,13 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             lp.rightMargin = i % cols == cols - 1 ? 0 : Ui.dp(7);
             row.addView(cell, lp);
         }
-        if (row != null) for (int k = books.size() % cols; k != 0 && k < cols; k++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        // empty places in the last row, spaced like the filled ones so its covers are as wide as the rest
+        if (row != null) for (int k = books.size() % cols; k != 0 && k < cols; k++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 1, 1f);
+            lp.leftMargin = Ui.dp(7);
+            lp.rightMargin = k == cols - 1 ? 0 : Ui.dp(7);
+            row.addView(new View(this), lp);
+        }
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
         sv.addView(c);
@@ -843,8 +932,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         return l;
     }
 
-    /** The filter chips' strip in the current header. */
+    /** The filter chips' strip in the current header, and the chosen chip it was last brought to. */
     HorizontalScrollView chipStrip;
+    String shownChip;
 
     View buildHeader() {
         LinearLayout hd = new LinearLayout(this);
@@ -873,15 +963,18 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         if (selecting) top.setAlpha(0f);   // the selection bar takes the header's place
         if (n > 0) {
             View search = Ui.iconButton(this, Ic.SEARCH, Ui.TEXT, Ui.GLASS);
+            search.setContentDescription(searching ? "Close search" : "Search");
             search.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleSearch(); } });
             Ui.pressable(search);
             top.addView(search, headBtn(false));
         }
         View add = Ui.iconButton(this, Ic.PLUS, Ui.TEXT, Ui.GLASS);
+        add.setContentDescription("Add to library");
         add.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { addSheet(); } });
         Ui.pressable(add);
         top.addView(add, headBtn(false));
         View gear = Ui.iconButton(this, Ic.GEAR, Ui.TEXT, Ui.GLASS);
+        gear.setContentDescription("Settings");
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsSheet(); } });
         Ui.pressable(gear);
         top.addView(gear, headBtn(true));
@@ -893,13 +986,21 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             LinearLayout chips = new LinearLayout(this);
             chips.setGravity(Gravity.CENTER_VERTICAL);
             final HorizontalScrollView hs = new HorizontalScrollView(this);
-            // the header is rebuilt on return from a book: the chips stay where you had scrolled them
+            // the header is rebuilt on return from a book: the chips stay where you had scrolled them, but a newly chosen
+            // chip (or the one Folio opens on) is brought into view
             final int keepX = chipStrip != null ? chipStrip.getScrollX() : 0;
             chipStrip = hs;
-            if (keepX > 0) hs.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            final View[] chosen = {null};
+            hs.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                 public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                    if (r - l <= 0) return;
                     hs.removeOnLayoutChangeListener(this);
-                    hs.scrollTo(keepX, 0);
+                    int x = keepX, w = r - l;
+                    if (chosen[0] != null) {
+                        if (chosen[0].getRight() + Ui.dp(24) > x + w) x = chosen[0].getRight() + Ui.dp(24) - w;
+                        if (chosen[0].getLeft() - Ui.dp(24) < x) x = Math.max(0, chosen[0].getLeft() - Ui.dp(24));
+                    }
+                    hs.scrollTo(x, 0);
                 }
             });
             hs.setHorizontalScrollBarEnabled(false);
@@ -916,6 +1017,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                     p.setCompoundDrawables(ic, null, null, null);
                     p.setCompoundDrawablePadding(Ui.dp(6));
                 }
+                if (c.key.equals(active) && !c.key.equals(shownChip)) chosen[0] = p;
                 if (c.key.equals(active) && c.key.equals(sparkKey)) {
                     sparkKey = null;
                     final TextView sp = p;
@@ -935,6 +1037,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 pl.rightMargin = Ui.dp(8);
                 inner.addView(p, pl);
             }
+            shownChip = searching ? null : active;
             // room above and below for the spark when a chip is chosen
             inner.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
             hs.addView(inner);
@@ -993,11 +1096,10 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(Ui.dp(18), 0, Ui.dp(12), 0);
-        TextView lab = Ui.kicker(this, "Continue reading", false);
-        lab.setSingleLine(true);
-        col.addView(lab);
+        TextView lab = Ui.orShort(Ui.kicker(this, "Continue reading", false), "Continue");
+        col.addView(lab, new LinearLayout.LayoutParams(-1, -2));
         TextView tt = Ui.heading(this, b.title, 19);
-        tt.setSingleLine(true);
+        tt.setMaxLines(2);      // two lines still fit beside the cover
         tt.setEllipsize(TextUtils.TruncateAt.END);
         tt.setPadding(0, Ui.dp(6), 0, 0);
         col.addView(tt);
@@ -1010,6 +1112,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         col.addView(au);
         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
         Ui.Ring ring = new Ui.Ring(this).percent(b.finished ? 1f : b.progress);
+        ring.setContentDescription(Math.round((b.finished ? 1f : b.progress) * 100) + "% read");
         row.addView(ring, new LinearLayout.LayoutParams(Ui.dp(76), Ui.dp(76)));
         row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(b, cv); } });
         row.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { bookActions(b); return true; } });
@@ -1053,7 +1156,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         t.setPadding(0, Ui.dp(18), 0, Ui.dp(10));
         t.setGravity(Gravity.CENTER);
         card.addView(t, new LinearLayout.LayoutParams(-2, -2));
-        TextView d = Ui.text(this, filtered ? (emptyCollection ? "Long-press books, then tap Collection to add them." : searching ? "Try a different search." : "Try another shelf, or turn off “Hide finished” in View options.")
+        TextView d = Ui.text(this, filtered ? (emptyCollection ? "Long-press books, then tap Collection to add them." : searching ? "Try a different search." : st.hideFinished() ? "Try another shelf, or turn off “Hide finished books” in the menu beside “Shelf”." : "Try another shelf.")
                 : syncing ? "Books will appear here as they're found."
                 : "Link the folder where you keep your books. Folio reads them where they are — subfolders included — and picks up new ones automatically.", 14, Ui.TEXT2, Ui.REG);
         d.setGravity(Gravity.CENTER);
@@ -1274,7 +1377,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(Ui.dp(12), 0, Ui.dp(10), 0);
-        TextView lab = Ui.kicker(this, "Continue reading", false);
+        TextView lab = Ui.orShort(Ui.kicker(this, "Continue reading", false), "Continue");
         col.addView(lab);
         TextView t = Ui.heading(this, b.title, 16);
         t.setSingleLine(true);
@@ -1347,6 +1450,10 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             selectBack = cb;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
         }
+        if (searchBar != null) {        // the selection bar takes the search box's place; the results stay
+            hideKeyboard();
+            searchBar.setVisibility(View.INVISIBLE);
+        }
         buildSelectionBars();
         refreshSelection();
         updatePill();
@@ -1369,7 +1476,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             selectBack = null;
         }
         final View t = selTop, bt = selBottom;
-        selTop = null; selBottom = null;
+        selTop = null; selBottom = null; selMore = null;
+        if (searchBar != null) searchBar.setVisibility(View.VISIBLE);
+        stack();
         if (headTop != null) headTop.animate().alpha(1f).setDuration(200).start();
         if (t != null) t.animate().translationY(-t.getHeight() - Ui.dp(20)).alpha(0).setDuration(200).setInterpolator(Ui.easeIn())
                 .withEndAction(new Runnable() { public void run() { root.removeView(t); } }).start();
@@ -1386,14 +1495,16 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
     void refreshSelection() {
         if (selCount != null) selCount.setText(selected.size() + " selected");
+        if (selMore != null) selMore.setVisibility(selected.size() == 1 ? View.VISIBLE : View.GONE);
         for (int i = 0; i < list.getChildCount(); i++) markCells(list.getChildAt(i));
         if (selBottom != null) buildSelectionActions();
         applyListPadding();
+        stack();
     }
 
     /** Updates selection ticks on every cell under v (grid rows and series shelves). */
     void markCells(View v) {
-        if (v instanceof Cell) { Cell c = (Cell) v; if (c.book != null) c.cover.setSelection(selecting, selected.contains(c.book.id)); return; }
+        if (v instanceof Cell) { Cell c = (Cell) v; if (c.book != null) c.bind(c.book); return; }
         if (v instanceof ViewGroup) { ViewGroup g = (ViewGroup) v; for (int i = 0; i < g.getChildCount(); i++) markCells(g.getChildAt(i)); }
     }
 
@@ -1404,12 +1515,23 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         selTop.setElevation(Ui.dp(14));
         selTop.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), Ui.dp(4));
         View x = Ui.barButton(this, Ic.CLOSE, Ui.TEXT);
+        x.setContentDescription("Stop selecting");
         x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { endSelection(); } });
         selTop.addView(x);
-        selCount = Ui.heading(this, "", 16);
+        selCount = Ui.oneLine(Ui.heading(this, "", 16), 0.7f);
         selCount.setPadding(Ui.dp(4), 0, 0, 0);
         selTop.addView(selCount, new LinearLayout.LayoutParams(0, -2, 1f));
+        // one book chosen: its whole menu (reports, undo, reload, collections…) is a tap away
+        selMore = Ui.barButton(this, Ic.MORE, Ui.TEXT);
+        selMore.setContentDescription("Book menu");
+        selMore.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            List<Store.Book> one = selectedBooks();
+            endSelection();
+            if (!one.isEmpty()) bookActions(one.get(0));
+        } });
+        selTop.addView(selMore);
         TextView all = Ui.text(this, "Select all", 14, Ui.MINT_SOFT, Ui.SEMI);
+        all.setSingleLine(true);
         all.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
         all.setBackground(Ui.ripple(null, 16));
         all.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
@@ -1417,22 +1539,17 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             refreshSelection();
         } });
         selTop.addView(all);
-        FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-        tl.topMargin = insetTop + Ui.dp(8);
-        tl.leftMargin = Ui.dp(16) + insetLeft; tl.rightMargin = Ui.dp(16) + insetRight;
-        root.addView(selTop, tl);
+        root.addView(selTop, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         selTop.setTranslationY(-Ui.dp(80));
         selTop.animate().translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
 
-        selBottom = new LinearLayout(this);
+        selBottom = new Ui.Even(this, 11.5f, 0.65f);
         selBottom.setGravity(Gravity.CENTER_VERTICAL);
         selBottom.setBackground(Ui.frost(Ui.R_NAV));
         selBottom.setElevation(Ui.dp(14));
         selBottom.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
-        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        bl.bottomMargin = insetBottom + Ui.dp(14);
-        bl.leftMargin = Ui.dp(16) + insetLeft; bl.rightMargin = Ui.dp(16) + insetRight;
-        root.addView(selBottom, bl);
+        root.addView(selBottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        placeSelectionBar();
         buildSelectionActions();
         selBottom.setTranslationY(Ui.dp(120));
         selBottom.animate().translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
@@ -1492,9 +1609,10 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         iv.setImageDrawable(new Ic(icon, color));
         a.addView(iv, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
         TextView t = Ui.text(this, label, 11.5f, color == Ui.TEXT ? Ui.TEXT2 : color, Ui.MED);
-        t.setPadding(0, Ui.dp(6), 0, 0);
+        t.setPadding(Ui.dp(1), Ui.dp(6), Ui.dp(1), 0);
         t.setGravity(Gravity.CENTER_HORIZONTAL);
-        a.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        selBottom.label(t);         // one line, and every label in the bar the same size
+        a.addView(t, new LinearLayout.LayoutParams(-1, -2));
         a.setOnClickListener(l);
         Ui.pressable(a);
         return a;
@@ -1569,6 +1687,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         searchBar = bar;
         root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         placeSearchBar();
+        stack();
         bar.setAlpha(0f);
         bar.setTranslationY(Ui.dp(16));
         bar.animate().alpha(1f).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
@@ -1583,6 +1702,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         searchBar = null;
         searchField = null;
         if (bar == null) return;
+        stack();
         bar.animate().alpha(0f).translationY(Ui.dp(16)).setDuration(160).withEndAction(new Runnable() {
             public void run() { root.removeView(bar); } }).start();
     }
@@ -1648,12 +1768,9 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         int cur = sortIdx();
         for (int i = 0; i < SORT_NAMES.length; i++) {
             final int k = i;
-            boolean on = cur == i;
-            View r = Sheet.row(this, on ? Ic.CHECK : 0, SORT_NAMES[i], i == 3 ? "Groups books by series, in order" : null, on ? Ui.ACCENT : Ui.TEXT, new View.OnClickListener() {
+            c.addView(Sheet.choice(this, SORT_NAMES[i], i == 3 ? "Groups books by series, in order" : null, cur == i, new View.OnClickListener() {
                 public void onClick(View v) { st.put("sort2", SORT_KEYS[k]); Sheet.dismissCurrent(); refresh(true); list.scheduleLayoutAnimation(); }
-            });
-            if (!on) r.setPadding(Ui.dp(60), 0, Ui.dp(22), 0);
-            c.addView(r);
+            }));
         }
         c.addView(Sheet.label(this, "Show"));
         c.addView(Sheet.toggleRow(this, "Group by reading status", "Reading, Unread, Finished", st.groupByStatus(), new Sheet.OnToggle() {
@@ -1712,13 +1829,17 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         box.addView(seg);
         final long bytes = BookEdit.backupBytes(this);
         final TextView used = Ui.text(this, bytes == 0 ? "No originals kept right now" : "Originals kept: " + sizeText(bytes) + " · tap to clear", 13, bytes == 0 ? Ui.TEXT3 : Ui.ACCENT, Ui.REG);
-        used.setPadding(Ui.dp(2), Ui.dp(10), 0, Ui.dp(6));
+        used.setPadding(0, Ui.dp(12), 0, Ui.dp(8));
         // clearing the kept originals can't be undone, so it asks first (a centred confirmation)
         if (bytes > 0) used.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             Sheet.confirm(LibraryActivity.this, root, list, "Clear kept originals?",
                     "Frees " + sizeText(bytes) + ". Undo and “Restore original file” stop working for the changes made so far. This can't be undone.",
                     "Clear originals", true, new Runnable() { public void run() {
                         BookEdit.prune(LibraryActivity.this, -1);
+                        used.setText("No originals kept right now");
+                        used.setTextColor(Ui.TEXT3);
+                        used.setOnClickListener(null);
+                        used.setClickable(false);
                         Ui.toast(LibraryActivity.this, "Originals cleared — Undo is no longer possible for earlier changes");
                     } }, "Cancel", null);
         } });
@@ -1833,6 +1954,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             r.setGravity(Gravity.CENTER_VERTICAL);
             r.setPadding(Ui.dp(10), 0, Ui.dp(8), 0);
             View eye = Ui.barButton(this, vis ? Ic.EYE : Ic.EYE_OFF, vis ? Ui.TEXT : Ui.TEXT3);
+            eye.setContentDescription((vis ? "Hide " : "Show ") + ch.label);
             eye.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 List<String> hd = st.strList("chips_hidden");
                 if (vis) hd.add(ch.key); else { Iterator<String> it = hd.iterator(); while (it.hasNext()) if (it.next().equalsIgnoreCase(ch.key)) it.remove(); }
@@ -1858,6 +1980,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             r.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
             final boolean isDef = ch.key.equalsIgnoreCase(def);
             View star = Ui.barButton(this, isDef ? Ic.STAR_ON : Ic.STAR, isDef ? Ui.ACCENT : Ui.TEXT3);
+            star.setContentDescription(isDef ? "Folio opens on " + ch.label : "Open Folio on " + ch.label);
             star.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 st.put("chip_default", ch.key);
                 filterKey = ch.key; st.put("filter_key", ch.key);
@@ -1866,10 +1989,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             r.addView(star);
             View up = Ui.barButton(this, Ic.UP, idx == 0 ? 0x22FFFFFF : Ui.TEXT2);
             up.setEnabled(idx > 0);
+            up.setContentDescription("Move " + ch.label + " earlier");
             up.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { moveChip(chips, idx, -1); fillShelfRows(rows); refresh(true); } });
             r.addView(up);
             View down = Ui.barButton(this, Ic.DOWN, idx == chips.size() - 1 ? 0x22FFFFFF : Ui.TEXT2);
             down.setEnabled(idx < chips.size() - 1);
+            down.setContentDescription("Move " + ch.label + " later");
             down.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { moveChip(chips, idx, 1); fillShelfRows(rows); refresh(true); } });
             r.addView(down);
             rows.addView(r);
@@ -1916,16 +2041,21 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout btns = new LinearLayout(this);
         btns.setGravity(Gravity.CENTER_VERTICAL);
         btns.setPadding(Ui.dp(20), Ui.dp(16), Ui.dp(20), 0);
+        final Sheet[] me = {null};
         if (id != null) {
             TextView del = Ui.text(this, "Delete", 15, Ui.DANGER, Ui.MED);
             del.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
             del.setBackground(Ui.ripple(null, 18));
+            final String was = name == null ? "" : name;
             del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                st.deleteCollection(id);
                 hideKeyboard();
-                Sheet.dismissCurrent();
-                refresh(true);
-                Ui.toast(LibraryActivity.this, "Collection deleted (the books are still in your library)");
+                Sheet.confirm(LibraryActivity.this, root, list, "Delete “" + ellip(was, 28) + "”?", "The books in it stay in your library.",
+                        "Delete collection", true, new Runnable() { public void run() {
+                            st.deleteCollection(id);
+                            if (me[0] != null) me[0].dismiss();
+                            refresh(true);
+                            Ui.toast(LibraryActivity.this, "Collection deleted");
+                        } }, "Cancel", null);
             } });
             btns.addView(del);
         }
@@ -1938,7 +2068,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         Ui.pressable(ok);
         btns.addView(ok);
         c.addView(btns);
-        Sheet.show(this, root, c, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } }).guard(null);
+        me[0] = Sheet.show(this, root, c, list).onDismiss(new Runnable() { public void run() { hideKeyboard(); } }).guard(null);
         et.requestFocus();
         et.postDelayed(new Runnable() { public void run() {
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
@@ -2045,16 +2175,20 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         // the one main action: aurora pill, named for where the reader is
         String go = b.finished ? "Read again" : b.progress > 0.001f || (b.pos != null && !b.pos.isEmpty()) ? "Continue reading" : "Start reading";
         TextView open = Ui.primary(this, go);
-        Ic oi = new Ic(Ic.BOOK, Ui.INK);
-        oi.setBounds(0, 0, Ui.dp(20), Ui.dp(20));
-        open.setCompoundDrawables(oi, null, null, null);
-        open.setCompoundDrawablePadding(Ui.dp(10));
-        open.setPadding(Ui.dp(24), 0, Ui.dp(24), 0);
+        int room = Math.min(root.getWidth(), Ui.dp(Sheet.SHEET_MAX_DP)) - Ui.dp(40);
+        // "Continue reading" is cut short on a small screen with large text; "Continue" says the same
+        if (root.getWidth() > 0 && Ui.wants(open) + Ui.dp(30) > room) open.setText(go.substring(0, go.indexOf(' ')));
+        Ui.leading(open, Ic.BOOK, Ui.INK, 20, 10).setContentDescription(go);
         open.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { Sheet.dismissCurrent(); open(b, null); }
+            public void onClick(View v) {
+                Sheet.dismissCurrent();
+                // reading it again starts at the beginning; bookmarks and highlights stay
+                if (b.finished) { b.finished = false; b.progress = 0; b.pos = ""; b.where = ""; st.save(); }
+                open(b, null);
+            }
         });
-        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(-1, Ui.dp(52));
-        olp.setMargins(Ui.dp(16), 0, Ui.dp(16), Ui.dp(4));
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(-1, Ui.dp(54));
+        olp.setMargins(Ui.dp(20), 0, Ui.dp(20), Ui.dp(4));
         c.addView(open, olp);
         c.addView(Sheet.row(this, Ic.EDIT, "Edit details", Ui.TEXT, new View.OnClickListener() {
             public void onClick(View v) { Sheet.dismissCurrent(); editSheet(b); }
@@ -2112,7 +2246,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         LinearLayout head = new LinearLayout(this);
-        head.setPadding(Ui.dp(20), Ui.dp(4), Ui.dp(16), Ui.dp(14));
+        head.setPadding(Ui.dp(20), Ui.dp(4), Ui.dp(20), Ui.dp(16));
         head.setGravity(Gravity.CENTER_VERTICAL);
         CoverView cv = new CoverView(this);
         cv.setRadius(8);
@@ -2197,6 +2331,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         final EditText n = field("Name", name);
         final EditText s = field("Sort name", sort);
         s.setTextSize(14);
+        n.setSelection(0);
+        s.setSelection(0);
         n.setOnFocusChangeListener(new View.OnFocusChangeListener() { public void onFocusChange(View v, boolean has) {
             if (!has && s.getText().toString().trim().isEmpty() && !n.getText().toString().trim().isEmpty()) s.setText(OpfMeta.sortName(n.getText().toString()));
         } });
@@ -2206,11 +2342,11 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         row.addView(s, sl);
         ImageView x = new ImageView(this);
         x.setImageDrawable(new Ic(Ic.CLOSE, Ui.TEXT3));
-        x.setPadding(Ui.dp(9), Ui.dp(9), Ui.dp(9), Ui.dp(9));
+        x.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
         x.setBackground(Ui.ripple(null, 18));
         x.setContentDescription("Remove author");
         x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { box.removeView(row); } });
-        row.addView(x, new LinearLayout.LayoutParams(Ui.dp(38), Ui.dp(38)));
+        row.addView(x, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = Ui.dp(8);
         row.setLayoutParams(lp);
@@ -2220,7 +2356,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     TextView sectionLabel(String s) {
         TextView t = Ui.text(this, s.toUpperCase(Locale.ROOT), 10.5f, Ui.TEXT3, Ui.MED);
         t.setLetterSpacing(0.12f);
-        t.setPadding(Ui.dp(4), Ui.dp(14), 0, Ui.dp(6));
+        t.setPadding(Ui.dp(2), Ui.dp(14), 0, Ui.dp(6));     // in line with the sheet's title
         return t;
     }
 
@@ -2247,7 +2383,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         cbtn.setOrientation(LinearLayout.VERTICAL);
         cbtn.setPadding(Ui.dp(16), 0, 0, 0);
         TextView change = Ui.text(this, "Change cover", 15, Ui.ACCENT, Ui.MED);
-        change.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+        change.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
         change.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
             coverTarget = b.id;
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -2259,7 +2395,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         cbtn.addView(change);
         if (b.customCover) {
             TextView reset = Ui.text(this, "Use the book's own cover", 14, Ui.TEXT2, Ui.MED);
-            reset.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
+            reset.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
             reset.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 Sheet.dismissCurrent();
                 resetCover(b);
@@ -2278,7 +2414,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         if (old.authors.isEmpty()) authors.addView(authorRow(authors, "", ""));
         c.addView(authors);
         TextView add = Ui.text(this, "+ Add author", 14, Ui.ACCENT, Ui.MED);
-        add.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(12), Ui.dp(6));
+        add.setPadding(Ui.dp(2), Ui.dp(14), Ui.dp(12), Ui.dp(14));
         add.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { authors.addView(authorRow(authors, "", "")); } });
         c.addView(add, new LinearLayout.LayoutParams(-2, -2));
 
@@ -2363,7 +2499,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 if (!n.isEmpty()) now.authors.add(new String[]{n, s.isEmpty() ? OpfMeta.sortName(n) : s});
             }
             now.series = se.getText().toString().trim();
-            try { now.seriesIndex = now.series.isEmpty() || nu.getText().toString().trim().isEmpty() ? 0 : Float.parseFloat(nu.getText().toString().trim()); } catch (NumberFormatException ignored) {}
+            now.seriesIndex = now.series.isEmpty() ? 0 : OpfMeta.num(nu.getText().toString().replace(',', '.'));
             String y = yr.getText().toString().trim();
             now.year = y.matches("\\d{4}") ? y : y.isEmpty() ? "" : old.year;
             now.language = la.getText().toString().trim();
@@ -2426,9 +2562,10 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         l.setOrientation(LinearLayout.VERTICAL);
         TextView t = Ui.text(this, label.toUpperCase(Locale.ROOT), 10.5f, Ui.TEXT3, Ui.MED);
         t.setLetterSpacing(0.12f);
-        t.setPadding(Ui.dp(4), Ui.dp(14), 0, Ui.dp(6));
+        t.setPadding(Ui.dp(2), Ui.dp(14), 0, Ui.dp(6));
         l.addView(t);
         l.addView(et, new LinearLayout.LayoutParams(-1, -2));
+        et.setSelection(0);     // a long title shows its start, not its end
         return l;
     }
 
@@ -2675,10 +2812,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
             blp.setMargins(0, Ui.dp(10), Ui.dp(6), Ui.dp(4));
             card.addView(bar, blp);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-            lp.leftMargin = lp.rightMargin = Ui.dp(16);
-            lp.bottomMargin = insetBottom + Ui.dp(16) + (pillBook != null ? Ui.dp(76) : 0);
-            root.addView(card, lp);
+            root.addView(card, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+            stack();
             applyListPadding();
             card.setAlpha(0f);
             card.setTranslationY(Ui.dp(24));
@@ -2691,6 +2826,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             card = null;
             if (c == null) return;
             applyListPadding();
+            stack();
             c.animate().alpha(0f).translationY(Ui.dp(16)).setDuration(200).withEndAction(new Runnable() {
                 public void run() { root.removeView(c); } }).start();
         }
@@ -2768,7 +2904,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 board.addView(cell, new LinearLayout.LayoutParams(0, -2, 1f));
             }
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-            blp.setMargins(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(12));
+            blp.setMargins(Ui.dp(20), Ui.dp(4), Ui.dp(20), Ui.dp(12));
             c.addView(board, blp);
         }
         final List<Store.Book> undoable = new ArrayList<>();
@@ -2843,20 +2979,15 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             list.addView(item);
         }
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(-1, -2);
-        llp.setMargins(Ui.dp(16), 0, Ui.dp(16), Ui.dp(8));
+        llp.setMargins(Ui.dp(20), 0, Ui.dp(20), Ui.dp(8));
         c.addView(list, llp);
         if (undoable.size() > 1 && changed != null) {
-            TextView ua = Ui.pill(this, "Undo all " + undoable.size(), false);
-            Ic ui = new Ic(Ic.UNDO, Ui.TEXT);
-            ui.setBounds(0, 0, Ui.dp(18), Ui.dp(18));
-            ua.setCompoundDrawables(ui, null, null, null);
-            ua.setCompoundDrawablePadding(Ui.dp(8));
-            ua.setGravity(Gravity.CENTER);
+            TextView ua = Ui.leading(Ui.pill(this, "Undo all " + undoable.size(), false), Ic.UNDO, Ui.TEXT, 18, 8);
             ua.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { Sheet.dismissCurrent(); undoAll(undoable); }
             });
             LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(-1, Ui.dp(48));
-            ulp.setMargins(Ui.dp(16), Ui.dp(4), Ui.dp(16), 0);
+            ulp.setMargins(Ui.dp(20), Ui.dp(4), Ui.dp(20), 0);
             c.addView(ua, ulp);
         }
         TextView note = Ui.text(this, "Originals are kept " + (st.keepOriginals() == 0 ? "until you clear them" : "for " + st.keepOriginals() + " days") + " (Settings → Optimize).", 12, Ui.TEXT3, Ui.REG);
@@ -2908,22 +3039,34 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         synchronized (st) { for (Store.Book b : st.books) if (b.shown() && "epub".equals(b.fmt) && b.opt < EpubOptimizer.VERSION) all.add(b); }
         if (all.isEmpty()) { Ui.toast(this, "Every EPUB is already optimized"); return; }
         Sheet.confirm(this, root, list, "Optimize " + all.size() + (all.size() == 1 ? " book?" : " books?"),
-                "Repairs broken pages and garbled accents, removes junk pages, fixes the contents list, shrinks pictures and packs the rest without changing a pixel, drops unused fonts, makes fixed text sizes follow your setting and line drawings readable in dark themes, and tidies details. Books Folio couldn't optimize before (fixed-layout, one long page, partly broken) get the steps that are safe for them. Each original is backed up first, and you get a report with Undo. Your place, bookmarks and highlights stay put. Books already done by this version are skipped. You can stop at any time.",
+                "Repairs broken pages, removes junk pages, fixes the contents list, shrinks pictures and makes text follow your size setting.\n\nEach original is kept for Undo, and your place, bookmarks and highlights stay put. You can stop at any time.",
                 "Optimize", false, new Runnable() { public void run() { optimizeBooks(all, false); } }, "Cancel", null);
     }
 
     /** Re-reads a book's details and cover from its file, dropping Folio-only edits. */
     void reloadFromFile(final Store.Book b) {
+        showBusy("Reading the file…");
         new Thread(new Runnable() { public void run() {
-            String oldCustom = b.customCover ? b.cover : null;
-            b.edited = false; b.customCover = false; b.cover = null;
-            boolean ok = true;
-            try { Importer.describe(LibraryActivity.this, b); } catch (Throwable t) { ok = false; }
-            if (oldCustom != null && !oldCustom.equals(b.cover)) new File(oldCustom).delete();
-            st.save();
-            final boolean fok = ok;
-            h.post(new Runnable() { public void run() { refresh(false); Ui.toast(LibraryActivity.this, fok ? "Reloaded from the file" : "Couldn't read the file"); } });
+            final boolean ok = ownCover(b, true);
+            h.post(new Runnable() { public void run() { hideBusy(); refresh(false); Ui.toast(LibraryActivity.this, ok ? "Reloaded from the file" : "Couldn't read the file, so nothing was changed"); } });
         } }).start();
+    }
+
+    /**
+     * Goes back to the cover in the book's file (and, with details, to its title, author and so on). When the file
+     * can't be read, everything stays as it was. Off the main thread.
+     */
+    boolean ownCover(Store.Book b, boolean details) {
+        String cover = b.cover;
+        boolean custom = b.customCover, edited = b.edited;
+        if (details) b.edited = false;
+        b.customCover = false; b.cover = null;
+        boolean ok = true;
+        try { Importer.describe(LibraryActivity.this, b); } catch (Throwable t) { ok = false; }
+        if (!ok) { b.edited = edited; b.customCover = custom; b.cover = cover; }
+        else if (custom && cover != null && !cover.equals(b.cover)) new File(cover).delete();
+        st.save();
+        return ok;
     }
 
     /** Re-reads every book's details and cover (keeps your Folio-only edits). */
@@ -2947,13 +3090,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
 
     void resetCover(final Store.Book b) {
         new Thread(new Runnable() { public void run() {
-            String old = b.cover;
-            b.customCover = false;
-            b.cover = null;
-            try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
-            if (old != null && !old.equals(b.cover)) new File(old).delete();
-            st.save();
-            h.post(new Runnable() { public void run() { refresh(false); } });
+            final boolean ok = ownCover(b, false);
+            h.post(new Runnable() { public void run() { refresh(false); if (!ok) Ui.toast(LibraryActivity.this, "Couldn't read the file, so the cover stays"); } });
         } }).start();
     }
 
@@ -2963,6 +3101,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             if (b == null) return;
             try (InputStream in = getContentResolver().openInputStream(image)) {
                 byte[] data = Store.readAll(in);
+                String problem = null;
                 if ("epub".equals(b.fmt)) {
                     // the new cover replaces the old one inside the EPUB
                     final String err = BookEdit.saveCover(LibraryActivity.this, b, data);
@@ -2975,7 +3114,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                         h.post(new Runnable() { public void run() { refresh(false); undoToast(b, "Cover saved to the book file"); } });
                         return;
                     }
-                    h.post(new Runnable() { public void run() { fileProblem(b, "the cover", err); } });
+                    problem = err;
                 }
                 File f = new File(st.coversDir(), b.id + "-c" + Long.toString(System.currentTimeMillis(), 36) + ".jpg");
                 if (!Importer.saveCover(data, f)) throw new IOException("bad image");
@@ -2984,8 +3123,13 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 b.customCover = true;
                 st.save();
                 if (old != null && !old.equals(b.cover)) new File(old).delete();
-                h.post(new Runnable() { public void run() { refresh(false); Ui.toast(LibraryActivity.this, "Cover updated"); } });
-            } catch (Exception e) {
+                final String err = problem;
+                h.post(new Runnable() { public void run() {
+                    refresh(false);
+                    if (err != null) fileProblem(b, "the cover", err);      // it is kept in Folio, and the sheet says why only there
+                    else Ui.toast(LibraryActivity.this, "Cover updated");
+                } });
+            } catch (Throwable e) {
                 h.post(new Runnable() { public void run() { Ui.toast(LibraryActivity.this, "Couldn't use that image"); } });
             }
         } }).start();
@@ -3040,7 +3184,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         if (!folders.isEmpty()) {
             long last = Sync.lastRun();
             String sub = Sync.isRunning() ? "Scanning now…" : last == 0 ? "Also: pull down on the library"
-                    : "Last checked " + DateUtils.getRelativeTimeSpanString(last, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) + " · or pull down on the library";
+                    : "Last checked " + ago(last) + " · or pull down on the library";
             c.addView(Sheet.row(this, Ic.REFRESH, "Check for new books", sub, Ui.TEXT, new View.OnClickListener() {
                 public void onClick(View v) {
                     Sheet.dismissCurrent();
@@ -3053,7 +3197,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         final String bdir = st.prefs.getString("backup_dir", null);
         long lastB = st.prefs.getLong("last_backup", 0);
         String bsub = bdir == null ? "Saves progress, bookmarks, highlights, collections and settings"
-                : "Daily to “" + st.prefs.getString("backup_dir_name", "folder") + "”" + (lastB > 0 ? " · last " + DateUtils.getRelativeTimeSpanString(lastB, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) : "");
+                : "Daily to “" + st.prefs.getString("backup_dir_name", "folder") + "”" + (lastB > 0 ? " · last " + ago(lastB) : "");
         c.addView(Sheet.row(this, Ic.BACKUP, "Back up now", bsub, Ui.TEXT, new View.OnClickListener() {
             public void onClick(View v) { Sheet.dismissCurrent(); backupNow(); }
         }));
@@ -3066,10 +3210,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                     try { startActivityForResult(i, REQ_BACKUP_DIR); } catch (Exception e) { Ui.toast(LibraryActivity.this, "No folder picker available"); }
                 } else {
                     String d = st.prefs.getString("backup_dir", null);
-                    if (d != null) {
-                        try { getContentResolver().releasePersistableUriPermission(Uri.parse(d), Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); } catch (Exception ignored) {}
-                    }
                     st.prefs.edit().remove("backup_dir").remove("backup_dir_name").apply();
+                    if (d != null) releaseQuietly(Uri.parse(d));
                 }
             }
         }));
@@ -3101,20 +3243,25 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         Sheet.show(this, root, sv, list);
     }
 
+    /** "just now", "5 minutes ago", "yesterday"… for the middle of a sentence. */
+    static String ago(long t) {
+        long now = System.currentTimeMillis();
+        if (now - t < DateUtils.MINUTE_IN_MILLIS) return "just now";
+        String s = String.valueOf(DateUtils.getRelativeTimeSpanString(t, now, DateUtils.MINUTE_IN_MILLIS));
+        return s.isEmpty() ? s : s.substring(0, 1).toLowerCase(Locale.getDefault()) + s.substring(1);
+    }
+
     View folderRow(final Store.Folder f) {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setTag(Sheet.ROW);
         r.setMinimumHeight(Ui.dp(60));
         r.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-        FrameLayout tile = new FrameLayout(this);
-        tile.setBackground(Ui.glass(999, 0x24FFFFFF, 0x3DFFFFFF));
-        ImageView iv = new ImageView(this);
-        iv.setImageDrawable(new Ic(Ic.FOLDER, Ui.TEXT));
-        tile.addView(iv, new FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20), Gravity.CENTER));
-        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(38), Ui.dp(38));
-        il.rightMargin = Ui.dp(14);
-        r.addView(tile, il);
+        ImageView iv = new ImageView(this);     // the same icon column as the rows around it
+        iv.setImageDrawable(new Ic(Ic.FOLDER, Ui.TEXT2));
+        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22));
+        il.rightMargin = Ui.dp(16);
+        r.addView(iv, il);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         TextView nm = Ui.text(this, f.name, 15, Ui.TEXT, Ui.MED);
@@ -3241,8 +3388,11 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         String want = writeTarget;
         Runnable then = afterWrite;
         writeTarget = null; afterWrite = null;
+        String got = Sync.treeId(tree.toString());
+        // Android may have closed Folio behind the folder picker: the folder is then found again by its address
+        if (want == null && got != null) for (Store.Folder f : st.folders()) if (got.equals(Sync.treeId(f.uri))) want = f.uri;
         if (want == null) return;
-        String got = Sync.treeId(tree.toString()), need = Sync.treeId(want);
+        String need = Sync.treeId(want);
         // the grant has to be for this very folder: Android ties each book's address to the folder it was linked through
         if (got == null || !got.equals(need)) {
             Ui.toast(this, "That's a different folder. Pick the same one to allow changes.");
@@ -3280,12 +3430,13 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             }
         }
         boolean replacedChild = false;
+        List<Uri> gone = new ArrayList<>();
         Iterator<Store.Folder> it = fs.iterator();
         while (it.hasNext()) {
             Store.Folder f = it.next();
             if (Sync.contains(newId, Sync.treeId(f.uri))) {
                 markFolderMoved(f.uri);
-                releaseQuietly(Uri.parse(f.uri));
+                gone.add(Uri.parse(f.uri));
                 it.remove();
                 replacedChild = true;
             }
@@ -3296,6 +3447,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         nf.scanned = replacedChild;   // re-found books from a sub-folder aren't "new"
         fs.add(nf);
         st.saveFolders(fs);
+        for (Uri u : gone) releaseQuietly(u);
         showBusy("Reading “" + nf.name + "”…");
         Sync.start(this, true);
         refresh(true);
@@ -3318,8 +3470,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         refresh(true);
     }
 
+    /** Gives back Android's permission for a folder, unless Folio still needs it (one folder can be both a library folder and the backup folder). */
     void releaseQuietly(Uri u) {
-        try { getContentResolver().releasePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) {}
+        String s = u.toString();
+        if (s.equals(st.prefs.getString("backup_dir", null))) return;
+        for (Store.Folder f : st.folders()) if (f.uri.equals(s)) return;
+        try { getContentResolver().releasePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); } catch (Exception ignored) {}
     }
 
     // ---------------- removal with undo ----------------
@@ -3334,10 +3490,11 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         if (!pendingRemove.isEmpty()) { h.removeCallbacks(commitRemove); commitRemoval(); }
         pendingRemove.addAll(books);
         refresh(false);
-        boolean linked = books.get(0).linked();
+        boolean hid = true;     // linked books are only hidden; an imported copy is removed
+        for (Store.Book b : books) if (!b.linked()) hid = false;
         String what = books.size() == 1 ? "“" + ellip(books.get(0).title, 28) + "”" : books.size() + " books";
-        showUndo((linked ? "Hid " : "Removed ") + what);
-        h.postDelayed(commitRemove, 4500);
+        showUndo((hid ? "Hid " : "Removed ") + what);
+        h.postDelayed(commitRemove, 8000);      // as long as the other Undo bars
     }
 
     /** Asks, then deletes the files of linked books from their folder for good. */
@@ -3373,7 +3530,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                     : ok + " deleted, " + fail + " couldn't be deleted — check the folder allows changes";
             runOnUiThread(new Runnable() { public void run() {
                 hideBusy();
-                Toast.makeText(LibraryActivity.this, m, Toast.LENGTH_LONG).show();
+                Ui.toast(LibraryActivity.this, m);
                 refresh(false);
             } });
         } }).start();
@@ -3409,14 +3566,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             refresh(false);
         } });
         bar.addView(u);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        lp.leftMargin = lp.rightMargin = Ui.dp(16);
-        lp.bottomMargin = insetBottom + Ui.dp(16) + (pillBook != null ? Ui.dp(76) : 0);
-        root.addView(bar, lp);
+        root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        undoBar = bar;
+        stack();
         bar.setAlpha(0);
         bar.setTranslationY(Ui.dp(30));
         bar.animate().alpha(1).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
-        undoBar = bar;
     }
 
     View fileUndoBar;
@@ -3424,6 +3579,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         if (fileUndoBar == null) return;
         final View b = fileUndoBar;
         fileUndoBar = null;
+        stack();
         b.animate().alpha(0).translationY(Ui.dp(20)).setDuration(180).withEndAction(new Runnable() { public void run() { root.removeView(b); } }).start();
     } };
 
@@ -3449,14 +3605,12 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             onUndo.run();
         } });
         bar.addView(u);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        lp.leftMargin = lp.rightMargin = Ui.dp(16);
-        lp.bottomMargin = insetBottom + Ui.dp(16) + (pillBook != null ? Ui.dp(76) : 0);
-        root.addView(bar, lp);
+        root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        fileUndoBar = bar;
+        stack();
         bar.setAlpha(0);
         bar.setTranslationY(Ui.dp(30));
         bar.animate().alpha(1).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
-        fileUndoBar = bar;
         h.postDelayed(hideFileUndo, 8000);
     }
 
@@ -3464,6 +3618,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         if (undoBar != null) {
             final View b = undoBar;
             undoBar = null;
+            stack();
             b.animate().alpha(0).translationY(Ui.dp(20)).setDuration(180).withEndAction(new Runnable() {
                 public void run() { root.removeView(b); } }).start();
         }
@@ -3515,24 +3670,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 return;
             }
             case REQ_RESTORE: {
-                final Uri u = data.getData();
-                new Thread(new Runnable() { public void run() {
-                    String msg;
-                    boolean ok = false;
-                    try (InputStream in = getContentResolver().openInputStream(u)) {
-                        org.json.JSONObject o = new org.json.JSONObject(Store.readText(in));
-                        int total = o.optJSONArray("books") == null ? 0 : o.optJSONArray("books").length();
-                        int n = Backup.restore(LibraryActivity.this, o);
-                        msg = "Restored " + n + (n == 1 ? " book" : " books") + (total > n ? " · " + (total - n) + " more will restore when their files appear" : "");
-                        ok = true;
-                    } catch (Exception e) { msg = "That isn't a Folio backup"; }
-                    final String m = msg;
-                    final boolean done = ok;
-                    h.post(new Runnable() { public void run() {
-                        Ui.toast(LibraryActivity.this, m);
-                        if (done) { Ui.init(LibraryActivity.this); recreate(); }
-                    } });
-                } }).start();
+                readBackup(data.getData());
                 return;
             }
             case REQ_IMPORT: {
@@ -3544,12 +3682,54 @@ public class LibraryActivity extends Activity implements Sync.Listener {
         }
     }
 
+    /** Opens a backup file and asks before anything on the phone is replaced by it. */
+    void readBackup(final Uri u) {
+        new Thread(new Runnable() { public void run() {
+            org.json.JSONObject o = null;
+            try (InputStream in = getContentResolver().openInputStream(u)) { o = new org.json.JSONObject(Store.readText(in)); } catch (Exception ignored) {}
+            final org.json.JSONObject got = o != null && "folio".equals(o.optString("app")) ? o : null;
+            h.post(new Runnable() { public void run() {
+                if (got == null) { Ui.toast(LibraryActivity.this, "That isn't a Folio backup"); return; }
+                org.json.JSONArray books = got.optJSONArray("books");
+                int n = books == null ? 0 : books.length();
+                long at = got.optLong("time");
+                String when = at > 0 ? " from " + DateUtils.formatDateTime(LibraryActivity.this, at, DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_YEAR | DateUtils.FORMAT_SHOW_TIME) : "";
+                Sheet.confirm(LibraryActivity.this, root, list, "Restore this backup?",
+                        "It has " + n + (n == 1 ? " book" : " books") + when + ". Your place, bookmarks, highlights and collections for those books, and Folio's settings, go back to how they were then.",
+                        "Restore", false, new Runnable() { public void run() { restoreBackup(got, n); } }, "Cancel", null);
+            } });
+        } }).start();
+    }
+
+    void restoreBackup(final org.json.JSONObject o, final int total) {
+        showBusy("Restoring…");
+        new Thread(new Runnable() { public void run() {
+            String msg;
+            boolean ok = false;
+            try {
+                int n = Backup.restore(LibraryActivity.this, o);
+                msg = "Restored " + n + (n == 1 ? " book" : " books") + (total > n ? " · " + (total - n) + " more will restore when their files appear" : "");
+                ok = true;
+            } catch (Exception e) { msg = "Couldn't read that backup"; }
+            final String m = msg;
+            final boolean done = ok;
+            h.post(new Runnable() { public void run() {
+                hideBusy();
+                if (!done) { Ui.toast(LibraryActivity.this, m); return; }
+                notice = m;         // said by the rebuilt library: a message shown here would go away with this one
+                Ui.init(LibraryActivity.this);
+                recreate();
+            } });
+        } }).start();
+    }
+
     void importUris(final List<Uri> uris, final boolean openAfter) {
         if (uris.isEmpty()) return;
         showBusy(uris.size() == 1 ? "Adding…" : "Adding 1 of " + uris.size() + "…");
         new Thread(new Runnable() {
             public void run() {
                 final List<String> errors = new ArrayList<>();
+                final List<Store.Book> hidden = new ArrayList<>();      // already here, but hidden: adding one again brings it back
                 Store.Book last = null;
                 int added = 0, dup = 0, optimized = 0;
                 for (int i = 0; i < uris.size(); i++) {
@@ -3559,7 +3739,8 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                     if (r.error != null) errors.add(r.error);
                     else {
                         last = r.book;
-                        if (r.existed) dup++; else added++;
+                        if (r.existed && r.book.hidden) { hidden.add(r.book); added++; }
+                        else if (r.existed) dup++; else added++;
                         if (!r.existed && st.autoOptimize() && "epub".equals(r.book.fmt) && r.book.opt < EpubOptimizer.VERSION) {
                             h.post(new Runnable() { public void run() { showBusy("Optimizing…"); } });
                             EpubOptimizer.Report rep = BookEdit.optimize(LibraryActivity.this, r.book, false, new BookEdit.Percent("Optimizing") {
@@ -3575,11 +3756,15 @@ public class LibraryActivity extends Activity implements Sync.Listener {
                 h.post(new Runnable() {
                     public void run() {
                         hideBusy();
-                        if (open != null && open.hidden) { open.hidden = false; st.save(); }
+                        for (Store.Book b : hidden) b.hidden = false;
+                        if (!hidden.isEmpty()) st.save();
                         refresh(true);
-                        if (!errors.isEmpty()) Ui.toast(LibraryActivity.this, errors.get(0));
-                        else if (!openAfter && fd > 0 && fa == 0) Ui.toast(LibraryActivity.this, "Already in your library");
-                        else if (fo > 0 && !openAfter) Ui.toast(LibraryActivity.this, "Optimized " + fo + (fo == 1 ? " new book" : " new books") + " — see its Optimize report to undo");
+                        String got = "Added " + fa + (fa == 1 ? " book" : " books"), msg = null;
+                        if (!errors.isEmpty()) msg = (fa > 0 ? got + ". " : "") + (errors.size() == 1 ? errors.get(0) : errors.size() + " files couldn't be added. " + errors.get(0));
+                        else if (openAfter) {}       // the book opens, which says enough
+                        else if (fa == 0) msg = fd == 1 ? "Already in your library" : "All " + fd + " are already in your library";
+                        else msg = got + (fo > 0 ? " · optimized " + fo : "") + (fd > 0 ? " · " + fd + " already here" : "");
+                        if (msg != null) Ui.toast(LibraryActivity.this, msg);
                         if (openAfter && open != null) open(open, null);
                     }
                 });
@@ -3593,13 +3778,10 @@ public class LibraryActivity extends Activity implements Sync.Listener {
             busy.setBackground(Ui.frost(999));
             busy.setPadding(Ui.dp(20), Ui.dp(12), Ui.dp(20), Ui.dp(12));
             busy.setElevation(Ui.dp(12));
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            lp.bottomMargin = insetBottom + Ui.dp(18) + (pillBook != null ? Ui.dp(76) : 0);
-            if (optRun != null && optRun.card != null) {
-                int ch = optRun.card.getHeight();
-                lp.bottomMargin += (ch > 0 ? ch : Ui.dp(100)) + Ui.dp(10);     // above the Optimize card
-            }
-            root.addView(busy, lp);
+            busy.setSingleLine(true);
+            busy.setEllipsize(TextUtils.TruncateAt.END);
+            root.addView(busy, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+            stack();
             busy.setAlpha(0f);
             busy.setTranslationY(Ui.dp(16));
             busy.animate().alpha(1f).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
@@ -3608,6 +3790,7 @@ public class LibraryActivity extends Activity implements Sync.Listener {
     }
 
     void hideBusy() {
+        busySync = false;
         if (busy != null) {
             final View b = busy;
             busy = null;

@@ -222,7 +222,8 @@ public final class Md {
         boolean loose = false;
         for (String l : block) {
             Matcher m = LIST.matcher(l);
-            if (m.matches() && m.group(1).length() == base) {
+            // a first item indented more than the ones after it is an item too (it was dropped)
+            if (m.matches() && (m.group(1).length() == base || items.isEmpty())) {
                 List<String> it = new ArrayList<>();
                 it.add(m.group(4));
                 items.add(it);

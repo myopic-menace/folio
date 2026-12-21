@@ -6,7 +6,7 @@ import android.graphics.drawable.Drawable;
 /** Line icons drawn in code on a 24-unit grid. */
 public class Ic extends Drawable {
     public static final int BACK = 1, PLUS = 2, SEARCH = 3, TOC = 4, BOOKMARK = 5, BOOKMARK_ON = 6, TEXT = 7,
-            CLOSE = 8, MOON = 9, MORE = 10, TRASH = 11, CHECK = 12, SORT = 13, BOOK = 14, NOTE = 15, PDF = 16, UNDO = 17, FOLDER = 18, GEAR = 19, REFRESH = 20, EYE = 21, CHEVRON = 22, EDIT = 23, LAYERS = 24, STAR = 25, STAR_ON = 26, UP = 27, DOWN = 28, EYE_OFF = 29, SEARCH_DOC = 30, HIGHLIGHT = 31, SUN = 32, ROTATE = 33, CROP = 34, BACKUP = 35, LIST = 36, SPARK = 37, MINUS = 38;
+            CLOSE = 8, MOON = 9, MORE = 10, TRASH = 11, CHECK = 12, SORT = 13, BOOK = 14, NOTE = 15, PDF = 16, UNDO = 17, FOLDER = 18, GEAR = 19, REFRESH = 20, EYE = 21, CHEVRON = 22, EDIT = 23, LAYERS = 24, STAR = 25, STAR_ON = 26, UP = 27, DOWN = 28, EYE_OFF = 29, SEARCH_DOC = 30, HIGHLIGHT = 31, SUN = 32, ROTATE = 33, CROP = 34, BACKUP = 35, LIST = 36, SPARK = 37, MINUS = 38, COPY = 39;
 
     final int type;
     final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -97,8 +97,8 @@ public class Ic extends Drawable {
                 break;
             }
             case REFRESH:
-                path.addArc(new RectF(5, 5, 19, 19), -60, 290);
-                path.moveTo(19.5f, 4.5f); path.lineTo(19, 9); path.lineTo(14.6f, 8.3f);
+                path.addArc(new RectF(4.5f, 4.5f, 19.5f, 19.5f), 0, 312); path.lineTo(19.5f, 8.7f);
+                path.moveTo(19.5f, 4.2f); path.lineTo(19.5f, 8.7f); path.lineTo(15, 8.7f);
                 break;
             case EYE:
                 path.moveTo(2.5f, 12); path.cubicTo(5, 7, 8.5f, 5.5f, 12, 5.5f); path.cubicTo(15.5f, 5.5f, 19, 7, 21.5f, 12);
@@ -114,14 +114,14 @@ public class Ic extends Drawable {
                 path.moveTo(3, 12.5f); path.lineTo(12, 17); path.lineTo(21, 12.5f);
                 path.moveTo(3, 16.5f); path.lineTo(12, 21); path.lineTo(21, 16.5f);
                 break;
-            case STAR_ON:
-                p.setStyle(Paint.Style.FILL_AND_STROKE);
             case SPARK: {
                 float[] pts = {12, 2.8f, 14.1f, 9.9f, 21.2f, 12, 14.1f, 14.1f, 12, 21.2f, 9.9f, 14.1f, 2.8f, 12, 9.9f, 9.9f};
                 for (int i = 0; i < pts.length; i += 2) { if (i == 0) path.moveTo(pts[i], pts[i + 1]); else path.lineTo(pts[i], pts[i + 1]); }
                 path.close();
                 break;
             }
+            case STAR_ON:
+                p.setStyle(Paint.Style.FILL_AND_STROKE);
             case STAR:
                 for (int i = 0; i < 10; i++) {
                     double a = -Math.PI / 2 + i * Math.PI / 5;
@@ -171,6 +171,11 @@ public class Ic extends Drawable {
                 break;
             case LIST:
                 path.moveTo(4, 7); path.lineTo(20, 7); path.moveTo(4, 12); path.lineTo(20, 12); path.moveTo(4, 17); path.lineTo(14, 17);
+                break;
+            case COPY:
+                path.addRoundRect(new RectF(9, 9, 20, 20), 2, 2, Path.Direction.CW);
+                path.moveTo(5.8f, 15); path.cubicTo(4.8f, 15, 4, 14.2f, 4, 13.2f); path.lineTo(4, 5.8f); path.cubicTo(4, 4.8f, 4.8f, 4, 5.8f, 4);
+                path.lineTo(13.2f, 4); path.cubicTo(14.2f, 4, 15, 4.8f, 15, 5.8f);
                 break;
             case CHEVRON: path.moveTo(9, 6); path.lineTo(15, 12); path.lineTo(9, 18); break;
             case UNDO: path.moveTo(9, 6); path.lineTo(4, 11); path.lineTo(9, 16); path.moveTo(4, 11); path.lineTo(15, 11); path.cubicTo(18, 11, 20, 13, 20, 16); path.lineTo(20, 18); break;

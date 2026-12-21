@@ -15,7 +15,7 @@ import java.util.concurrent.*;
 
 /** Continuous vertical PDF view with pinch / double-tap zoom, rendered with the platform PdfRenderer. */
 public class PdfView extends View {
-    public interface Listener { void onReady(int count); void onPage(int page, int count); void onTap(); void onError(); }
+    public interface Listener { void onReady(int count); void onPage(int page, int count); void onTap(); void onError(boolean locked); }
 
     final Store.Book book;
     final Listener listener;
@@ -89,7 +89,14 @@ public class PdfView extends View {
         worker.execute(new Runnable() { public void run() { openDoc(); } });
     }
 
+    /** Hands work to the background; once the screen has closed there is nobody to do it for. */
+    void background(Runnable work) {
+        if (closed) return;
+        try { worker.execute(work); } catch (RejectedExecutionException e) { /* closed this very moment */ }
+    }
+
     void openDoc() {
+        if (closed) return;
         try {
             pfd = Docs.pfd(getContext(), book);
             renderer = new PdfRenderer(pfd);
@@ -99,20 +106,28 @@ public class PdfView extends View {
                 PdfRenderer.Page p = renderer.openPage(i);
                 w[i] = p.getWidth(); h[i] = p.getHeight();
                 p.close();
+                if (closed) return;
             }
             main.post(new Runnable() { public void run() {
+                if (closed) return;
                 pw = w; ph = h; count = n;
                 relayout();
                 listener.onReady(n);
                 if (cropOn) setCrop(true);
             } });
-        } catch (Exception e) {
+        } catch (final Throwable e) {
             e.printStackTrace();
-            main.post(new Runnable() { public void run() { listener.onError(); } });
+            // the file opened, but Android refuses its contents: that is a password
+            final boolean locked = e instanceof SecurityException && pfd != null;
+            main.post(new Runnable() { public void run() { if (!closed) listener.onError(locked); } });
         }
     }
 
-    public void setPads(int top, int bottom) { padTop = top; padBottom = bottom; relayout(); }
+    public void setPads(int top, int bottom) {
+        if (top == padTop && bottom == padBottom) return;       // showing the menu asks again with the same numbers: no reason to draw every page anew
+        padTop = top; padBottom = bottom;
+        relayout();
+    }
 
     public void setNight(boolean n) { night = n; applyFilters(); }
 
@@ -152,8 +167,8 @@ public class PdfView extends View {
     public void setCrop(boolean on) {
         cropOn = on;
         if (!on) { cl = ct = 0; cr = cb = 1; relayout(); return; }
-        if (renderer == null) return;   // measured once the document is open
-        worker.execute(new Runnable() { public void run() {
+        if (renderer == null || pw == null) return;   // measured once the document is open
+        background(new Runnable() { public void run() {
             final float[] box = measureCrop();
             main.post(new Runnable() { public void run() {
                 if (!cropOn) return;
@@ -191,7 +206,7 @@ public class PdfView extends View {
                 if (x1 < 0) continue;   // blank page
                 l = Math.min(l, x0 / (float) w); r = Math.max(r, (x1 + 1) / (float) w);
                 t = Math.min(t, y0 / (float) h); b = Math.max(b, (y1 + 1) / (float) h);
-            } catch (Exception ignored) {}
+            } catch (Throwable ignored) {}      // a page that can't be drawn doesn't count
         }
         if (r <= l || b <= t) return new float[]{0, 0, 1, 1};
         float m = 0.025f;   // keep a little breathing room
@@ -263,7 +278,8 @@ public class PdfView extends View {
     public void goToPage(int page, float offset) {
         if (tops == null) { pendingPage = page; pendingOff = offset; return; }
         page = Math.max(0, Math.min(count - 1, page));
-        sy = (tops[page] + offset * hs[page] - (page == 0 && offset == 0 ? padTop : Ui.dp(4))) * zoom;
+        // the top of a page shows a sliver of the gap above it; a place further down comes back exactly where it was
+        sy = (tops[page] + offset * hs[page] - (offset > 0 ? 0 : page == 0 ? padTop : Ui.dp(4))) * zoom;
         clamp();
         changed();
     }
@@ -289,7 +305,7 @@ public class PdfView extends View {
     public int currentPage() { return Math.max(0, curPage); }
 
     public float pageOffset() {
-        if (tops == null || curPage < 0) return 0;
+        if (tops == null || curPage < 0 || hs[curPage] <= 0) return 0;
         float top = sy / zoom;
         return Math.max(0, Math.min(1, (top - tops[curPage]) / hs[curPage]));
     }
@@ -350,7 +366,7 @@ public class PdfView extends View {
     }
 
     void requestVisible() {
-        if (tops == null || renderer == null) return;
+        if (tops == null || renderer == null || closed) return;
         float top = sy / zoom, bottom = (sy + getHeight()) / zoom;
         int first = Math.max(0, pageAt(top) - 1);
         int want = tierWidth();
@@ -364,7 +380,7 @@ public class PdfView extends View {
     void request(final int page, final int width) {
         final String key = page + "@" + width;
         if (cache.get(key) != null || !queued.add(key)) return;
-        worker.execute(new Runnable() { public void run() {
+        background(new Runnable() { public void run() {
             try {
                 if (closed) return;
                 if (Math.abs(page - curPage) > 3) return;
@@ -401,7 +417,10 @@ public class PdfView extends View {
     }
 
     public void close() {
+        if (closed) return;
         closed = true;
+        scroller.forceFinished(true);
+        if (zoomAnim != null) zoomAnim.cancel();
         worker.execute(new Runnable() { public void run() {
             try { if (renderer != null) renderer.close(); if (pfd != null) pfd.close(); } catch (Exception ignored) {}
         } });

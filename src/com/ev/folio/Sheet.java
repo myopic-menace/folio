@@ -112,7 +112,7 @@ public class Sheet {
 
     /**
      * A centred confirmation: the question as a heading, the explanation, then Cancel as quiet text and the action
-     * spelled out. A destructive action is a rose outlined button; any other is the gradient main action.
+     * spelled out. A destructive action is a rose button; any other is the gradient main action.
      */
     public static Sheet confirm(Activity a, FrameLayout host, View blurTarget, String question, CharSequence message,
                                 String action, boolean destructive, final Runnable onAction, String cancel, final Runnable onCancel) {
@@ -138,11 +138,11 @@ public class Sheet {
         final TextView no = Ui.quiet(a, cancel == null ? "Cancel" : cancel);
         no.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
         no.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismissCurrent(); if (onCancel != null) onCancel.run(); } });
-        TextView yes = destructive ? Ui.outline(a, action, Ui.LOW) : Ui.primary(a, action);
-        yes.setPadding(Ui.dp(16), 0, Ui.dp(16), 0);
+        TextView yes = destructive ? Ui.danger(a, action) : Ui.primary(a, action);
+        yes.setPadding(Ui.dp(12), 0, Ui.dp(12), 0);
         yes.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dismissCurrent(); onAction.run(); } });
         // the two share the width; a long action takes what it needs, and when both don't fit on a line they stack
-        int room = dialogWidth(host.getWidth()) - 2 * Ui.dp(26), gap = Ui.dp(12);
+        int room = dialogWidth(host.getWidth()) - 2 * Ui.dp(26), gap = Ui.dp(14);
         int wantNo = Ui.wants(no), wantYes = Ui.wants(yes), half = (room - gap) / 2;
         if (room > 0 && wantNo + wantYes + gap > room) {
             row.setOrientation(LinearLayout.VERTICAL);
@@ -348,7 +348,7 @@ public class Sheet {
             }
             LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
             int side = ll.getPaddingLeft() > Ui.dp(8) ? 0 : Ui.dp(20);
-            cl.setMargins(side, Ui.dp(8), side, Ui.dp(10));
+            cl.setMargins(side, Ui.dp(10), side, Ui.dp(10));   // 20dp between cards
             ll.addView(card, at, cl);
             i = at + 1;
         }
@@ -519,7 +519,7 @@ public class Sheet {
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(Ui.text(a, label, 15, Ui.TEXT, Ui.REG));
         if (sub != null) {
-            TextView s = Ui.text(a, sub, 13, Ui.TEXT2, Ui.REG);
+            TextView s = Ui.text(a, sub, 13.5f, Ui.TEXT2, Ui.REG);
             s.setPadding(0, Ui.dp(3), 0, 0);
             s.setMaxLines(3);
             s.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -607,7 +607,7 @@ public class Sheet {
         return t;
     }
 
-    /** A section heading inside a sheet: an 11sp tracked label in muted capitals. */
+    /** A section heading inside a sheet: an 11.5sp tracked label in muted capitals. */
     public static TextView label(Activity a, String s) {
         TextView t = Ui.kicker(a, s, true);
         t.setPadding(Ui.dp(22), Ui.dp(20), Ui.dp(22), Ui.dp(6));
@@ -625,7 +625,7 @@ public class Sheet {
         ImageView sun = new ImageView(a);
         sun.setImageDrawable(new Ic(Ic.SUN, 0xFFE9D29C));
         r.addView(sun, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
-        final TextView val = Ui.tabular(Ui.text(a, value == 0 ? "Off" : value + "%", 13, Ui.TEXT2, Ui.MED));
+        final TextView val = Ui.tabular(Ui.text(a, value == 0 ? "Off" : value + "%", 13.5f, Ui.TEXT2, Ui.MED));
         val.setGravity(Gravity.END);
         val.setSingleLine(true);
         SeekBar sb = new SeekBar(a);
@@ -681,7 +681,7 @@ public class Sheet {
         lt.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(lt);
         if (sub != null) {
-            TextView s = Ui.text(a, sub, 13, Ui.TEXT2, Ui.REG);
+            TextView s = Ui.text(a, sub, 13.5f, Ui.TEXT2, Ui.REG);
             s.setPadding(0, Ui.dp(3), 0, 0);
             s.setMaxLines(2);
             s.setEllipsize(android.text.TextUtils.TruncateAt.END);

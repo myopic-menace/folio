@@ -1,5 +1,6 @@
 package com.ev.folio;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.content.Intent;
@@ -51,6 +52,10 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     /** Aurora: "Continue reading" sits in the header (Open style) instead of a floating card. */
     Store.Book heroBook;
     LinearLayout heroBox;
+    /** Fan, behind the top of the list; this is the one screen that has it. artShown fades it out while searching. */
+    Art art;
+    float artShown = 1f;
+    ValueAnimator artFade;
     boolean pillHidden;
     // pending removal (undo)
     final List<Store.Book> pendingRemove = new ArrayList<>();
@@ -81,6 +86,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         st = Store.get(this);
         filterKey = st.prefs.getString("filter_key", null);
         if (b != null) coverTarget = b.getString("coverTarget");
+        getWindow().setBackgroundDrawable(new Backdrop(true));     // the darker fade that meets the art
+        art = new Art(this);
         root = new FrameLayout(this);
         list = new PtrList();
         list.setDivider(null);
@@ -192,14 +199,32 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     void applyListPadding() {
         int bottomSpace = selecting ? Ui.dp(84) : searching ? Ui.dp(72) : (pillBook != null ? Ui.dp(80) : 0);
         if (optRun != null && optRun.card != null) bottomSpace += tall(optRun.card) + Ui.dp(10);     // room to scroll the last row above the Optimize card
-        list.setPadding(Ui.dp(18) + insetLeft, insetTop + Ui.dp(14), Ui.dp(18) + insetRight, insetBottom + Ui.dp(28) + bottomSpace);
+        int top = insetTop + Ui.dp(14);
+        boolean moved = top != list.getPaddingTop();
+        list.setPadding(Ui.dp(20) + insetLeft, top, Ui.dp(20) + insetRight, insetBottom + Ui.dp(28) + bottomSpace);
+        if (moved) Frost.refresh(list);
+    }
+
+    /** Search results are a list, and lists stand on the plain backdrop: the art fades away while searching and comes back after. */
+    void showArt(boolean on) {
+        final float to = on ? 1f : 0f;
+        if (artFade != null) artFade.cancel();
+        if (artShown == to) return;
+        if (!Fx.motion()) { artShown = to; list.invalidate(); return; }
+        artFade = ValueAnimator.ofFloat(artShown, to);
+        artFade.setDuration(Ui.SLIDE);
+        artFade.setInterpolator(Ui.floaty());
+        artFade.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            public void onAnimationUpdate(ValueAnimator a) { artShown = (Float) a.getAnimatedValue(); list.invalidate(); }
+        });
+        artFade.start();
     }
 
     // ---------------- what floats at the bottom ----------------
     /** Height of something in the bottom stack, also just before its first layout. */
     int tall(View v) {
         if (v.getHeight() > 0) return v.getHeight();
-        int w = Math.max(0, root.getWidth() - Ui.dp(32) - insetLeft - insetRight);
+        int w = Math.max(0, root.getWidth() - Ui.dp(40) - insetLeft - insetRight);
         v.measure(View.MeasureSpec.makeMeasureSpec(w, v == busy ? View.MeasureSpec.AT_MOST : View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         return v.getMeasuredHeight();
     }
@@ -220,7 +245,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         for (View v : new View[]{optRun == null ? null : optRun.card, undoBar, fileUndoBar, busy}) {
             if (v == null) continue;
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
-            int at = top > 0 ? top + Ui.dp(10) : insetBottom + Ui.dp(16), l = Ui.dp(16) + insetLeft, r = Ui.dp(16) + insetRight;
+            int at = top > 0 ? top + Ui.dp(10) : insetBottom + Ui.dp(16), l = Ui.dp(20) + insetLeft, r = Ui.dp(20) + insetRight;
             if (lp.bottomMargin != at || lp.leftMargin != l || lp.rightMargin != r) {
                 int by = at - lp.bottomMargin;
                 lp.bottomMargin = at; lp.leftMargin = l; lp.rightMargin = r;
@@ -243,8 +268,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         FrameLayout.LayoutParams t = (FrameLayout.LayoutParams) selTop.getLayoutParams(), b = (FrameLayout.LayoutParams) selBottom.getLayoutParams();
         t.topMargin = insetTop + Ui.dp(8);
         b.bottomMargin = insetBottom + Ui.dp(14);
-        t.leftMargin = b.leftMargin = Ui.dp(16) + insetLeft;
-        t.rightMargin = b.rightMargin = Ui.dp(16) + insetRight;
+        t.leftMargin = b.leftMargin = Ui.dp(20) + insetLeft;
+        t.rightMargin = b.rightMargin = Ui.dp(20) + insetRight;
         selTop.setLayoutParams(t);
         selBottom.setLayoutParams(b);
     }
@@ -551,7 +576,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             items = visible();
             CoverView.prefetch(items, 24);
             int wdp = getResources().getConfiguration().screenWidthDp;
-            cols = Math.max(3, Math.min(8, (wdp - 36) / 125));
+            cols = Math.max(3, Math.min(8, (wdp - 40) / 124));
             boolean has = shownCount() > 0;
             if (header == null || rebuildHeader || has != headerHadBooks) { header = buildHeader(); headerHadBooks = has; }
             buildRows();
@@ -676,7 +701,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             mark = new FrameLayout(getContext());
             bar = new Ui.AuroraBar(getContext(), 4).tight(0);
             mark.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
-            done = Ui.text(getContext(), "Finished", 12, Ui.OK, Ui.SEMI);
+            done = Ui.text(getContext(), "Finished", 12.5f, Ui.OK, Ui.SEMI);
             done.setCompoundDrawablePadding(Ui.dp(6));
             android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
             dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
@@ -766,7 +791,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         title.setPadding(Ui.dp(2), Ui.dp(4), 0, Ui.dp(4));
         c.addView(title);
         String auto = seriesAuthor(books);
-        TextView hint = Ui.text(this, "Shown under the series name instead of the author. Leave empty for the automatic one" + (auto != null ? " (“" + auto + "”)." : "."), 13, Ui.TEXT3, Ui.REG);
+        TextView hint = Ui.text(this, "Shown under the series name instead of the author. Leave empty for the automatic one" + (auto != null ? " (“" + auto + "”)." : "."), 13.5f, Ui.TEXT3, Ui.REG);
         hint.setPadding(Ui.dp(2), 0, 0, Ui.dp(12));
         c.addView(hint);
         final EditText et = field("e.g. Sacred texts", st.seriesSub(series));
@@ -792,7 +817,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     /** Cover width on a shelf: a little narrower than a grid cell so the next book peeks in. */
     int shelfCellWidth() {
         int wdp = getResources().getConfiguration().screenWidthDp;
-        int content = Ui.dp(wdp) - Ui.dp(36) - insetLeft - insetRight;
+        int content = Ui.dp(wdp) - Ui.dp(40) - insetLeft - insetRight;
         int cols = adapter != null ? adapter.cols : 3;
         int grid = (content - (cols - 1) * Ui.dp(14)) / cols;
         return Math.round(grid * 0.86f);
@@ -802,7 +827,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     class ShelfStrip extends HorizontalScrollView {
         ShelfStrip() { super(LibraryActivity.this); setHorizontalScrollBarEnabled(false); setOverScrollMode(OVER_SCROLL_NEVER); setClipToPadding(false); }
         @Override protected void onMeasure(int w, int h) {
-            int extra = Ui.dp(18) + insetRight;
+            int extra = Ui.dp(20) + insetRight;
             super.onMeasure(MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(w) + extra, MeasureSpec.EXACTLY), h);
             setPadding(0, 0, extra, 0);
         }
@@ -872,7 +897,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         LinearLayout subRow = new LinearLayout(this);
         subRow.setGravity(Gravity.CENTER_VERTICAL);
         subRow.setPadding(Ui.dp(22), 0, Ui.dp(14), Ui.dp(10));
-        TextView s = Ui.text(this, sub, 13, Ui.TEXT2, Ui.REG);
+        TextView s = Ui.text(this, sub, 13.5f, Ui.TEXT2, Ui.REG);
         subRow.addView(s, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView es = Ui.text(this, "Edit subtitle", 13, Ui.ACCENT, Ui.MED);
         es.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
@@ -927,7 +952,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
 
     // ---------------- header ----------------
     LinearLayout.LayoutParams headBtn(boolean last) {
-        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48));
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(Ui.dp(46), Ui.dp(46));
         if (!last) l.rightMargin = Ui.dp(10);
         return l;
     }
@@ -941,7 +966,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         hd.setOrientation(LinearLayout.VERTICAL);
         hd.setPadding(0, 0, 0, Ui.dp(6));
 
-        // Duskfall header: the count as a soft-accent kicker over the uppercase title, then round icon buttons
+        // Duskfall header, standing on the art: the count as a label over the uppercase title, then round frosted buttons
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.BOTTOM);
         LinearLayout tcol = new LinearLayout(this);
@@ -951,10 +976,12 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         if (n > 0) {
             TextView kick = Ui.kicker(this, n + (n == 1 ? " book" : " books"), false);
             kick.setSingleLine(true);
+            if (!searching) { kick.setTextColor(Ui.TEXT_ART); Ui.onArt(kick); }
             tcol.addView(kick);
             countText = kick;
         }
         TextView t = Ui.title(this, "Library", 22);
+        if (!searching) Ui.onArt(t);
         LinearLayout.LayoutParams ttl = new LinearLayout.LayoutParams(-2, -2);
         ttl.topMargin = Ui.dp(6);
         tcol.addView(t, ttl);
@@ -966,17 +993,20 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             search.setContentDescription(searching ? "Close search" : "Search");
             search.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleSearch(); } });
             Ui.pressable(search);
+            if (!searching) search.setBackground(Frost.glass(search, list, art, true));
             top.addView(search, headBtn(false));
         }
         View add = Ui.iconButton(this, Ic.PLUS, Ui.TEXT, Ui.GLASS);
         add.setContentDescription("Add to library");
         add.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { addSheet(); } });
         Ui.pressable(add);
+        if (!searching) add.setBackground(Frost.glass(add, list, art, true));
         top.addView(add, headBtn(false));
         View gear = Ui.iconButton(this, Ic.GEAR, Ui.TEXT, Ui.GLASS);
         gear.setContentDescription("Settings");
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsSheet(); } });
         Ui.pressable(gear);
+        if (!searching) gear.setBackground(Frost.glass(gear, list, art, true));
         top.addView(gear, headBtn(true));
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
         tl.topMargin = Ui.dp(14);
@@ -1011,8 +1041,9 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             final String active = activeKey();
             if (!searching) for (final Chip c : visibleChips()) {
                 TextView p = Ui.pill(this, c.label, c.key.equals(active));
+                if (!c.key.equals(active)) p.setBackground(Ui.chipOnArt());
                 if (c.key.startsWith("dir:") || c.key.startsWith("col:")) {
-                    Ic ic = new Ic(c.key.startsWith("dir:") ? Ic.FOLDER : Ic.LAYERS, c.key.equals(active) ? Ui.INK : Ui.TEXT2);
+                    Ic ic = new Ic(c.key.startsWith("dir:") ? Ic.FOLDER : Ic.LAYERS, c.key.equals(active) ? Ui.INK : Ui.TEXT_FROST);
                     ic.setBounds(0, 0, Ui.dp(14), Ui.dp(14));
                     p.setCompoundDrawables(ic, null, null, null);
                     p.setCompoundDrawablePadding(Ui.dp(6));
@@ -1043,7 +1074,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             hs.addView(inner);
             chips.addView(hs, new LinearLayout.LayoutParams(0, -2, 1f));
             LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
-            cl.topMargin = Ui.dp(2);
+            cl.topMargin = Ui.dp(8);      // with the strip's own 12, 20 under the card
             cl.bottomMargin = -Ui.dp(12);
             hd.addView(chips, cl);
             // section heading: Shelf, with the sort as a quiet mint link on the right
@@ -1073,53 +1104,86 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         return hd;
     }
 
-    /** Continue reading as a raised hero card: the cover, the title and where you are, and the progress ring. */
+    /** Open space under the title, where the art shows, before the card (or, with nothing to continue, before the filters or the books). */
+    int artRoom() {
+        if (searching) return 0;
+        boolean low = getResources().getConfiguration().screenHeightDp < 500;     // a phone on its side
+        return Ui.dp(low ? 68 : heroBook == null && shownCount() > 0 ? 130 : 110);
+    }
+
+    /**
+     * Continue reading: the book you are in stands up out of a frosted card, with its title, where you are and the
+     * progress ring beside it. While books are being selected the card is hidden but keeps its place, so the grid stays put.
+     */
     void fillHero() {
         if (heroBox == null) return;
-        final Store.Book b = searching || selecting ? null : heroBook;
+        final Store.Book b = searching ? null : heroBook;
+        heroBox.setVisibility(b == null && artRoom() == 0 ? View.GONE : selecting ? View.INVISIBLE : View.VISIBLE);
         // a refresh that changes nothing on the card leaves it alone (syncs refresh the list every few books)
-        String sig = b == null ? "" : b.id + "\u0001" + b.title + "\u0001" + b.where + "\u0001" + b.author + "\u0001" + b.progress + "\u0001" + b.finished + "\u0001" + (b.cover == null ? "" : CoverView.keyOf(b.cover));
-        if (heroBox.getChildCount() > 0 && sig.equals(heroBox.getTag())) return;
+        String sig = artRoom() + (b == null ? "" : b.id + "\u0001" + b.title + "\u0001" + b.where + "\u0001" + b.author + "\u0001" + b.progress + "\u0001" + b.finished + "\u0001" + (b.cover == null ? "" : CoverView.keyOf(b.cover)));
+        if (sig.equals(heroBox.getTag())) return;
         heroBox.setTag(sig);
         heroBox.removeAllViews();
-        if (b == null) { heroBox.setVisibility(View.GONE); return; }
-        heroBox.setVisibility(View.VISIBLE);
-        final LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Ui.dp(20), Ui.dp(20), Ui.dp(20), Ui.dp(20));
-        row.setBackground(Ui.glassCard(Ui.R_CARD));
+        if (b == null) { heroBox.addView(new View(this), new LinearLayout.LayoutParams(-1, artRoom())); return; }
+        // little room for words (a narrow screen, large text): a smaller cover and title, so names don't break in the middle
+        android.content.res.Configuration cf = getResources().getConfiguration();
+        boolean tight = cf.screenWidthDp / Math.max(1f, cf.fontScale) < 345;
+        final int coverW = Ui.dp(tight ? 84 : 100);
+        final LinearLayout card = new LinearLayout(this);
         final CoverView cv = new CoverView(this);
-        cv.setRadius(6);
-        cv.setShowProgress(false);
-        cv.setBook(b);
-        row.addView(cv, new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(96)));
+        final FrameLayout stand = new FrameLayout(this) {
+            /** The cover stands 18dp above the foot of the card. When the words make the card taller it moves up by half of that, and never stands out by less than 36dp. */
+            @Override protected void onLayout(boolean ch, int l, int tp, int r, int b) {
+                super.onLayout(ch, l, tp, r, b);
+                int foot = card.getBottom() - Ui.dp(18) - Math.max(0, card.getHeight() - Ui.dp(118)) / 2;
+                cv.offsetTopAndBottom(Math.min(foot, card.getTop() - Ui.dp(36) + cv.getHeight()) - cv.getBottom());
+            }
+        };
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setMinimumHeight(Ui.dp(118));
+        card.setPadding(coverW + Ui.dp(34), Ui.dp(18), Ui.dp(16), Ui.dp(18));
+        card.setBackground(Frost.glass(card, list, art, false));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Ui.dp(18), 0, Ui.dp(12), 0);
         TextView lab = Ui.orShort(Ui.kicker(this, "Continue reading", false), "Continue");
+        lab.setTextColor(Ui.TEXT_FROST);
         col.addView(lab, new LinearLayout.LayoutParams(-1, -2));
-        TextView tt = Ui.heading(this, b.title, 19);
-        tt.setMaxLines(2);      // two lines still fit beside the cover
+        TextView tt = Ui.text(this, b.title, tight ? 17 : 21, Ui.TEXT, Ui.REG);
+        tt.setMaxLines(tight ? 3 : 2);
         tt.setEllipsize(TextUtils.TruncateAt.END);
         tt.setPadding(0, Ui.dp(6), 0, 0);
         col.addView(tt);
         String where = b.where != null && !b.where.isEmpty() && !b.where.equals(b.title) ? b.where
                 : b.author != null && !b.author.isEmpty() ? b.author : b.kindLabel();
-        TextView au = Ui.text(this, where, 14, Ui.TEXT2, Ui.REG);
+        TextView au = Ui.text(this, where, 13.5f, Ui.TEXT_FROST, Ui.REG);
         au.setSingleLine(true);
         au.setEllipsize(TextUtils.TruncateAt.END);
         au.setPadding(0, Ui.dp(4), 0, 0);
         col.addView(au);
-        row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-        Ui.Ring ring = new Ui.Ring(this).percent(b.finished ? 1f : b.progress);
-        ring.setContentDescription(Math.round((b.finished ? 1f : b.progress) * 100) + "% read");
-        row.addView(ring, new LinearLayout.LayoutParams(Ui.dp(76), Ui.dp(76)));
-        row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(b, cv); } });
-        row.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { bookActions(b); return true; } });
-        Ui.pressable(row);
+        card.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        int pct = Math.round((b.finished ? 1f : b.progress) * 100);
+        Ui.Ring ring = new Ui.Ring(this).thin().set(pct / 100f, String.valueOf(pct), "");
+        ring.setContentDescription(pct + "% read");
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(Ui.dp(62), Ui.dp(62));
+        gl.leftMargin = Ui.dp(8);
+        card.addView(ring, gl);
+        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2);
+        cl.topMargin = Ui.dp(52);
+        stand.addView(card, cl);
+        cv.setRadius(7);
+        cv.setShowProgress(false);
+        cv.setBook(b);
+        cv.setBackground(new CoverView.Shadow(7));
+        FrameLayout.LayoutParams vl = new FrameLayout.LayoutParams(coverW, coverW * 3 / 2, Gravity.BOTTOM | Gravity.LEFT);
+        vl.leftMargin = Ui.dp(20);
+        vl.bottomMargin = Ui.dp(18);
+        stand.addView(cv, vl);
+        stand.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(b, cv); } });
+        stand.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { bookActions(b); return true; } });
+        Ui.pressable(stand);
         LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
-        rl.topMargin = Ui.dp(18);
-        heroBox.addView(row, rl);
+        rl.topMargin = artRoom() - Ui.dp(52);
+        heroBox.addView(stand, rl);
     }
 
     EditText field(String hint, String value) {
@@ -1145,7 +1209,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setBackground(null);   // Open style: no box, the message sits on the sky
+        // body text never stands on the art itself: the message has a card, frosted where the art is, raised where it isn't
+        card.setBackground(searching ? Ui.glassCard(Ui.R_CARD) : Frost.glass(card, list, art, false));
         card.setPadding(Ui.dp(26), Ui.dp(34), Ui.dp(26), Ui.dp(30));
         ImageView iv = new ImageView(this);
         iv.setImageDrawable(new Ic(filtered ? Ic.SEARCH : syncing ? Ic.REFRESH : Ic.BOOK, Ui.ACCENT));
@@ -1158,7 +1223,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         card.addView(t, new LinearLayout.LayoutParams(-2, -2));
         TextView d = Ui.text(this, filtered ? (emptyCollection ? "Long-press books, then tap Collection to add them." : searching ? "Try a different search." : st.hideFinished() ? "Try another shelf, or turn off “Hide finished books” in the menu beside “Shelf”." : "Try another shelf.")
                 : syncing ? "Books will appear here as they're found."
-                : "Link the folder where you keep your books. Folio reads them where they are — subfolders included — and picks up new ones automatically.", 14, Ui.TEXT2, Ui.REG);
+                : "Link the folder where you keep your books. Folio reads them where they are — subfolders included — and picks up new ones automatically.", 14, searching ? Ui.TEXT2 : Ui.TEXT_FROST, Ui.REG);
         d.setGravity(Gravity.CENTER);
         d.setLineSpacing(Ui.dp(4), 1f);
         card.addView(d, new LinearLayout.LayoutParams(-1, -2));
@@ -1172,7 +1237,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-2, -2);
             bl.topMargin = Ui.dp(24);
             card.addView(btn, bl);
-            TextView alt = Ui.text(this, "or add individual files", 13.5f, Ui.TEXT2, Ui.MED);
+            TextView alt = Ui.text(this, "or add individual files", 13.5f, Ui.TEXT_FROST, Ui.MED);
             alt.setPadding(Ui.dp(16), Ui.dp(14), Ui.dp(16), Ui.dp(6));
             alt.setBackground(Ui.ripple(null, 14));
             alt.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickFiles(); } });
@@ -1180,7 +1245,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             card.addView(alt, new LinearLayout.LayoutParams(-2, -2));
         }
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
-        cl.topMargin = Ui.dp(filtered ? 8 : 40);
+        cl.topMargin = Ui.dp(filtered ? 8 : 0);
         box.addView(card, cl);
         return box;
     }
@@ -1210,6 +1275,33 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         final int slop = ViewConfiguration.get(LibraryActivity.this).getScaledTouchSlop();
         final float trigger = Ui.dp(84);
         PtrList() { super(LibraryActivity.this); }
+
+        /** Heights of the rows seen so far, by position: they tell how far the page has moved once the header is gone. */
+        final android.util.SparseIntArray tall = new android.util.SparseIntArray();
+
+        /** How far down the page's top edge is, in pixels: 0 at rest, less as the page scrolls up. */
+        int pageTop() {
+            int first = getFirstVisiblePosition(), n = getChildCount();
+            if (n == 0) return 0;
+            for (int i = 0; i < n && first + i < 12; i++) tall.put(first + i, getChildAt(i).getHeight());
+            int y = getChildAt(0).getTop() - getPaddingTop();
+            for (int p = first - 1; p >= 0 && y > -Ui.dp(Art.END_DP); p--) y -= tall.get(p, Ui.dp(Art.END_DP));
+            return y;
+        }
+
+        /** The art is drawn here, under the rows, so it scrolls, stretches and blurs (behind a sheet) with them. */
+        @Override protected void dispatchDraw(Canvas c) {
+            float title = headTop != null && headTop.getHeight() > 0 ? getPaddingTop() + headTop.getBottom() : 0;
+            if (art.fit(getWidth(), root.getHeight(), title)) Frost.refresh(this);
+            int y = pageTop();
+            if (artShown > 0 && y > -art.bottom) {
+                int save = c.save();
+                c.translate(0, y);
+                art.draw(c, artShown);
+                c.restoreToCount(save);
+            }
+            super.dispatchDraw(c);
+        }
 
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
             if (refreshing || selecting || searching) return super.dispatchTouchEvent(e);
@@ -1282,7 +1374,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     void buildPill() {
         pill = new LinearLayout(this);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setBackground(Ui.frost(Ui.R_CARD));
+        pill.setBackground(Ui.floating(Ui.R_CARD));
         pill.setElevation(Ui.dp(10));
         pill.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(12), Ui.dp(9));
         pill.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(pillBook, pill); } });
@@ -1351,7 +1443,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     }
 
     void updatePill() {
-        Store.Book b = searching || selecting || !st.showPill() ? null : st.lastOpened();
+        Store.Book b = searching || !st.showPill() ? null : st.lastOpened();
         if (b != null && pendingRemove.contains(b)) b = null;
         if (b != null && (b.id + ":" + b.opened).equals(st.prefs.getString("pill_dismissed", ""))) b = null;
         // Aurora: the floating card is retired; the header shows Continue reading instead
@@ -1511,7 +1603,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     void buildSelectionBars() {
         selTop = new LinearLayout(this);
         selTop.setGravity(Gravity.CENTER_VERTICAL);
-        selTop.setBackground(Ui.frost(Ui.R_CARD));
+        selTop.setBackground(Frost.bar());
         selTop.setElevation(Ui.dp(14));
         selTop.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), Ui.dp(4));
         View x = Ui.barButton(this, Ic.CLOSE, Ui.TEXT);
@@ -1545,7 +1637,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
 
         selBottom = new Ui.Even(this, 11.5f, 0.65f);
         selBottom.setGravity(Gravity.CENTER_VERTICAL);
-        selBottom.setBackground(Ui.frost(Ui.R_NAV));
+        selBottom.setBackground(Frost.bar());
         selBottom.setElevation(Ui.dp(14));
         selBottom.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
         root.addView(selBottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -1608,7 +1700,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         ImageView iv = new ImageView(this);
         iv.setImageDrawable(new Ic(icon, color));
         a.addView(iv, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
-        TextView t = Ui.text(this, label, 11.5f, color == Ui.TEXT ? Ui.TEXT2 : color, Ui.MED);
+        TextView t = Ui.text(this, label, 11.5f, color == Ui.TEXT ? Ui.TEXT_FROST : color, Ui.MED);
         t.setPadding(Ui.dp(1), Ui.dp(6), Ui.dp(1), 0);
         t.setGravity(Gravity.CENTER_HORIZONTAL);
         selBottom.label(t);         // one line, and every label in the bar the same size
@@ -1638,6 +1730,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             hideKeyboard();
             hideSearchBar();
         } else showSearchBar();
+        showArt(!searching);
         refresh(true);
     }
 
@@ -1711,8 +1804,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     void placeSearchBar() {
         if (searchBar == null) return;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) searchBar.getLayoutParams();
-        lp.leftMargin = Ui.dp(16) + insetLeft;
-        lp.rightMargin = Ui.dp(16) + insetRight;
+        lp.leftMargin = Ui.dp(20) + insetLeft;
+        lp.rightMargin = Ui.dp(20) + insetRight;
         lp.bottomMargin = barInset + Ui.dp(12);
         searchBar.setLayoutParams(lp);
     }
@@ -1816,7 +1909,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         } };
         for (int i = 0; i < 3; i++) {
             final int idx = i;
-            TextView t = Ui.text(this, names[i], 13, Ui.TEXT2, Ui.MED);
+            TextView t = Ui.text(this, names[i], 13.5f, Ui.TEXT2, Ui.MED);
             t.setGravity(Gravity.CENTER);
             t.setSingleLine(true);
             t.setPadding(Ui.dp(4), Ui.dp(10), Ui.dp(4), Ui.dp(10));
@@ -1863,7 +1956,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         hint.setPadding(Ui.dp(2), Ui.dp(9), 0, Ui.dp(4));
         final LinearLayout sliderRow = new LinearLayout(this);
         sliderRow.setGravity(Gravity.CENTER_VERTICAL);
-        final TextView val = Ui.text(this, st.maxStretch() + "%", 13, Ui.TEXT2, Ui.MED);
+        final TextView val = Ui.text(this, st.maxStretch() + "%", 13.5f, Ui.TEXT2, Ui.MED);
         final Runnable paint = new Runnable() { public void run() {
             int cur = st.coverFit();
             for (int i = 0; i < seg.getChildCount(); i++) {
@@ -1875,7 +1968,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         } };
         for (int i = 0; i < 4; i++) {
             final int idx = i;
-            TextView t = Ui.text(this, FIT_NAMES[i], 13, Ui.TEXT2, Ui.MED);
+            TextView t = Ui.text(this, FIT_NAMES[i], 13.5f, Ui.TEXT2, Ui.MED);
             t.setGravity(Gravity.CENTER);
             t.setSingleLine(true);
             t.setPadding(Ui.dp(4), Ui.dp(10), Ui.dp(4), Ui.dp(10));
@@ -1888,7 +1981,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         }
         box.addView(seg);
         box.addView(hint);
-        TextView sl = Ui.text(this, "Max stretch", 13, Ui.TEXT2, Ui.REG);
+        TextView sl = Ui.text(this, "Max stretch", 13.5f, Ui.TEXT2, Ui.REG);
         sliderRow.addView(sl);
         SeekBar sb = new SeekBar(this);
         sb.setMax(15);
@@ -1922,7 +2015,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         final LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.addView(Sheet.title(this, "Filters & shelves"));
-        TextView hint = Ui.text(this, "Show or hide each chip, change the order, and star the one Folio opens on.", 13, Ui.TEXT2, Ui.REG);
+        TextView hint = Ui.text(this, "Show or hide each chip, change the order, and star the one Folio opens on.", 13.5f, Ui.TEXT2, Ui.REG);
         hint.setPadding(Ui.dp(24), 0, Ui.dp(24), Ui.dp(8));
         hint.setLineSpacing(Ui.dp(3), 1f);
         c.addView(hint);
@@ -2774,7 +2867,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         void showCard() {
             card = new LinearLayout(LibraryActivity.this);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(Ui.frost(Ui.R_CARD));
+            card.setBackground(Ui.floating(Ui.R_CARD));
             card.setElevation(Ui.dp(12));
             card.setPadding(Ui.dp(18), Ui.dp(12), Ui.dp(12), Ui.dp(10));
             card.setClickable(true);            // taps on the card don't reach the books under it
@@ -2785,12 +2878,12 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             head = Ui.text(LibraryActivity.this, n == 1 ? "Optimizing" : "Optimizing 1 of " + n, 15, Ui.TEXT, Ui.SEMI);
             head.setSingleLine(true);
             col.addView(head);
-            name = Ui.text(LibraryActivity.this, "", 13, Ui.TEXT2, Ui.REG);
+            name = Ui.text(LibraryActivity.this, "", 13.5f, Ui.TEXT2, Ui.REG);
             name.setSingleLine(true);
             name.setEllipsize(TextUtils.TruncateAt.END);
             name.setPadding(0, Ui.dp(2), 0, 0);
             col.addView(name);
-            step = Ui.text(LibraryActivity.this, "Starting", 13, Ui.TEXT3, Ui.REG);
+            step = Ui.text(LibraryActivity.this, "Starting", 13.5f, Ui.TEXT3, Ui.REG);
             step.setSingleLine(true);
             step.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(step);
@@ -2866,7 +2959,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         c.setOrientation(LinearLayout.VERTICAL);
         c.addView(Sheet.title(this, "Optimize report"));
         if (left > 0) {
-            TextView sn = Ui.text(this, "Stopped early. " + left + (left == 1 ? " book wasn't" : " books weren't") + " optimized and stay as they were.", 13, Ui.TEXT2, Ui.REG);
+            TextView sn = Ui.text(this, "Stopped early. " + left + (left == 1 ? " book wasn't" : " books weren't") + " optimized and stay as they were.", 13.5f, Ui.TEXT2, Ui.REG);
             sn.setPadding(Ui.dp(22), 0, Ui.dp(22), Ui.dp(10));
             c.addView(sn);
         }
@@ -2897,7 +2990,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 n.setGravity(Gravity.CENTER);
                 n.setIncludeFontPadding(false);
                 cell.addView(n);
-                TextView l = Ui.text(this, Ui.titleCase(labels[k]), 13, Ui.TEXT2, Ui.REG);
+                TextView l = Ui.text(this, Ui.titleCase(labels[k]), 13.5f, Ui.TEXT2, Ui.REG);
                 l.setGravity(Gravity.CENTER);
                 l.setPadding(0, Ui.dp(6), 0, 0);
                 cell.addView(l);
@@ -2928,7 +3021,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             if (first.startsWith("Needs attention: ")) first = first.substring(17);
             else if (first.startsWith("Kept the original: ")) first = first.substring(19);
             String sz = sizeLine(rep);
-            TextView sub = Ui.text(this, kind[i] == 1 && sz != null ? sz : kind[i] == 0 ? (b.optReport == null ? "Not optimized yet" : "Nothing to change") : first, 13, Ui.TEXT2, Ui.REG);
+            TextView sub = Ui.text(this, kind[i] == 1 && sz != null ? sz : kind[i] == 0 ? (b.optReport == null ? "Not optimized yet" : "Nothing to change") : first, 13.5f, Ui.TEXT2, Ui.REG);
             sub.setSingleLine(true);
             sub.setEllipsize(TextUtils.TruncateAt.END);
             sub.setPadding(0, Ui.dp(3), 0, 0);
@@ -3269,7 +3362,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         nm.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(nm);
         int n = st.countIn(f.uri);
-        TextView sub = Ui.text(this, n + (n == 1 ? " item" : " items") + " · " + prettyPath(f.uri), 13, Ui.TEXT2, Ui.REG);
+        TextView sub = Ui.text(this, n + (n == 1 ? " item" : " items") + " · " + prettyPath(f.uri), 13.5f, Ui.TEXT2, Ui.REG);
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         sub.setPadding(0, Ui.dp(3), 0, 0);
@@ -3775,7 +3868,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     void showBusy(String s) {
         if (busy == null) {
             busy = Ui.text(this, s, 14, Ui.TEXT, Ui.MED);
-            busy.setBackground(Ui.frost(999));
+            busy.setBackground(Ui.floating(999));
             busy.setPadding(Ui.dp(20), Ui.dp(12), Ui.dp(20), Ui.dp(12));
             busy.setElevation(Ui.dp(12));
             busy.setSingleLine(true);

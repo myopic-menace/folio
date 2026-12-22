@@ -5,8 +5,6 @@ import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.os.Build;
 import android.view.*;
-import android.view.animation.DecelerateInterpolator;
-import android.view.animation.OvershootInterpolator;
 import android.widget.*;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;

@@ -196,27 +196,12 @@ final class EpubWriter {
         }
     }
 
-    static void stored(ZipOutputStream zo, String name, byte[] data) throws IOException {
-        ZipEntry e = new ZipEntry(name);
-        e.setMethod(ZipEntry.STORED);
-        e.setSize(data.length);
-        e.setCompressedSize(data.length);
-        CRC32 crc = new CRC32();
-        crc.update(data);
-        e.setCrc(crc.getValue());
-        zo.putNextEntry(e);
-        zo.write(data);
-        zo.closeEntry();
-    }
-
     static String attr(String tag, String name) {
         Matcher m = Pattern.compile("[\\s<](?:[\\w-]+:)?" + Pattern.quote(name) + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", Pattern.CASE_INSENSITIVE).matcher(tag);
         if (!m.find()) return null;
         String v = m.group(2) != null ? m.group(2) : m.group(3);
         return unesc(v);
     }
-
-    static String dirOf(String p) { int i = p.lastIndexOf('/'); return i < 0 ? "" : p.substring(0, i + 1); }
 
     static String resolve(String base, String href) {
         href = decode(href);
@@ -247,9 +232,7 @@ final class EpubWriter {
     }
 
     static String esc(String s) { return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"); }
-    static String escA(String s) { return esc(s).replace("\"", "&quot;"); }
     static String unesc(String s) {
         return s.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
     }
-    static String nz(String s) { return s == null ? "" : s; }
 }

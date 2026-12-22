@@ -6,7 +6,6 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.widget.*;
 
 /** Deliberately bare: no shared UI code, so it still works when the rest of the app is what broke. */

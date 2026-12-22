@@ -2,7 +2,6 @@ package com.ev.folio;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.os.Build;
@@ -40,20 +39,18 @@ public final class Ui {
     public static final int[] AURORA = {MINT, BLUE, VIOLET};
     public static final float[] AURORA_STOPS = {0f, 0.55f, 1f};
     /** Status colours: good, close, behind or error. Always paired with text or a shape. */
-    public static final int GREEN = 0xFF9FFFE6, OK = GREEN, NEAR = 0xFFC3D4FF, LOW = 0xFFFFB0C8, AMBER = LOW;
+    public static final int GREEN = 0xFF9FFFE6, OK = GREEN, LOW = 0xFFFFB0C8;
     /** Soft accent text: quiet links and labels that name a thing. */
-    public static final int SOFT_TEAL = 0xFFD6F6F2, MINT_SOFT = SOFT_TEAL, ACCENT = SOFT_TEAL, ACCENT_DIM = 0x33D6F6F2;
+    public static final int SOFT_TEAL = 0xFFD6F6F2, MINT_SOFT = SOFT_TEAL, ACCENT = SOFT_TEAL;
     /** Ink on the accent gradient. */
     public static final int INK = 0xFF060A14, ON_ACCENT = INK;
-    public static final int ORB2 = BLUE, ORB3 = VIOLET;
     /** Content and secondary text (Duskfall has two levels; TEXT3 is kept as a name for the second). */
     public static final int TEXT = 0xFFF4F6FA, TEXT2 = 0xFFAEB6CC, TEXT3 = TEXT2;
     /** Secondary text on the art, and on frosted glass. */
     public static final int TEXT_ART = 0xFFDDE4F6, TEXT_FROST = 0xFFCBD3E8;
-    public static final int GLASS = TILE, GLASS_HI = RAISED;
+    public static final int GLASS = TILE;
     /** "No edge" for surfaces (a focused field takes accent 2). */
     public static final int STROKE = 0x29FFFFFF;
-    public static final int PANEL = Glass.RAISED, BAR = Glass.RAISED;
     public static final int DANGER = LOW;
     /** Corners: cards, bars and sheet tops 22, buttons full pills, fields, chips and tiles 12, checkboxes 7. The bars over a page being read keep 14. */
     public static final float R_CARD = 22, R_READER = 14, R_SHEET = 22, R_BTN = 12, R_PILL = 999, R_CHECK = 7;
@@ -67,7 +64,6 @@ public final class Ui {
     public static Typeface DISPLAY = REG;
     /** Kept names. */
     public static Typeface MONO = SEMI;
-    public static final float DISPLAY_SPACING = 0f;
     public static Typeface WIDE = DISPLAY;
     /** Heading tracking: 0.16em. */
     public static final float TRACK_EM = 0.16f;
@@ -87,11 +83,6 @@ public final class Ui {
         DISPLAY = REG; MONO = SEMI; WIDE = DISPLAY;
         fontsLoaded = r != null;
     }
-
-    /** Kept for older call sites: there is one palette. */
-    public static void applyPalette(int i) { palette = 0; }
-
-    public static int paletteIndex(String key) { return 0; }
 
     /**
      * Kept name. Duskfall keeps body copy, rows and labels in sentence case, as Folio's wording is written; headings and
@@ -158,17 +149,6 @@ public final class Ui {
         TextView t = capsText(c, s, Math.min(sp, 23), TEXT, REG);
         t.setSingleLine(true);
         return t;
-    }
-
-    /** Text painted with the accent gradient, left to right across the words themselves (key numbers). */
-    public static class AuroraText extends TextView {
-        public AuroraText(Context c) { super(c); }
-        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            super.onLayout(changed, l, t, r, b);
-            float w = getPaint().measureText(getText().toString());
-            float x0 = getCompoundPaddingLeft();
-            getPaint().setShader(new LinearGradient(x0, 0, x0 + Math.max(1, w), 0, AURORA, AURORA_STOPS, Shader.TileMode.CLAMP));
-        }
     }
 
     /** The one main action on a screen: 54dp, a pill, the accent gradient, ink label in tracked capitals. */
@@ -287,19 +267,6 @@ public final class Ui {
         return (int) Math.ceil(t.getPaint().measureText(t.getText().toString())) + t.getPaddingLeft() + t.getPaddingRight() + dp(2);
     }
 
-    /** A secondary button: 54dp, a pill, white 8% with a 40% white edge; colour for the label (rose for a destructive one). */
-    public static TextView outline(Context c, String s, int color) {
-        TextView t = capsText(c, s, 15, color, SEMI);
-        t.setGravity(Gravity.CENTER);
-        t.setMinHeight(dp(54));
-        t.setPadding(dp(22), 0, dp(22), 0);
-        t.setBackground(glass(R_PILL, 0x14FFFFFF, color == TEXT ? 0x66FFFFFF : alpha(color, 0x99)));
-        t.setClickable(true);
-        t.setFocusable(true);
-        pressable(t);
-        return t;
-    }
-
     /** The final step of deleting something: the main button's shape in rose with ink. Nothing else is filled with a status colour. */
     public static TextView danger(Context c, String s) {
         TextView t = capsText(c, s, 15, INK, SEMI);
@@ -317,7 +284,7 @@ public final class Ui {
     public static <T extends TextView> T onArt(T t) { t.setShadowLayer(dp(8), 0, dp(1), 0xD9000103); return t; }
 
     /** The main action's fill: the accent gradient as a pill. */
-    public static Drawable auroraPill() { return new AuroraFill(R_PILL, false); }
+    public static Drawable auroraPill() { return new AuroraFill(R_PILL); }
 
     /** An accent-gradient fill, left to right across the shape: the main action, a chosen chip, progress. Never animated. */
     public static class AuroraFill extends Drawable {
@@ -326,11 +293,9 @@ public final class Ui {
         final RectF box = new RectF();
         int[] colors = AURORA;
         float[] stops = AURORA_STOPS;
-        public AuroraFill(float radiusDp, boolean ignored) { rDp = radiusDp; }
+        public AuroraFill(float radiusDp) { rDp = radiusDp; }
         /** Two-stop variant (chips run accent 1 to 3). */
         public AuroraFill colors(int[] c, float[] st) { colors = c; stops = st; onBoundsChange(getBounds()); return this; }
-        /** Kept for older call sites: nothing shimmers. */
-        public AuroraFill shimmer() { return this; }
         @Override protected void onBoundsChange(Rect b) {
             box.set(b);
             if (!b.isEmpty()) p.setShader(new LinearGradient(b.left, 0, b.right, 0, colors, stops, Shader.TileMode.CLAMP));
@@ -351,13 +316,8 @@ public final class Ui {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    /** Kept for older call sites: the main action's fill. */
-    public static Drawable underline() { return auroraPill(); }
-
     /** The card; 22dp corners whatever older call sites ask for (12 for small things). */
     public static Drawable glassCard(float radiusDp) { return new Glass(Glass.CARD, radiusDp <= R_BTN ? R_BTN : R_CARD); }
-
-    public static Drawable card() { return glassCard(R_CARD); }
 
     /** A list: rows in one card with 10% white hairlines between them, 20dp at the sides and 4dp above and below. */
     public static LinearLayout glassList(Context c) {
@@ -401,22 +361,6 @@ public final class Ui {
         return box;
     }
 
-    /** The mark: sixteen short rays (kept for the launch art). */
-    public static class Mark extends View {
-        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        public Mark(Context c) { super(c); p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); }
-        @Override protected void onDraw(Canvas c) {
-            float s = Math.min(getWidth(), getHeight()) / 24f, cx = getWidth() / 2f, cy = getHeight() / 2f;
-            p.setColor(MINT_SOFT);
-            p.setStrokeWidth(1.25f * s);
-            for (int i = 0; i < 16; i++) {
-                double a = i / 16.0 * Math.PI * 2;
-                float r0 = 1.6f * s, r1 = (i % 2 == 1 ? 7.2f : 10.2f) * s;
-                c.drawLine(cx + (float) Math.cos(a) * r0, cy + (float) Math.sin(a) * r0, cx + (float) Math.cos(a) * r1, cy + (float) Math.sin(a) * r1, p);
-            }
-        }
-    }
-
     /** The accent gradient across a span. */
     public static LinearGradient auroraShader(float x0, float y0, float x1, float y1) {
         return new LinearGradient(x0, y0, x1, y1, AURORA, AURORA_STOPS, Shader.TileMode.CLAMP);
@@ -431,7 +375,7 @@ public final class Ui {
         int pad = -1;
         LinearGradient fill;
         int fillW = -1;
-        public AuroraBar(Context c, float thickDp) { super(c); thick = dp(6); }
+        public AuroraBar(Context c) { super(c); thick = dp(6); }
         public void setValue(float v) {
             v = Math.max(0f, Math.min(1f, v));
             if (v == value) return;
@@ -486,8 +430,6 @@ public final class Ui {
         /** The ring beside a standing cover: a thinner line close to the edge. */
         public Ring thin() { thin = true; return this; }
         boolean thin;
-        /** Kept for older call sites: rings do not glow. */
-        public Ring glow(boolean g) { return this; }
         @Override protected void onDraw(Canvas c) {
             float s = Math.min(getWidth(), getHeight()), k = s / 104f;
             float sw = (thin ? 7 : 10) * k, r = (thin ? 46 : 43) * k, cx = getWidth() / 2f, cy = getHeight() / 2f;
@@ -542,11 +484,6 @@ public final class Ui {
         sb.setMaxHeight(h);
         sb.setMinimumHeight(dp(44));
         sb.setBackground(null);
-    }
-
-    /** A choice among a few, drawn as a chip: chosen = the chip gradient with ink text, the rest quiet chips. */
-    public static void styleChoice(TextView t, boolean on, float radiusDp) {
-        stylePill(t, on);
     }
 
     /**
@@ -639,22 +576,12 @@ public final class Ui {
     /** The card for things books scroll under (the selection bars, the Optimize card, the busy pill): solid, so covers never show through. */
     public static Drawable floating(float radiusDp) { return new Glass(Glass.FLOAT, radiusDp >= 999 ? R_BTN : Math.min(radiusDp, R_CARD)); }
 
-    static int blend(int a, int b, float t) {
-        int r = Math.round(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t);
-        int g = Math.round(((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t);
-        int bl = Math.round((a & 255) * (1 - t) + (b & 255) * t);
-        return 0xFF000000 | (r << 16) | (g << 8) | bl;
-    }
-
     static float density = 3f;
 
     public static void init(Context c) {
         density = c.getResources().getDisplayMetrics().density;
         loadFonts(c);
     }
-
-    /** Duskfall has one soft accent; any old accent choice reads as it. */
-    public static int accentColor(Context c, String key) { return SOFT_TEAL; }
 
     public static int alpha(int color, int a) { return (color & 0x00FFFFFF) | (a << 24); }
 
@@ -664,9 +591,6 @@ public final class Ui {
         return 0.2126f * r + 0.7152f * g + 0.0722f * b;
     }
     static float ch(int v) { float x = v / 255f; return x <= 0.03928f ? x / 12.92f : (float) Math.pow((x + 0.055f) / 1.055f, 2.4f); }
-
-    /** Dark ink on light colours, white on dark ones. */
-    public static int onColor(int c) { return luminance(c) > 0.33f ? 0xFF06181D : 0xFFFFFFFF; }
 
     /** Lift a colour toward white until it reads on the near-black background. */
     public static int readableOnDark(int c) {
@@ -683,12 +607,6 @@ public final class Ui {
 
     /** "r,g,b" for CSS rgba(). */
     public static String rgb(int c) { return ((c >> 16) & 255) + "," + ((c >> 8) & 255) + "," + (c & 255); }
-
-    /** Mix toward black (0..1) — readable accent on light reader themes. */
-    public static int darken(int c, float f) {
-        int r = (int) (((c >> 16) & 255) * (1 - f)), g = (int) (((c >> 8) & 255) * (1 - f)), b = (int) ((c & 255) * (1 - f));
-        return 0xFF000000 | (r << 16) | (g << 8) | b;
-    }
 
     /** Press: swells to 1.045 over 160ms, then eases back over 160ms. Returns false so clicks still fire. */
     public static void pressable(final View v) {
@@ -715,9 +633,6 @@ public final class Ui {
     /** Glide: cubic-bezier(.45,.05,.25,1), no overshoot. */
     public static android.view.animation.Interpolator floaty() { return new android.view.animation.PathInterpolator(0.45f, 0.05f, 0.25f, 1f); }
 
-    /** Kept names: everything uses Glide. */
-    public static android.view.animation.Interpolator spring() { return floaty(); }
-    public static android.view.animation.Interpolator easeOut() { return floaty(); }
     public static android.view.animation.Interpolator easeIn() { return floaty(); }
 
     /** Glide timings (ms): travel 480, a tab's underline 320, content rises 24dp over 900, 65 between groups (at most five steps), a press 160. */
@@ -773,15 +688,6 @@ public final class Ui {
         g.setColor(fill);
         g.setCornerRadius(dp(Math.min(radiusDp, 500)));
         if (stroke != 0) g.setStroke(Math.max(1, dp(1)), stroke);
-        return g;
-    }
-
-    public static GradientDrawable glassTop(float radiusDp, int fill, int stroke) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(fill);
-        float r = dp(radiusDp);
-        g.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        if (stroke != 0) g.setStroke(Math.max(1, dp(0.8f)), stroke);
         return g;
     }
 
@@ -887,7 +793,7 @@ public final class Ui {
         t.setTextColor(on ? INK : TEXT);
         t.setTypeface(on ? SEMI : REG);
         t.setSelected(on);
-        if (on) t.setBackground(new AuroraFill(R_BTN, false).colors(CHIP, CHIP_STOPS));
+        if (on) t.setBackground(new AuroraFill(R_BTN).colors(CHIP, CHIP_STOPS));
         else t.setBackground(glass(R_BTN, 0x17FFFFFF, 0x38FFFFFF));
     }
 
@@ -915,39 +821,6 @@ public final class Ui {
             public void onFocusChange(View v, boolean has) { g.edge(has ? BLUE : 0); if (prev != null) prev.onFocusChange(v, has); }
         });
         if (field.hasFocus()) g.edge(BLUE);
-    }
-
-    /** An underline field, for inside a card or sheet: 44dp, a 1.5dp 35% white line, the accent gradient when focused. */
-    public static void underline(final EditText et) {
-        final Underline u = new Underline();
-        et.setBackground(u);
-        et.setMinHeight(dp(44));
-        et.setPadding(0, dp(10), 0, dp(10));
-        et.setTextColor(TEXT);
-        et.setHintTextColor(TEXT2);
-        et.setTypeface(REG);
-        et.setHighlightColor(alpha(BLUE, 0x55));
-        final View.OnFocusChangeListener prev = et.getOnFocusChangeListener();
-        et.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean has) { u.focused = has; u.invalidateSelf(); if (prev != null) prev.onFocusChange(v, has); }
-        });
-        u.focused = et.hasFocus();
-    }
-
-    static class Underline extends Drawable {
-        boolean focused;
-        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        @Override public void draw(Canvas c) {
-            Rect b = getBounds();
-            float h = dp(1.5f);
-            if (focused) { p.setColor(0xFFFFFFFF); p.setShader(auroraShader(b.left, 0, b.right, 0)); }
-            else { p.setShader(null); p.setColor(0x59FFFFFF); }
-            c.drawRect(b.left, b.bottom - h, b.right, b.bottom, p);
-        }
-        @Override public boolean getPadding(Rect r) { r.set(0, dp(10), 0, dp(10)); return true; }
-        @Override public void setAlpha(int a) {}
-        @Override public void setColorFilter(ColorFilter cf) {}
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
     /** A checkbox: 26dp, 7dp corners, a 1.5dp 50% white edge on white 6%; checked = the gradient (diagonal) with an ink tick. */

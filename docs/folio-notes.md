@@ -21,6 +21,7 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 3.0.1: audit of the whole app for UX, bugs and spacing (details below).
 - 3.1: Duskfall 2.0 look (details below).
 - 3.2: Duskfall 2.1 look (details below).
+- 3.2.1: cleanup, nothing to see: code nothing used was removed, with the floating "Continue reading" card that the header had replaced (`updatePill` is `updateHero` now) and `Fx`'s empty calls.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
 ## 3.2 — Duskfall 2.1 (Ev's picks from the One look lab, Dec 22 2026, on top of 2.0)
@@ -182,4 +183,4 @@ Subtitle = your own text if set (`Store.seriesSub`, "Edit subtitle" in the serie
 - A book with no contents list at all gets no made-up one, as Ev asked. Since 2.9 it still gets the other safe steps and the report says "Left as is".
 - Existing books are not optimized automatically, only new ones; use "Optimize whole library".
 - The first sync after installing 1.8 re-reads every EPUB once to fill the new detail fields (`Importer.META_VERSION` 4).
-- Build: `build.sh` uses aapt2 + javac + dx + zipalign + apksig (`tools/setup-toolchain.sh`).
+- Build: `build.sh` uses aapt2 + javac + dx + zipalign + apksig (`tools/toolchain.sh`).

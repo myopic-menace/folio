@@ -1,16 +1,12 @@
 package com.ev.folio;
 
 import android.app.Activity;
-import android.graphics.*;
-import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
-import java.io.File;
 import java.util.*;
 
 public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor {

@@ -46,17 +46,13 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     TextView busy, countText;
     /** The busy pill is up for a folder check (its end can go unheard while the library is out of sight). */
     boolean busySync;
-    // resume pill
-    LinearLayout pill;
-    Store.Book pillBook;
-    /** Aurora: "Continue reading" sits in the header (Open style) instead of a floating card. */
+    /** The book "Continue reading" shows at the top of the list. */
     Store.Book heroBook;
     LinearLayout heroBox;
     /** Fan, behind the top of the list; this is the one screen that has it. artShown fades it out while searching. */
     Art art;
     float artShown = 1f;
     ValueAnimator artFade;
-    boolean pillHidden;
     // pending removal (undo)
     final List<Store.Book> pendingRemove = new ArrayList<>();
     View undoBar;
@@ -111,7 +107,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         list.setAdapter(adapter);
         root.addView(list, new FrameLayout.LayoutParams(-1, -1));
         buildPtr();
-        buildPill();
         setContentView(root);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
@@ -123,10 +118,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 if (!keyboardMoving) { barInset = insetBottom; placeSearchBar(); }
                 placeSelectionBar();
                 stack();
-                FrameLayout.LayoutParams pl = (FrameLayout.LayoutParams) pill.getLayoutParams();
-                pl.bottomMargin = s.bottom + Ui.dp(14);
-                pl.leftMargin = Ui.dp(16) + s.left; pl.rightMargin = Ui.dp(16) + s.right;
-                pill.setLayoutParams(pl);
                 FrameLayout.LayoutParams rl = (FrameLayout.LayoutParams) ptr.getLayoutParams();
                 rl.topMargin = s.top + Ui.dp(6);
                 ptr.setLayoutParams(rl);
@@ -164,20 +155,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 stack();
             }
         });
-        list.setOnScrollListener(new AbsListView.OnScrollListener() {
-            int lastPos, lastTop;
-            public void onScrollStateChanged(AbsListView v, int state) {}
-            public void onScroll(AbsListView v, int first, int visible, int total) {
-                View c = v.getChildAt(0);
-                int top = c == null ? 0 : c.getTop();
-                int delta = first == lastPos ? top - lastTop : (first > lastPos ? -Ui.dp(40) : Ui.dp(40));
-                lastPos = first; lastTop = top;
-                View last = v.getChildAt(visible - 1);
-                boolean atEnd = first + visible >= total && last != null && last.getBottom() <= v.getHeight();
-                if (delta < -Ui.dp(6) && !atEnd) setPillHidden(true);
-                else if (delta > Ui.dp(6) || atEnd) setPillHidden(false);
-            }
-        });
         // the file another app sent is added once: not again when Android rebuilds the screen or Folio is reopened from recents
         if (b == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) handleIntent(getIntent());
         if (notice != null) {
@@ -197,7 +174,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     }
 
     void applyListPadding() {
-        int bottomSpace = selecting ? Ui.dp(84) : searching ? Ui.dp(72) : (pillBook != null ? Ui.dp(80) : 0);
+        int bottomSpace = selecting ? Ui.dp(84) : searching ? Ui.dp(72) : 0;
         if (optRun != null && optRun.card != null) bottomSpace += tall(optRun.card) + Ui.dp(10);     // room to scroll the last row above the Optimize card
         int top = insetTop + Ui.dp(14);
         boolean moved = top != list.getPaddingTop();
@@ -499,9 +476,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         return l;
     }
 
-    /** Title order as on a bookshop shelf: "The", "A" and "An" are skipped and numbers count up (2 before 10). */
-    static int titleCmp(Store.Book a, Store.Book b) { return natural(titleKey(a.title), titleKey(b.title)); }
-
     static String titleKey(String t) {
         String k = fold(t == null ? "" : t.trim());
         for (String art : new String[]{"the ", "a ", "an "}) if (k.startsWith(art) && k.length() > art.length()) return k.substring(art.length()).trim();
@@ -545,7 +519,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     /** header=true rebuilds the header (chips, search box); false only refreshes the grid and counts. */
     void refresh(boolean header) {
         adapter.rebuild(header);
-        updatePill();
+        updateHero();
     }
 
     int shownCount() { return st.shownCount() - pendingRemove.size(); }
@@ -699,7 +673,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             addView(cover, new LayoutParams(-1, -2));
             // under the cover: the aurora bar while reading, "Finished" once done, empty otherwise (same height)
             mark = new FrameLayout(getContext());
-            bar = new Ui.AuroraBar(getContext(), 4).tight(0);
+            bar = new Ui.AuroraBar(getContext()).tight(0);
             mark.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
             done = Ui.text(getContext(), "Finished", 12.5f, Ui.OK, Ui.SEMI);
             done.setCompoundDrawablePadding(Ui.dp(6));
@@ -936,19 +910,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         Sheet.show(this, root, sv, list);
     }
 
-    static String subtitle(Store.Book b, boolean seriesSort) {
-        if (b.finished) return "Finished";
-        String who = b.author != null && !b.author.isEmpty() ? b.author : b.kindLabel();
-        if (seriesSort && b.series != null && b.seriesIndex > 0) {
-            String n = b.seriesIndex == (int) b.seriesIndex ? String.valueOf((int) b.seriesIndex) : String.valueOf(b.seriesIndex);
-            who = "#" + n + " · " + who;
-        }
-        if (b.opened == 0) return who;
-        return Math.round(b.progress * 100) + "% · " + who;
-    }
-
-    /** The chip just chosen, so the rebuilt header can spark it. */
-    String sparkKey;
 
     // ---------------- header ----------------
     LinearLayout.LayoutParams headBtn(boolean last) {
@@ -1050,15 +1011,9 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                     p.setCompoundDrawablePadding(Ui.dp(6));
                 }
                 if (c.key.equals(active) && !c.key.equals(shownChip)) chosen[0] = p;
-                if (c.key.equals(active) && c.key.equals(sparkKey)) {
-                    sparkKey = null;
-                    final TextView sp = p;
-                    p.post(new Runnable() { public void run() { Fx.spark(sp); } });
-                }
                 p.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                     if (c.key.equals(active)) return;
                     filterKey = c.key;
-                    sparkKey = c.key;
                     st.put("filter_key", c.key);
                     refresh(true);
                     list.scheduleLayoutAnimation();
@@ -1070,7 +1025,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 inner.addView(p, pl);
             }
             shownChip = searching ? null : active;
-            // room above and below for the spark when a chip is chosen
+            // room above and below, so a chip is easy to hit
             inner.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
             hs.addView(inner);
             chips.addView(hs, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -1371,164 +1326,14 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         ptr.animate().translationY(-Ui.dp(70)).alpha(0f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(Ui.easeIn()).start();
     }
 
-    // ---------------- resume pill ----------------
-    void buildPill() {
-        pill = new LinearLayout(this);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setBackground(Ui.floating(Ui.R_CARD));
-        pill.setElevation(Ui.dp(10));
-        pill.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(12), Ui.dp(9));
-        pill.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { open(pillBook, pill); } });
-        pill.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { bookActions(pillBook); return true; } });
-        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
-        pill.setOnTouchListener(new View.OnTouchListener() {
-            float downX;
-            boolean swiping;
-            VelocityTracker vt;
-            public boolean onTouch(View v, MotionEvent e) {
-                if (vt == null) vt = VelocityTracker.obtain();
-                vt.addMovement(e);
-                switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        downX = e.getRawX(); swiping = false;
-                        v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(300).setInterpolator(Ui.floaty()).start();
-                        return false;
-                    case MotionEvent.ACTION_MOVE: {
-                        float dx = e.getRawX() - downX;
-                        if (!swiping && Math.abs(dx) > slop * 1.5f) {
-                            swiping = true;
-                            v.cancelLongPress();
-                            v.setPressed(false);
-                            v.getParent().requestDisallowInterceptTouchEvent(true);
-                        }
-                        if (swiping) {
-                            v.setTranslationX(dx);
-                            v.setAlpha(1f - Math.min(0.8f, Math.abs(dx) / v.getWidth()));
-                            return true;
-                        }
-                        return false;
-                    }
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL: {
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(Ui.floaty()).start();
-                        if (!swiping) { vt.recycle(); vt = null; return false; }
-                        swiping = false;
-                        vt.computeCurrentVelocity(1000);
-                        float vx = vt.getXVelocity();
-                        vt.recycle(); vt = null;
-                        float dx = v.getTranslationX();
-                        if (Math.abs(dx) > v.getWidth() * 0.32f || Math.abs(vx) > Ui.dp(800)) dismissPill(dx > 0 || vx > 0);
-                        else v.animate().translationX(0).alpha(1f).setDuration(260).setInterpolator(Ui.floaty()).start();
-                        return true;
-                    }
-                }
-                return false;
-            }
-        });
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        root.addView(pill, lp);
-        pill.setVisibility(View.GONE);
-    }
-
-    void dismissPill(boolean right) {
-        final Store.Book b = pillBook;
-        if (b != null) st.put("pill_dismissed", b.id + ":" + b.opened);
-        pill.animate().translationX((right ? 1 : -1) * pill.getWidth() * 1.2f).alpha(0f).setDuration(220).setInterpolator(Ui.easeIn())
-                .withEndAction(new Runnable() { public void run() {
-                    pill.setVisibility(View.GONE);
-                    pill.setTranslationX(0);
-                    pillBook = null;
-                    applyListPadding();
-                } }).start();
-        Ui.toast(this, "Hidden until you next open a book");
-    }
-
-    void updatePill() {
+    // ---------------- continue reading ----------------
+    void updateHero() {
         Store.Book b = searching || !st.showPill() ? null : st.lastOpened();
         if (b != null && pendingRemove.contains(b)) b = null;
         if (b != null && (b.id + ":" + b.opened).equals(st.prefs.getString("pill_dismissed", ""))) b = null;
-        // Aurora: the floating card is retired; the header shows Continue reading instead
         heroBook = b;
         fillHero();
-        b = null;
-        boolean had = pillBook != null;
-        pillBook = b;
         applyListPadding();
-        if (b == null) {
-            if (had) {
-                pill.animate().alpha(0).translationY(Ui.dp(40)).setDuration(200).withEndAction(new Runnable() {
-                    public void run() { if (pillBook == null) pill.setVisibility(View.GONE); } }).start();
-            } else pill.setVisibility(View.GONE);
-            return;
-        }
-        pill.removeAllViews();
-        CoverView cv = new CoverView(this);
-        cv.setRadius(6);
-        cv.setShowProgress(false);
-        cv.setBook(b);
-        pill.addView(cv, new LinearLayout.LayoutParams(Ui.dp(34), Ui.dp(50)));
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Ui.dp(12), 0, Ui.dp(10), 0);
-        TextView lab = Ui.orShort(Ui.kicker(this, "Continue reading", false), "Continue");
-        col.addView(lab);
-        TextView t = Ui.heading(this, b.title, 16);
-        t.setSingleLine(true);
-        t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setPadding(0, Ui.dp(4), 0, 0);
-        col.addView(t);
-        String where = b.where != null && !b.where.isEmpty() && !b.where.equals(b.title) ? b.where : (b.author != null && !b.author.isEmpty() ? b.author : b.kindLabel());
-        TextView s = Ui.text(this, where, 12.5f, Ui.TEXT2, Ui.REG);
-        s.setSingleLine(true);
-        s.setEllipsize(TextUtils.TruncateAt.END);
-        s.setPadding(0, Ui.dp(3), 0, 0);
-        col.addView(s);
-        pill.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-        pill.addView(new Ring(b.progress), new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
-        if (!had || pill.getVisibility() != View.VISIBLE) {
-            pill.setVisibility(View.VISIBLE);
-            pill.setAlpha(0f);
-            pill.setTranslationX(0);
-            pill.setTranslationY(Ui.dp(60));
-            pill.animate().alpha(1f).translationY(0).setStartDelay(180).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
-            pillHidden = false;
-        }
-    }
-
-    void setPillHidden(boolean hide) {
-        if (pillBook == null || hide == pillHidden) return;
-        pillHidden = hide;
-        pill.animate().cancel();
-        pill.animate().translationY(hide ? pill.getHeight() + Ui.dp(40) : 0).alpha(hide ? 0.6f : 1f).setStartDelay(0)
-                .setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
-    }
-
-    /** Progress ring with the percentage inside. */
-    class Ring extends View {
-        final float v;
-        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        final RectF rf = new RectF();
-        Ring(float v) { super(LibraryActivity.this); this.v = v; }
-        @Override protected void onDraw(Canvas c) {
-            float sw = Ui.dp(3);
-            rf.set(sw, sw, getWidth() - sw, getHeight() - sw);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(sw);
-            p.setStrokeCap(Paint.Cap.ROUND);
-            p.setColor(0x24FFFFFF);
-            c.drawOval(rf, p);
-            p.setColor(0xFFFFFFFF);   // a shader takes the paint's alpha
-            p.setShader(Ui.auroraShader(rf.left, rf.top, rf.right, rf.bottom));
-            c.drawArc(rf, -90, Math.max(4, 360 * v), false, p);
-            p.setShader(null);
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(Ui.TEXT);
-            p.setTextSize(Ui.dp(11));
-            p.setTypeface(Ui.DISPLAY);
-            p.setTextAlign(Paint.Align.CENTER);
-            Paint.FontMetrics fm = p.getFontMetrics();
-            c.drawText(Math.round(v * 100) + "", getWidth() / 2f, getHeight() / 2f - (fm.ascent + fm.descent) / 2, p);
-        }
     }
 
     // ---------------- multi-select ----------------
@@ -1549,7 +1354,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         }
         buildSelectionBars();
         refreshSelection();
-        updatePill();
+        updateHero();
         if (headTop != null) headTop.animate().alpha(0f).setDuration(160).start();
     }
 
@@ -1904,7 +1709,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         final String[] names = {"7 days", "30 days", "Until I clear"};
         final Runnable paint = new Runnable() { public void run() {
             for (int i = 0; i < seg.getChildCount(); i++) {
-                TextView t = (TextView) seg.getChildAt(i);
                 if (days[i] == st.keepOriginals()) seg.choose(i, true);
             }
         } };
@@ -1961,7 +1765,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         final Runnable paint = new Runnable() { public void run() {
             int cur = st.coverFit();
             for (int i = 0; i < seg.getChildCount(); i++) {
-                TextView t = (TextView) seg.getChildAt(i);
                 if (i == cur) seg.choose(i, true);
             }
             hint.setText(FIT_HINTS[cur]);
@@ -2187,7 +1990,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             r.setMinimumHeight(Ui.dp(54));
             r.setBackground(Ui.ripple(null, 0));
             final ImageView box = new ImageView(this);
-            box.setTag(Fx.R_TAG, 9f);
             r.addView(box, new LinearLayout.LayoutParams(Ui.dp(26), Ui.dp(26)));
             TextView t = Ui.text(this, col.name, 16, Ui.TEXT, Ui.REG);
             t.setPadding(Ui.dp(16), 0, 0, 0);
@@ -2207,7 +2009,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 for (Store.Book b : books) { if (all) b.cols.remove(col.id); else if (!b.cols.contains(col.id)) b.cols.add(col.id); }
                 st.save();
                 paint.run();
-                if (!all) Fx.spark(box);
             } });
             c.addView(r);
         }
@@ -2260,7 +2061,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         } }, 250);
     }
 
-    /** Long-press on the resume pill. */
+    /** The sheet with everything a book can do. */
     void bookActions(final Store.Book b) {
         if (b == null) return;
         LinearLayout c = new LinearLayout(this);
@@ -2558,7 +2359,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         final String[] gn = {autoLabel, "Fiction", "Nonfiction"};
         final Runnable paint = new Runnable() { public void run() {
             for (int i = 0; i < seg.getChildCount(); i++) {
-                TextView t = (TextView) seg.getChildAt(i);
                 if (gk[i].equals(genre[0])) seg.choose(i, true);
             }
         } };
@@ -2662,8 +2462,6 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         et.setSelection(0);     // a long title shows its start, not its end
         return l;
     }
-
-    static String nz(String s) { return s == null ? "" : s; }
 
     /** Writes edited details into the EPUB in the background; on success the file is the source of truth again. */
     void saveDetailsToFile(final Store.Book b, final OpfMeta old, final OpfMeta now) {
@@ -2902,7 +2700,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             slp.setMargins(Ui.dp(12), 0, 0, 0);
             top.addView(stopBtn, slp);
             card.addView(top);
-            bar = new Ui.AuroraBar(LibraryActivity.this, 4).tight(0);
+            bar = new Ui.AuroraBar(LibraryActivity.this).tight(0);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
             blp.setMargins(0, Ui.dp(10), Ui.dp(6), Ui.dp(4));
             card.addView(bar, blp);
@@ -3247,7 +3045,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         // Duskfall has one palette: no theme picker (the Moonglass palette setting is gone; its stored value is ignored)
         c.addView(Sheet.label(this, "Library"));
         c.addView(Sheet.toggleRow(this, "Continue reading card", "The book you're reading, at the top of the library", st.showPill(), new Sheet.OnToggle() {
-            public void toggled(boolean on) { st.put("pill", on); if (on) st.put("pill_dismissed", ""); updatePill(); } }));
+            public void toggled(boolean on) { st.put("pill", on); if (on) st.put("pill_dismissed", ""); updateHero(); } }));
         c.addView(Sheet.row(this, Ic.LIST, "Filters & shelves…", "Choose, order and hide the chips", Ui.TEXT, new View.OnClickListener() {
             public void onClick(View v) { Sheet.dismissCurrent(); shelvesSheet(); }
         }));

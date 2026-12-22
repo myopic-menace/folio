@@ -445,14 +445,12 @@ final class EpubTune {
     static boolean svgInk(String svg) {
         if (svg == null || SVG_PAINTED.matcher(svg).find()) return false;
         Matcher m = SVG_INK.matcher(SVG_TITLE.matcher(svg).replaceAll(""));
-        int dark = 0;
         while (m.find()) {
             String v = m.group(1).trim().toLowerCase(Locale.ROOT);
             if (v.equals("none") || v.equals("transparent") || v.equals("currentcolor") || v.equals("inherit") || v.startsWith("url")) continue;
             double l = luminance(v);
             if (l < 0) return false;            // a colour we can't read: leave it alone
             if (l > 0.35) return false;         // a light or coloured part (a background, a highlight)
-            dark++;
         }
         return true;                            // only dark ink, or no colours at all (black by default)
     }

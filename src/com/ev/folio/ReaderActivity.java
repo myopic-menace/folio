@@ -726,7 +726,6 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             updateBars();
             show(topBar, -1);
             show(bottomBar, 1);
-            Fx.glareOnce();   // the dock's glass glares once as it arrives
         } else {
             hideSystemBars();
             hide(topBar, -1);
@@ -1485,7 +1484,6 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 if (st.theme() == k) return;
                 st.put("theme", k);
                 paintSwatches(rings, labs);
-                Fx.spark(rings.get(k));
                 applyThemeColors();
                 pushCss();
             } });

@@ -47,7 +47,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         root.addView(pdf, new FrameLayout.LayoutParams(-1, -1));
 
         pill = Ui.text(this, "", 13, Ui.TEXT, Ui.MED);
-        pill.setBackground(Ui.frost(999));
+        pill.setBackground(Ui.floating(999));
         pill.setPadding(Ui.dp(14), Ui.dp(7), Ui.dp(14), Ui.dp(7));
         pill.setAlpha(0);
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -58,7 +58,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         topBar = new LinearLayout(this);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout back = new FrameLayout(this);
-        back.setBackground(Ui.frost(22));
+        back.setBackground(Ui.readerBar());
         ImageView bi = new ImageView(this);
         bi.setImageDrawable(new Ic(Ic.BACK, Ui.TEXT));
         back.addView(bi, new FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20), Gravity.CENTER));
@@ -73,7 +73,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setGravity(Gravity.CENTER);
         title.setPadding(Ui.dp(18), 0, Ui.dp(18), 0);
-        title.setBackground(Ui.frost(22));
+        title.setBackground(Ui.readerBar());
         title.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-2, Ui.dp(44));
         tl.leftMargin = Ui.dp(12);
@@ -85,7 +85,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         LinearLayout dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.VERTICAL);
-        dock.setBackground(Ui.frost(Ui.R_NAV));
+        dock.setBackground(Ui.readerBar());
         dock.setElevation(Ui.dp(12));
         dock.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(6));
         barPage = Ui.text(this, "", 14.5f, Ui.TEXT, Ui.SEMI);
@@ -376,7 +376,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                         t.setEllipsize(TextUtils.TruncateAt.END);
                         row.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
                         if (it.page >= 0) {
-                            TextView n = Ui.text(PdfActivity.this, String.valueOf(it.page + 1), 13, Ui.TEXT3, Ui.REG);
+                            TextView n = Ui.text(PdfActivity.this, String.valueOf(it.page + 1), 13.5f, Ui.TEXT3, Ui.REG);
                             n.setPadding(Ui.dp(12), 0, 0, 0);
                             row.addView(n);
                         }

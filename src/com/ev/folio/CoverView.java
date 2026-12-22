@@ -57,6 +57,23 @@ public class CoverView extends View {
         stroke.setColor(0x24FFFFFF);
     }
 
+    /** What a cover standing up out of a glass card casts: 0 14 28 -4, black 85%. */
+    static class Shadow extends android.graphics.drawable.Drawable {
+        final float rDp;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final RectF r = new RectF();
+        Shadow(float radiusDp) { rDp = radiusDp; p.setColor(0xD9000000); p.setMaskFilter(Glass.blur(28)); }
+        @Override public void draw(Canvas c) {
+            r.set(getBounds());
+            r.inset(Ui.dp(4), Ui.dp(4));
+            r.offset(0, Ui.dp(14));
+            c.drawRoundRect(r, Ui.dp(rDp), Ui.dp(rDp), p);
+        }
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
     public void setRadius(float dp) { radius = Ui.dp(dp); invalidate(); }
     public void setShowProgress(boolean s) { showProgress = s; invalidate(); }
     public void setSelection(boolean selecting, boolean selected) {

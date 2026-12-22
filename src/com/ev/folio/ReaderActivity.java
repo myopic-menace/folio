@@ -513,7 +513,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout back = new FrameLayout(this);
-        back.setBackground(Ui.frost(22));
+        back.setBackground(Ui.readerBar());
         ImageView bi = new ImageView(this);
         bi.setImageDrawable(new Ic(Ic.BACK, Ui.TEXT));
         back.addView(bi, new FrameLayout.LayoutParams(Ui.dp(20), Ui.dp(20), Gravity.CENTER));
@@ -528,7 +528,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         barTitle.setEllipsize(TextUtils.TruncateAt.END);
         barTitle.setGravity(Gravity.CENTER);
         barTitle.setPadding(Ui.dp(18), 0, Ui.dp(18), 0);
-        barTitle.setBackground(Ui.frost(22));
+        barTitle.setBackground(Ui.readerBar());
         barTitle.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-2, Ui.dp(44));
         tl.leftMargin = Ui.dp(12);
@@ -540,7 +540,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         LinearLayout dock = new LinearLayout(this);
         dock.setOrientation(LinearLayout.VERTICAL);
-        dock.setBackground(Ui.frost(Ui.R_NAV));
+        dock.setBackground(Ui.readerBar());
         dock.setElevation(Ui.dp(12));
         dock.setPadding(Ui.dp(14), Ui.dp(14), Ui.dp(14), Ui.dp(6));
         LinearLayout info = new LinearLayout(this);
@@ -1085,8 +1085,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (md && tab == 0 && !toc.isEmpty()) {
             tabs = new LinearLayout(this);
             tabs.setPadding(Ui.dp(10), 0, Ui.dp(20), Ui.dp(8));      // with the labels' own padding they start 20dp in
-            TextView fold = Ui.text(this, "Collapse all", 13, Ui.TEXT2, Ui.MED);
-            TextView unfold = Ui.text(this, "Expand all", 13, Ui.TEXT2, Ui.MED);
+            TextView fold = Ui.text(this, "Collapse all", 13.5f, Ui.TEXT2, Ui.MED);
+            TextView unfold = Ui.text(this, "Expand all", 13.5f, Ui.TEXT2, Ui.MED);
             for (final TextView t : new TextView[]{fold, unfold}) {
                 t.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(9));
                 t.setBackground(Ui.ripple(null, 16));
@@ -1221,7 +1221,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
             addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
-            right = Ui.text(ReaderActivity.this, "", 13, Ui.TEXT2, Ui.REG);
+            right = Ui.text(ReaderActivity.this, "", 13.5f, Ui.TEXT2, Ui.REG);
             right.setSingleLine(true);
             right.setPadding(Ui.dp(10), 0, 0, 0);
             addView(right);
@@ -1303,7 +1303,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setGravity(Gravity.CENTER_HORIZONTAL);
         mid.addView(sizeVal);
-        TextView sizeLab = Ui.text(this, "Text size", 13, Ui.TEXT2, Ui.REG);
+        TextView sizeLab = Ui.text(this, "Text size", 13.5f, Ui.TEXT2, Ui.REG);
         sizeLab.setGravity(Gravity.CENTER);
         sizeLab.setPadding(0, Ui.dp(4), 0, 0);
         mid.addView(sizeLab);
@@ -1436,7 +1436,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(Ui.text(this, name, 15, Ui.TEXT, Ui.REG));
-        TextView st2 = Ui.text(this, sub, 13, Ui.TEXT2, Ui.REG);
+        TextView st2 = Ui.text(this, sub, 13.5f, Ui.TEXT2, Ui.REG);
         st2.setPadding(0, Ui.dp(3), 0, 0);
         st2.setSingleLine(true);
         st2.setEllipsize(TextUtils.TruncateAt.END);
@@ -1474,7 +1474,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             dot.setBackground(g);
             ring.addView(dot, new FrameLayout.LayoutParams(Ui.dp(52), Ui.dp(52), Gravity.CENTER));
             sw.addView(ring, new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(64)));
-            TextView lab = Ui.text(this, THEME_NAMES[i], 13, Ui.TEXT2, Ui.MED);
+            TextView lab = Ui.text(this, THEME_NAMES[i], 13.5f, Ui.TEXT2, Ui.MED);
             lab.setPadding(0, Ui.dp(6), 0, 0);
             lab.setGravity(Gravity.CENTER_HORIZONTAL);
             sw.addView(lab, new LinearLayout.LayoutParams(-2, -2));
@@ -1834,7 +1834,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
         el.leftMargin = el.rightMargin = Ui.dp(20);
         c.addView(et, el);
-        final TextView status = Ui.text(this, lastQuery.isEmpty() ? SEARCH_HINT : "", 13, Ui.TEXT3, Ui.REG);
+        final TextView status = Ui.text(this, lastQuery.isEmpty() ? SEARCH_HINT : "", 13.5f, Ui.TEXT3, Ui.REG);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(Ui.dp(24), Ui.dp(10), Ui.dp(24), Ui.dp(6));
         c.addView(status);
@@ -1968,7 +1968,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (hitPill == null) {
             hitPill = new LinearLayout(this);
             hitPill.setGravity(Gravity.CENTER_VERTICAL);
-            hitPill.setBackground(Ui.frost(999));
+            hitPill.setBackground(Ui.floating(999));
             hitPill.setElevation(Ui.dp(10));
             hitPill.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(2));
             hitPill.setClickable(true);     // a tap between its buttons doesn't turn the page behind it

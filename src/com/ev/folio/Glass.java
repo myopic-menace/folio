@@ -4,7 +4,7 @@ import android.graphics.*;
 import android.graphics.drawable.Drawable;
 
 /**
- * Duskfall's raised surface (the class keeps its old name). Android cannot blur what scrolls behind a card cheaply, so
+ * Duskfall's soft raised surface (the class keeps its old name; the frosted glass of 2.0 is {@link Frost}). Android cannot blur what scrolls behind a card cheaply, so
  * every surface uses the standard's no-blur fill, #0A0E18, and keeps all of its shading:
  *
  *   upper light      -5 -6 16  0   white 9.5%
@@ -16,11 +16,11 @@ import android.graphics.drawable.Drawable;
  * then the 145° sheen, white 7% fading to nothing. The outer shadows are drawn past the drawable's bounds, so the
  * screens let their views draw outside themselves ({@link Ui#unclip}).
  *
- * CARD   cards, lists, the hero, fields: 14dp corners (12 for fields and buttons).
+ * CARD   cards, lists, fields: 22dp corners (12 for fields and buttons).
  * FLOAT  bars and docks over pages: the same surface (it is opaque, so page text never shows through).
  * SHEET  bottom sheets: 22dp top corners, the sheet fill rgba(9,13,25,.96) and the same sheen.
  * CIRCLE round raised buttons.
- * DIALOG centred confirmations: the sheet fill with 14dp corners all round.
+ * DIALOG centred confirmations: the sheet fill with 22dp corners all round.
  * TOAST  toasts and undo bars: the sheet fill as a full pill.
  */
 public class Glass extends Drawable {

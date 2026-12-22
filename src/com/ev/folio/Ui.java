@@ -11,12 +11,13 @@ import android.view.*;
 import android.widget.*;
 
 /**
- * Shared look: Duskfall 1.1 (Ev's standard of Dec 20 2026, replacing Moonglass). One dark palette: a still vertical
+ * Shared look: Duskfall 2.0 (Ev's standard of Dec 21 2026, replacing 1.1). One dark palette: a still vertical
  * fade behind everything, soft raised surfaces (#0A0E18 with the five-layer shadow and a 145° sheen, see {@link Glass}),
  * Jost for everything, uppercase headings tracked 0.16em, sentence case elsewhere, and one sweep of colour (#BAF8F0 →
  * #B4C0FF at 55% → #E4C0F4) kept for the main action, key numbers, the active marker and progress. Motion is Glide:
  * cubic-bezier(.45,.05,.25,1), content rises 24dp over 900ms, 65ms between blocks, 480ms for travel, a press swells to
- * 1.045 over 160ms and settles; no ripples, flashes, bounce or anything that moves at rest.
+ * 1.045 over 160ms and settles; no ripples, flashes, bounce or anything that moves at rest. The library also has the
+ * art at its top ({@link Art}) and frosted glass over it ({@link Frost}); the reading pages keep their 1.1 look.
  */
 public final class Ui {
     /** Duskfall has a single palette (no theme picker); the names are kept for older call sites. */
@@ -46,13 +47,15 @@ public final class Ui {
     public static final int ORB2 = BLUE, ORB3 = VIOLET;
     /** Content and secondary text (Duskfall has two levels; TEXT3 is kept as a name for the second). */
     public static final int TEXT = 0xFFF4F6FA, TEXT2 = 0xFFAEB6CC, TEXT3 = TEXT2;
+    /** Secondary text on the art, and on frosted glass. */
+    public static final int TEXT_ART = 0xFFDDE4F6, TEXT_FROST = 0xFFCBD3E8;
     public static final int GLASS = TILE, GLASS_HI = RAISED;
     /** "No edge" for surfaces (a focused field takes accent 2). */
     public static final int STROKE = 0x29FFFFFF;
     public static final int PANEL = Glass.RAISED, BAR = Glass.RAISED;
     public static final int DANGER = LOW;
-    /** Corners: cards and navigation 14, buttons, fields, chips and tiles 12, sheet tops 22, checkboxes 7. */
-    public static final float R_CARD = 14, R_NAV = 14, R_SHEET = 22, R_BTN = 12, R_CHECK = 7;
+    /** Corners: cards, bars and sheet tops 22, buttons, fields, chips and tiles 12, checkboxes 7. The bars over a page being read keep 14. */
+    public static final float R_CARD = 22, R_READER = 14, R_SHEET = 22, R_BTN = 12, R_CHECK = 7;
 
     /** Jost, bundled (300 numbers, 400 titles and body, 500-600 labels and actions); init() loads it. */
     public static Typeface REG = Typeface.create("sans-serif", Typeface.NORMAL);
@@ -291,6 +294,22 @@ public final class Ui {
         return t;
     }
 
+    /** The final step of deleting something: the main button's shape in rose with ink. Nothing else is filled with a status colour. */
+    public static TextView danger(Context c, String s) {
+        TextView t = capsText(c, s, 15, INK, SEMI);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(dp(54));
+        t.setPadding(dp(22), 0, dp(22), 0);
+        t.setBackground(glass(R_BTN, LOW, 0));
+        t.setClickable(true);
+        t.setFocusable(true);
+        pressable(t);
+        return t;
+    }
+
+    /** Text standing on the art: a soft dark shade around the letters. */
+    public static <T extends TextView> T onArt(T t) { t.setShadowLayer(dp(8), 0, dp(1), 0xD9000103); return t; }
+
     /** The main action's fill: the accent gradient on 12dp corners. */
     public static Drawable auroraPill() { return new AuroraFill(R_BTN, false); }
 
@@ -329,7 +348,7 @@ public final class Ui {
     /** Kept for older call sites: the main action's fill. */
     public static Drawable underline() { return auroraPill(); }
 
-    /** A raised card; 14dp corners whatever older call sites ask for (12 for small things). */
+    /** A raised card; 22dp corners whatever older call sites ask for (12 for small things). */
     public static Drawable glassCard(float radiusDp) { return new Glass(Glass.CARD, radiusDp <= R_BTN ? R_BTN : R_CARD); }
 
     public static Drawable card() { return glassCard(R_CARD); }
@@ -348,9 +367,9 @@ public final class Ui {
         return l;
     }
 
-    /** A small label: 11sp Jost 600, uppercase, tracked 0.16em; soft accent for a label that names a thing, muted for a section. */
+    /** A small label: 11.5sp Jost 600, uppercase, tracked 0.16em; soft accent for a label that names a thing, muted for a section. */
     public static TextView kicker(Context c, String s, boolean quiet) {
-        return capsText(c, s, 11, quiet ? TEXT2 : MINT_SOFT, SEMI);
+        return capsText(c, s, 11.5f, quiet ? TEXT2 : MINT_SOFT, SEMI);
     }
 
     /** A section heading row: a card heading (14.5, capitals) on the left, a quiet note or link on the right. */
@@ -364,7 +383,7 @@ public final class Ui {
         l.setSingleLine(true);
         l.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(l, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView r = text(c, right == null ? "" : right, 13, TEXT2, REG);
+        TextView r = text(c, right == null ? "" : right, 13.5f, TEXT2, REG);
         r.setSingleLine(true);
         row.addView(r);
         box.addView(row);
@@ -392,7 +411,7 @@ public final class Ui {
         return new LinearGradient(x0, y0, x1, y1, AURORA, AURORA_STOPS, Shader.TileMode.CLAMP);
     }
 
-    /** Progress bar: 7dp, a 16% white track, the gradient fill with round ends. Holds still. */
+    /** Progress bar: 6dp, a 16% white track, the gradient fill with round ends. Holds still. */
     public static class AuroraBar extends View {
         float value;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -401,7 +420,7 @@ public final class Ui {
         int pad = -1;
         LinearGradient fill;
         int fillW = -1;
-        public AuroraBar(Context c, float thickDp) { super(c); thick = dp(7); }
+        public AuroraBar(Context c, float thickDp) { super(c); thick = dp(6); }
         public void setValue(float v) {
             v = Math.max(0f, Math.min(1f, v));
             if (v == value) return;
@@ -453,11 +472,14 @@ public final class Ui {
             return this;
         }
         public Ring percent(float v) { return set(v, String.valueOf(Math.round(v * 100)), "%"); }
+        /** The ring beside a standing cover: a thinner line close to the edge. */
+        public Ring thin() { thin = true; return this; }
+        boolean thin;
         /** Kept for older call sites: rings do not glow. */
         public Ring glow(boolean g) { return this; }
         @Override protected void onDraw(Canvas c) {
             float s = Math.min(getWidth(), getHeight()), k = s / 104f;
-            float sw = 9 * k, r = 45 * k, cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float sw = (thin ? 7 : 10) * k, r = (thin ? 46 : 43) * k, cx = getWidth() / 2f, cy = getHeight() / 2f;
             track.setStrokeWidth(sw);
             c.drawCircle(cx, cy, r, track);
             if (value > 0.001f) {
@@ -466,7 +488,7 @@ public final class Ui {
                 rf.set(cx - r, cy - r, cx + r, cy + r);
                 c.drawArc(rf, -90, Math.max(1, 360 * value), false, arc);
             }
-            float big = (unit.isEmpty() ? 32 : 30) * k, small = 15 * k;
+            float big = 30 * k, small = 15 * k;
             tp.setTextSize(big); up.setTextSize(small);
             float w1 = tp.measureText(num), w2 = unit.isEmpty() ? 0 : up.measureText(unit) + k;
             float x = cx - (w1 + w2) / 2f;
@@ -517,14 +539,15 @@ public final class Ui {
     }
 
     /**
-     * Day / Week / Month style choices: the options as text, the chosen one in white 600 over a 3dp gradient underline
-     * as wide as its word. On a change the underline stretches toward the new choice for 240ms, then settles under it
-     * for 240ms; a tap during the move starts from wherever the underline is. Children are the choices (TextViews).
+     * Day / Week / Month style choices: the options as text, the chosen one in white 600 over a 3dp gradient underline.
+     * The underline is always 42dp long; on a change it slides under the new choice in 320ms without stretching. A tap
+     * during the move starts from wherever it is. Children are the choices (TextViews).
      */
     public static class Seg extends LinearLayout {
         final Paint ind = new Paint(Paint.ANTI_ALIAS_FLAG);
         int chosen = -1;
-        float l = -1, r = -1;
+        /** The underline's left edge; -1 until it is placed. */
+        float l = -1;
         android.animation.ValueAnimator anim;
         public Seg(Context c) {
             super(c);
@@ -553,12 +576,8 @@ public final class Ui {
             }
             super.addView(child, index, params);
         }
-        float[] target(View v) {
-            float w = v instanceof TextView ? Math.min(v.getWidth(), ((TextView) v).getPaint().measureText(((TextView) v).getText().toString())) : v.getWidth();
-            w = Math.max(w, dp(20));
-            float cx = v.getLeft() + v.getWidth() / 2f;
-            return new float[]{cx - w / 2f, cx + w / 2f};
-        }
+        float len() { return Math.min(dp(42), getChildCount() == 0 ? dp(42) : getChildAt(0).getWidth()); }
+        float target(View v) { return v.getLeft() + (v.getWidth() - len()) / 2f; }
         /** Chooses a child; the underline travels there unless this is the first placement or motion is off. */
         public void choose(int i, boolean animate) {
             if (i == chosen) return;
@@ -572,37 +591,26 @@ public final class Ui {
             }
             final View to = getChildAt(i);
             if (to == null) return;
-            if (!animate || prev < 0 || to.getWidth() == 0 || l < 0 || !Fx.motion()) { l = r = -1; invalidate(); return; }
-            final float fl = l, fr = r;
-            final float[] d = target(to);
+            if (!animate || prev < 0 || to.getWidth() == 0 || l < 0 || !Fx.motion()) { if (anim != null) anim.cancel(); l = -1; invalidate(); return; }
             if (anim != null) anim.cancel();
-            anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
-            anim.setDuration(SLIDE);
-            anim.setInterpolator(new android.view.animation.LinearInterpolator());
-            final android.view.animation.Interpolator e = floaty();
-            final boolean right = d[0] > fl;
+            anim = android.animation.ValueAnimator.ofFloat(l, target(to));
+            anim.setDuration(TAB);
+            anim.setInterpolator(new android.view.animation.PathInterpolator(0.3f, 0.7f, 0.2f, 1f));
             anim.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
-                public void onAnimationUpdate(android.animation.ValueAnimator a) {
-                    float f = (Float) a.getAnimatedValue();
-                    // first half: the leading edge reaches the new word; second half: the trailing edge follows it
-                    float lead = e.getInterpolation(Math.min(1f, f * 2f)), trail = e.getInterpolation(Math.max(0f, f * 2f - 1f));
-                    if (right) { r = fr + (d[1] - fr) * lead; l = fl + (d[0] - fl) * trail; }
-                    else { l = fl + (d[0] - fl) * lead; r = fr + (d[1] - fr) * trail; }
-                    invalidate();
-                }
+                public void onAnimationUpdate(android.animation.ValueAnimator a) { l = (Float) a.getAnimatedValue(); invalidate(); }
             });
             anim.start();
         }
         @Override protected void onLayout(boolean ch, int lft, int t, int rt, int b) {
             super.onLayout(ch, lft, t, rt, b);
-            if ((anim == null || !anim.isRunning()) && chosen >= 0 && chosen < getChildCount()) l = r = -1;
+            if ((anim == null || !anim.isRunning()) && chosen >= 0 && chosen < getChildCount()) l = -1;
         }
         @Override protected void dispatchDraw(Canvas c) {
             super.dispatchDraw(c);
             View to = chosen >= 0 && chosen < getChildCount() ? getChildAt(chosen) : null;
             if (to == null || to.getWidth() == 0) return;
-            if (l < 0) { float[] d = target(to); l = d[0]; r = d[1]; }
-            float h = dp(3), y = to.getBottom() - h - dp(2);
+            if (l < 0) l = target(to);
+            float h = dp(3), y = to.getBottom() - h, r = l + len();
             ind.setShader(new LinearGradient(l, 0, r, 0, AURORA, AURORA_STOPS, Shader.TileMode.CLAMP));
             c.drawRoundRect(l, y, r, y + h, h / 2, h / 2, ind);
         }
@@ -611,8 +619,11 @@ public final class Ui {
     /** Warm cover tones (dusk, ember, moss, clay): books stay warm and distinct from the slate UI. */
     public static final int[] COVER_TONES = {0xFF635C71, 0xFF5F5951, 0xFF4F5E57, 0xFF6E5452};
 
-    /** The raised surface for floating things (bars, the dock, the resume card, the search field). Opaque, so pages never show through. */
-    public static Drawable frost(float radiusDp) { return new Glass(Glass.FLOAT, radiusDp >= 999 ? R_BTN : Math.min(radiusDp, R_CARD)); }
+    /** The bars and the dock over a page being read. Reading pages stay as they were in Duskfall 1.1: raised, opaque, 14dp corners. */
+    public static Drawable readerBar() { return new Glass(Glass.FLOAT, R_READER); }
+
+    /** The raised surface for floating things (the Optimize card, the busy pill). Opaque, so pages never show through. */
+    public static Drawable floating(float radiusDp) { return new Glass(Glass.FLOAT, radiusDp >= 999 ? R_BTN : Math.min(radiusDp, R_CARD)); }
 
     static int blend(int a, int b, float t) {
         int r = Math.round(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t);
@@ -695,8 +706,8 @@ public final class Ui {
     public static android.view.animation.Interpolator easeOut() { return floaty(); }
     public static android.view.animation.Interpolator easeIn() { return floaty(); }
 
-    /** Glide timings (ms): travel 480, content rises 24dp over 900, 65 between groups (at most five steps), a press 160. */
-    public static final int SLIDE = 480, RISE = 900, STAGGER = 65, RISE_DP = 24, PRESS = 160, MAX_STAGGER_STEPS = 5;
+    /** Glide timings (ms): travel 480, a tab's underline 320, content rises 24dp over 900, 65 between groups (at most five steps), a press 160. */
+    public static final int SLIDE = 480, TAB = 320, RISE = 900, STAGGER = 65, RISE_DP = 24, PRESS = 160, MAX_STAGGER_STEPS = 5;
 
     /** New content rises in from 24dp below over 900ms, 65ms after the block before it (up to 325ms). Never blocks input. */
     public static void rise(View v, int index) {
@@ -833,7 +844,7 @@ public final class Ui {
         return f;
     }
 
-    /** A chip: 44dp tall, 12dp corners. Chosen = accent 1 to 3 with ink 600; not chosen = white 7% with a 28% white edge. */
+    /** A chip: 44dp tall, 12dp corners. Chosen = accent 1 to 3 with ink 600; not chosen = white 9% with a 22% white edge. */
     public static TextView pill(Context c, String s, boolean on) {
         TextView t = text(c, s, 14, TEXT, REG);
         t.setPadding(dp(16), 0, dp(16), 0);
@@ -852,8 +863,11 @@ public final class Ui {
         t.setTypeface(on ? SEMI : REG);
         t.setSelected(on);
         if (on) t.setBackground(new AuroraFill(R_BTN, false).colors(CHIP, CHIP_STOPS));
-        else t.setBackground(glass(R_BTN, 0x12FFFFFF, 0x47FFFFFF));
+        else t.setBackground(glass(R_BTN, 0x17FFFFFF, 0x38FFFFFF));
     }
+
+    /** A quiet chip that may stand on the art: the same white 9% over #090D1B at 60%, so its label reads on the brightest part. */
+    public static Drawable chipOnArt() { return glass(R_BTN, 0xA22C2F3B, 0x38FFFFFF); }
 
     /** A field on a raised surface: 54dp, 12dp corners, muted placeholder; the edge turns accent 2 while it has focus. */
     public static void fieldGlass(final EditText et, boolean pill) {
@@ -955,7 +969,7 @@ public final class Ui {
     }
 
     /**
-     * A toast: a full pill in the sheet fill with an accent 1 dot, rising 30dp into place 98dp above the bottom over
+     * A toast: a full pill in the sheet fill with an accent 1 dot, rising 24dp into place 98dp above the bottom over
      * 480ms, long enough to read (two seconds, more for a longer message). A screen with something at the bottom (a dock,
      * a progress card) says so with {@link Floor} and the toast stays above it. Inside an activity it is drawn in the
      * app; elsewhere it is the system toast.
@@ -971,7 +985,7 @@ public final class Ui {
         final LinearLayout t = new LinearLayout(a);
         t.setTag("sk-toast");
         t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setPadding(dp(18), dp(12), dp(20), dp(12));
+        t.setPadding(dp(20), dp(13), dp(20), dp(13));
         t.setBackground(new Glass(Glass.TOAST, 999));
         t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         View dot = new View(a);
@@ -996,12 +1010,12 @@ public final class Ui {
         host.addView(t, lp);
         if (Fx.motion()) {
             t.setAlpha(0f);
-            t.setTranslationY(dp(30));
+            t.setTranslationY(dp(RISE_DP));
             t.animate().alpha(1f).translationY(0).setDuration(SLIDE).setInterpolator(floaty()).start();
         }
         t.postDelayed(new Runnable() { public void run() {
             if (!Fx.motion()) { host.removeView(t); return; }
-            t.animate().alpha(0f).translationY(dp(30)).setDuration(SLIDE).setInterpolator(floaty())
+            t.animate().alpha(0f).translationY(dp(RISE_DP)).setDuration(SLIDE).setInterpolator(floaty())
                     .withEndAction(new Runnable() { public void run() { host.removeView(t); } }).start();
         } }, readingTime(s) + SLIDE);
     }

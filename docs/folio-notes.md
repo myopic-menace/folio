@@ -19,7 +19,21 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 2.5: Northlight, the finished Aurora look: blue surfaces (Ui BG/CARD/PANEL, backdrop base #243149/#171F38/#0E1427), sheets as blue glass at 65% (`Ui.GLASS_A`) over a 24dp blur, soft teal accent #8DE3D4 (`Ui.SOFT_TEAL`); the thick aurora keeps #5EE9D4.
 - 3.0: Duskfall 1.1 look (details below).
 - 3.0.1: audit of the whole app for UX, bugs and spacing (details below).
+- 3.1: Duskfall 2.0 look (details below).
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
+
+## 3.1 — Duskfall 2.0 (Ev's standard of Dec 21 2026, replacing 1.1)
+
+Look and motion only. What a later change should know:
+- **Art** (`Art`, `assets/art/`). Fan, only at the top of the library. `fan.webp` is the standard's own `Duskfall.still(1080)`; `fan-wide.webp` is the same drawing on a 960x520 window at scale 1.3 (for windows over 536dp wide), both made in headless Chromium from the standard's HTML and saved as WebP at quality 94. `PtrList.dispatchDraw` draws it under the rows, so it scrolls, stretches and blurs with them; `pageTop()` works out how far the page has moved from the row heights. Whole to 330dp, gone at 520dp (sooner on narrow screens, where the picture is shorter). When the title ends below 110dp the dimming reaches that much further down (`Art.dimmer`).
+- **Frosted glass** (`Frost`, not `Glass`: that is still the soft raised card). A card is cut from one small blurred copy of the art (`Art.small`, 4dp a pixel, box blur, saturation 1.35), by its place on the page, so nothing is blurred live. Only for things over the art: the Continue reading card, the round header buttons, the empty-library message. With Android's Reduce blur effects on (`disable_window_blurs`) it is solid #0E1424. `Frost.bar()` is Outline Glass, used for the two selection bars: Folio has no tab bar.
+- **Continue reading** (`fillHero`): the cover (100x150) stands 50dp out of the card, at least 36dp when the words make the card taller; with little room for words (`tight`) the cover is 84 wide and the title smaller. `artRoom()` is the open space under the title. While selecting, the card is INVISIBLE, not GONE, so the grid doesn't jump.
+- **Searching**: results are a list, and lists don't stand on art, so the art fades out (`showArt`) and the header takes its plain buttons.
+- **Chips** over the art have a dark backing (`Ui.chipOnArt`): without it the label was 2.3 to 1 on the brightest blade.
+- **Reader and PDF bars** keep their 1.1 look through `Ui.readerBar()` (14dp corners). Checked: pictures of the reader screens with the bars up are the same, pixel for pixel, as 3.0.1's. The sheets over them follow 2.0.
+- `Ui.Seg`'s underline is 42dp and slides in 320ms (.3,.7,.2,1). `Ui.danger` is the filled rose button for the last step of deleting. Secondary text 13.5, labels 11.5, progress bars 6dp, side margins 20.
+- Not in the standard, decided here: the selection bars, chips on art, searching, the empty library, landscape and wide windows.
+- Pictures and harness: /mnt/project-files/folio/duskfall-2.0/. Not confirmed on the phone.
 
 ## 3.0.1 — audit (UX, bugs, spacing)
 

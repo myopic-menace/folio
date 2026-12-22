@@ -4,29 +4,33 @@ import android.graphics.*;
 import android.graphics.drawable.Drawable;
 
 /**
- * Duskfall's soft raised surface (the class keeps its old name; the frosted glass of 2.0 is {@link Frost}). Android cannot blur what scrolls behind a card cheaply, so
- * every surface uses the standard's no-blur fill, #0A0E18, and keeps all of its shading:
+ * Folio's surfaces. Duskfall 2.1 has one card everywhere (the frosted card standing on the art is {@link Frost}, which
+ * shares the outline and shadow drawn here):
  *
- *   upper light      -5 -6 16  0   white 9.5%
- *   cast shadow       8 11 19 -3   #000000CF
- *   contact shadow    2  4  6  0   #00000061
- *   inset upper edge  1  1  1  0   #FFFFFF20
- *   inset lower edge -1 -2  3  0   #00000038
+ *   fill      #090D1B at 46% under a 145° sheen, #D6E2FF 14% to #A0AAE6 4%
+ *   outline   1px inside the edge, white 13%
+ *   shadow    -5 -6 16 white 9%,  8 11 19 -3 black 80%,  2 4 6 black 38%
  *
- * then the 145° sheen, white 7% fading to nothing. The outer shadows are drawn past the drawable's bounds, so the
- * screens let their views draw outside themselves ({@link Ui#unclip}).
+ * The fill lets what is behind show, so the shadow is only drawn outside the card's own shape. The shadows are drawn
+ * past the drawable's bounds, so the screens let their views draw outside themselves ({@link Ui#unclip}).
  *
- * CARD   cards, lists, fields: 22dp corners (12 for fields and buttons).
- * FLOAT  bars and docks over pages: the same surface (it is opaque, so page text never shows through).
- * SHEET  bottom sheets: 22dp top corners, the sheet fill rgba(9,13,25,.96) and the same sheen.
- * CIRCLE round raised buttons.
+ * CARD   cards and lists standing on the backdrop or a sheet: the card above, 22dp corners.
+ * FLOAT  bars and cards that books scroll under (search, selecting, Optimize, busy): the same card with the standard's
+ *        solid fill, #0E1424, since Android cannot blur what scrolls behind and covers must not show through.
+ * SHEET  bottom sheets: 22dp top corners, the sheet fill rgba(9,13,25,.96), as in 2.0.
  * DIALOG centred confirmations: the sheet fill with 22dp corners all round.
  * TOAST  toasts and undo bars: the sheet fill as a full pill.
+ * PAGE   the bars, dock and pills over a page being read, and text fields: the soft raised surface of Duskfall 1.1,
+ *        opaque #0A0E18 with its five-part shading. Reading pages are left alone on purpose.
+ * CIRCLE a round PAGE surface.
  */
 public class Glass extends Drawable {
-    public static final int CARD = 0, FLOAT = 1, SHEET = 2, CIRCLE = 3, DIALOG = 4, TOAST = 5;
-    /** The no-blur raised fill and the sheet fill. */
+    public static final int CARD = 0, FLOAT = 1, SHEET = 2, CIRCLE = 3, DIALOG = 4, TOAST = 5, PAGE = 6;
+    /** The 1.1 raised fill and the sheet fill. */
     public static final int RAISED = 0xFF0A0E18, SHEET_FILL = 0xF5090D19;
+    /** The 2.1 card: its see-through fill, its solid fill, the sheen's two ends and the outline. */
+    public static final int FROST = 0x75090D1B, SOLID = 0xFF0E1424, LINE = 0x21FFFFFF;
+    static final int[] SHEEN = {0x24D6E2FF, 0x0AA0AAE6};
     final int mode;
     final float rDp;
     boolean solid, shade = true;
@@ -57,6 +61,44 @@ public class Glass extends Drawable {
     public Glass flat() { shade = false; invalidateSelf(); return this; }
 
     boolean topOnly() { return mode == SHEET; }
+    /** The 2.1 card, see-through or solid. */
+    boolean card() { return mode == CARD || mode == FLOAT; }
+
+    static final Paint SH = new Paint(Paint.ANTI_ALIAS_FLAG), LN = new Paint(Paint.ANTI_ALIAS_FLAG);
+    static final RectF T = new RectF();
+
+    /** The 2.1 shadow around a rounded box, drawn only outside it (the card is see-through). */
+    static void shadow(Canvas c, RectF box, float rad, Path shape) {
+        masks();
+        int save = c.save();
+        c.clipOutPath(shape);
+        cast(c, box, rad, -5, -6, 0, 0x17FFFFFF, mLight);
+        cast(c, box, rad, 8, 11, -3, 0xCC000000, mCast);
+        cast(c, box, rad, 2, 4, 0, 0x61000000, mContact);
+        SH.setMaskFilter(null);
+        c.restoreToCount(save);
+    }
+
+    static void cast(Canvas c, RectF box, float rad, float dx, float dy, float spread, int color, BlurMaskFilter m) {
+        SH.setColor(color);
+        SH.setMaskFilter(m);
+        T.set(box);
+        T.offset(Ui.dp(dx), Ui.dp(dy));
+        T.inset(-Ui.dp(spread), -Ui.dp(spread));
+        float r = Math.max(0, rad + Ui.dp(spread));
+        c.drawRoundRect(T, r, r, SH);
+    }
+
+    /** The 2.1 outline: one pixel just inside the edge. */
+    static void outline(Canvas c, RectF box, float rad, int color) {
+        float px = Math.max(1, Ui.dp(1));
+        LN.setStyle(Paint.Style.STROKE);
+        LN.setStrokeWidth(px);
+        LN.setColor(color);
+        T.set(box);
+        T.inset(px / 2, px / 2);
+        c.drawRoundRect(T, Math.max(0, rad - px / 2), Math.max(0, rad - px / 2), LN);
+    }
 
     float radius(float w, float h) {
         if (mode == CIRCLE || mode == TOAST) return Math.min(w, h) / 2f;
@@ -97,7 +139,8 @@ public class Glass extends Drawable {
         // 145°: towards the bottom right; the gradient line runs through the centre, white 7% to nothing
         double a = Math.toRadians(145 - 90);
         float dx = (float) Math.cos(a), dy = (float) Math.sin(a), len = Math.abs(w * dx) + Math.abs(h * dy), cx = box.centerX(), cy = box.centerY();
-        sheen = new LinearGradient(cx - dx * len / 2, cy - dy * len / 2, cx + dx * len / 2, cy + dy * len / 2, 0x12FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP);
+        sheen = card() ? new LinearGradient(cx - dx * len / 2, cy - dy * len / 2, cx + dx * len / 2, cy + dy * len / 2, SHEEN, null, Shader.TileMode.CLAMP)
+                : new LinearGradient(cx - dx * len / 2, cy - dy * len / 2, cx + dx * len / 2, cy + dy * len / 2, 0x12FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP);
     }
 
     // CSS blur B is a Gaussian of sigma B/2; Android's mask filter radius r gives sigma 0.57735r + 0.5
@@ -130,6 +173,18 @@ public class Glass extends Drawable {
     @Override public void draw(Canvas c) {
         if (box.isEmpty()) return;
         masks();
+        if (card()) {
+            if (shade) shadow(c, box, rad, path);
+            fill.setShader(null);
+            fill.setColor(mode == FLOAT ? SOLID : FROST);
+            c.drawPath(path, fill);
+            fill.setColor(0xFFFFFFFF);
+            fill.setShader(sheen);
+            c.drawPath(path, fill);
+            fill.setShader(null);
+            outline(c, box, rad, edge != 0 ? edge : LINE);
+            return;
+        }
         if (shade) {
             outer(c, -5, -6, 0, 0x18FFFFFF, mLight);
             if (!topOnly()) {

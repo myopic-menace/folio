@@ -607,7 +607,7 @@ public class Sheet {
         return t;
     }
 
-    /** A section heading inside a sheet: an 11.5sp tracked label in muted capitals. */
+    /** A section heading inside a sheet: the card title (12.5, capitals, mint). */
     public static TextView label(Activity a, String s) {
         TextView t = Ui.kicker(a, s, true);
         t.setPadding(Ui.dp(22), Ui.dp(20), Ui.dp(22), Ui.dp(6));
@@ -621,7 +621,7 @@ public class Sheet {
         LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setBackground(Ui.glassCard(14));
-        r.setPadding(Ui.dp(18), Ui.dp(7), Ui.dp(18), Ui.dp(7));
+        r.setPadding(Ui.dp(20), Ui.dp(7), Ui.dp(20), Ui.dp(7));
         ImageView sun = new ImageView(a);
         sun.setImageDrawable(new Ic(Ic.SUN, 0xFFE9D29C));
         r.addView(sun, new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));

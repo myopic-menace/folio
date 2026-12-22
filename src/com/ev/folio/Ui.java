@@ -11,13 +11,14 @@ import android.view.*;
 import android.widget.*;
 
 /**
- * Shared look: Duskfall 2.0 (Ev's standard of Dec 21 2026, replacing 1.1). One dark palette: a still vertical
- * fade behind everything, soft raised surfaces (#0A0E18 with the five-layer shadow and a 145° sheen, see {@link Glass}),
- * Jost for everything, uppercase headings tracked 0.16em, sentence case elsewhere, and one sweep of colour (#BAF8F0 →
- * #B4C0FF at 55% → #E4C0F4) kept for the main action, key numbers, the active marker and progress. Motion is Glide:
- * cubic-bezier(.45,.05,.25,1), content rises 24dp over 900ms, 65ms between blocks, 480ms for travel, a press swells to
- * 1.045 over 160ms and settles; no ripples, flashes, bounce or anything that moves at rest. The library also has the
- * art at its top ({@link Art}) and frosted glass over it ({@link Frost}); the reading pages keep their 1.1 look.
+ * Shared look: Duskfall 2.1 (Ev's picks of Dec 22 2026 on top of the 2.0 standard). One dark palette: a still vertical
+ * fade behind everything and one card everywhere (see-through #090D1B with a 145° sheen, a faint white outline and the
+ * raised shadow, see {@link Glass}; over the art it has the blurred art under it, see {@link Frost}). Jost for
+ * everything; titles in capitals tracked 0.16em, card titles small and mint; numbers light and white. The one sweep of
+ * colour (#BAF8F0 → #B4C0FF at 55% → #E4C0F4) is kept for progress, the active marker and the main button, and
+ * buttons are pills. Lists are rows in one card with thin lines. Motion is Glide: cubic-bezier(.45,.05,.25,1), content
+ * rises 24dp over 900ms, 65ms between blocks, 480ms for travel, a press swells to 1.045 over 160ms and settles; no
+ * ripples, flashes, bounce or anything that moves at rest. The reading pages keep their 1.1 look.
  */
 public final class Ui {
     /** Duskfall has a single palette (no theme picker); the names are kept for older call sites. */
@@ -54,8 +55,8 @@ public final class Ui {
     public static final int STROKE = 0x29FFFFFF;
     public static final int PANEL = Glass.RAISED, BAR = Glass.RAISED;
     public static final int DANGER = LOW;
-    /** Corners: cards, bars and sheet tops 22, buttons, fields, chips and tiles 12, checkboxes 7. The bars over a page being read keep 14. */
-    public static final float R_CARD = 22, R_READER = 14, R_SHEET = 22, R_BTN = 12, R_CHECK = 7;
+    /** Corners: cards, bars and sheet tops 22, buttons full pills, fields, chips and tiles 12, checkboxes 7. The bars over a page being read keep 14. */
+    public static final float R_CARD = 22, R_READER = 14, R_SHEET = 22, R_BTN = 12, R_PILL = 999, R_CHECK = 7;
 
     /** Jost, bundled (300 numbers, 400 titles and body, 500-600 labels and actions); init() loads it. */
     public static Typeface REG = Typeface.create("sans-serif", Typeface.NORMAL);
@@ -137,7 +138,12 @@ public final class Ui {
     /** Tabular figures, for numbers that change. */
     public static <T extends TextView> T tabular(T t) { t.setFontFeatureSettings("tnum"); return t; }
 
-    /** A card or sheet heading: Jost 400, uppercase, tracked 0.16em (14.5 for cards; a bit larger for a sheet's title). */
+    /** A card's or a section's title: Jost 500 at 12.5, capitals tracked 0.16em, mint. */
+    public static TextView cardTitle(Context c, CharSequence s) {
+        return capsText(c, s, 12.5f, MINT_SOFT, MED);
+    }
+
+    /** A sheet's or a dialog's heading: Jost 400, uppercase, tracked 0.16em, white. */
     public static TextView h2(Context c, CharSequence s, float sp) {
         return capsText(c, s, sp, TEXT, REG);
     }
@@ -165,7 +171,7 @@ public final class Ui {
         }
     }
 
-    /** The one main action on a screen: 54dp, 12dp corners, the accent gradient, ink label in tracked capitals. */
+    /** The one main action on a screen: 54dp, a pill, the accent gradient, ink label in tracked capitals. */
     public static TextView primary(Context c, String s) {
         TextView t = capsText(c, s, 15, INK, SEMI);
         t.setPadding(dp(22), 0, dp(22), 0);
@@ -281,13 +287,13 @@ public final class Ui {
         return (int) Math.ceil(t.getPaint().measureText(t.getText().toString())) + t.getPaddingLeft() + t.getPaddingRight() + dp(2);
     }
 
-    /** A secondary button: 54dp, 12dp corners, white 8% with a 40% white edge; colour for the label (rose for a destructive one). */
+    /** A secondary button: 54dp, a pill, white 8% with a 40% white edge; colour for the label (rose for a destructive one). */
     public static TextView outline(Context c, String s, int color) {
         TextView t = capsText(c, s, 15, color, SEMI);
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(54));
         t.setPadding(dp(22), 0, dp(22), 0);
-        t.setBackground(glass(R_BTN, 0x14FFFFFF, color == TEXT ? 0x66FFFFFF : alpha(color, 0x99)));
+        t.setBackground(glass(R_PILL, 0x14FFFFFF, color == TEXT ? 0x66FFFFFF : alpha(color, 0x99)));
         t.setClickable(true);
         t.setFocusable(true);
         pressable(t);
@@ -300,7 +306,7 @@ public final class Ui {
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(54));
         t.setPadding(dp(22), 0, dp(22), 0);
-        t.setBackground(glass(R_BTN, LOW, 0));
+        t.setBackground(glass(R_PILL, LOW, 0));
         t.setClickable(true);
         t.setFocusable(true);
         pressable(t);
@@ -310,8 +316,8 @@ public final class Ui {
     /** Text standing on the art: a soft dark shade around the letters. */
     public static <T extends TextView> T onArt(T t) { t.setShadowLayer(dp(8), 0, dp(1), 0xD9000103); return t; }
 
-    /** The main action's fill: the accent gradient on 12dp corners. */
-    public static Drawable auroraPill() { return new AuroraFill(R_BTN, false); }
+    /** The main action's fill: the accent gradient as a pill. */
+    public static Drawable auroraPill() { return new AuroraFill(R_PILL, false); }
 
     /** An accent-gradient fill, left to right across the shape: the main action, a chosen chip, progress. Never animated. */
     public static class AuroraFill extends Drawable {
@@ -348,12 +354,12 @@ public final class Ui {
     /** Kept for older call sites: the main action's fill. */
     public static Drawable underline() { return auroraPill(); }
 
-    /** A raised card; 22dp corners whatever older call sites ask for (12 for small things). */
+    /** The card; 22dp corners whatever older call sites ask for (12 for small things). */
     public static Drawable glassCard(float radiusDp) { return new Glass(Glass.CARD, radiusDp <= R_BTN ? R_BTN : R_CARD); }
 
     public static Drawable card() { return glassCard(R_CARD); }
 
-    /** A list on a raised card: rows of at least 58dp with 10% white hairlines between them, 26dp side padding. */
+    /** A list: rows in one card with 10% white hairlines between them, 20dp at the sides and 4dp above and below. */
     public static LinearLayout glassList(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -367,19 +373,24 @@ public final class Ui {
         return l;
     }
 
-    /** A small label: 11.5sp Jost 600, uppercase, tracked 0.16em; soft accent for a label that names a thing, muted for a section. */
+    /** Kept name for a card's or section's title (it used to be muted for sections). */
     public static TextView kicker(Context c, String s, boolean quiet) {
-        return capsText(c, s, 11.5f, quiet ? TEXT2 : MINT_SOFT, SEMI);
+        return cardTitle(c, s);
     }
 
-    /** A section heading row: a card heading (14.5, capitals) on the left, a quiet note or link on the right. */
+    /** The line above a screen's title, on the art: 11.5sp Jost 600, capitals tracked 0.16em. */
+    public static TextView overline(Context c, String s) {
+        return capsText(c, s, 11.5f, TEXT_ART, SEMI);
+    }
+
+    /** A section heading row: its title on the left, a quiet note or link on the right. */
     public static LinearLayout section(Context c, String label, CharSequence right) {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
         LinearLayout row = new LinearLayout(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(32));
-        TextView l = h2(c, label, 14.5f);
+        TextView l = cardTitle(c, label);
         l.setSingleLine(true);
         l.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(l, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -620,9 +631,12 @@ public final class Ui {
     public static final int[] COVER_TONES = {0xFF635C71, 0xFF5F5951, 0xFF4F5E57, 0xFF6E5452};
 
     /** The bars and the dock over a page being read. Reading pages stay as they were in Duskfall 1.1: raised, opaque, 14dp corners. */
-    public static Drawable readerBar() { return new Glass(Glass.FLOAT, R_READER); }
+    public static Drawable readerBar() { return new Glass(Glass.PAGE, R_READER); }
 
-    /** The raised surface for floating things (the Optimize card, the busy pill). Opaque, so pages never show through. */
+    /** A small floating pill over a page being read (page number, search hit): as in 1.1 too. */
+    public static Drawable pagePill() { return new Glass(Glass.PAGE, R_BTN); }
+
+    /** The card for things books scroll under (the selection bars, the Optimize card, the busy pill): solid, so covers never show through. */
     public static Drawable floating(float radiusDp) { return new Glass(Glass.FLOAT, radiusDp >= 999 ? R_BTN : Math.min(radiusDp, R_CARD)); }
 
     static int blend(int a, int b, float t) {
@@ -757,7 +771,7 @@ public final class Ui {
     public static GradientDrawable glass(float radiusDp, int fill, int stroke) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(fill);
-        g.setCornerRadius(dp(radiusDp));
+        g.setCornerRadius(dp(Math.min(radiusDp, 500)));
         if (stroke != 0) g.setStroke(Math.max(1, dp(1)), stroke);
         return g;
     }
@@ -858,6 +872,17 @@ public final class Ui {
     static final int[] CHIP = {0xFFBAF8F0, 0xFFE4C0F4};
     static final float[] CHIP_STOPS = {0f, 1f};
 
+    /** A small button inside a card (Undo, Stop, Unlink): a pill with the chip's quiet fill and a light edge. */
+    public static TextView small(Context c, String s) {
+        TextView t = pill(c, s, false);
+        t.setBackground(smallFill(TEXT));
+        return t;
+    }
+
+    public static Drawable smallFill(int color) {
+        return color == TEXT ? glass(R_PILL, 0x14FFFFFF, 0x66FFFFFF) : glass(R_PILL, alpha(color, 0x1F), alpha(color, 0x99));
+    }
+
     public static void stylePill(TextView t, boolean on) {
         t.setTextColor(on ? INK : TEXT);
         t.setTypeface(on ? SEMI : REG);
@@ -871,7 +896,7 @@ public final class Ui {
 
     /** A field on a raised surface: 54dp, 12dp corners, muted placeholder; the edge turns accent 2 while it has focus. */
     public static void fieldGlass(final EditText et, boolean pill) {
-        final Glass g = new Glass(Glass.CARD, R_BTN);
+        final Glass g = new Glass(Glass.PAGE, R_BTN);
         et.setBackground(g);
         et.setMinHeight(dp(54));
         et.setPadding(dp(18), dp(14), dp(18), dp(14));

@@ -1968,7 +1968,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (hitPill == null) {
             hitPill = new LinearLayout(this);
             hitPill.setGravity(Gravity.CENTER_VERTICAL);
-            hitPill.setBackground(Ui.floating(999));
+            hitPill.setBackground(Ui.pagePill());
             hitPill.setElevation(Ui.dp(10));
             hitPill.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(2));
             hitPill.setClickable(true);     // a tap between its buttons doesn't turn the page behind it
@@ -2073,7 +2073,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         // Duskfall overlays have no X: a quiet Close (Back closes it too)
         TextView x = Ui.quiet(this, "Close");
         x.setTextColor(Ui.TEXT);
-        x.setBackground(Ui.glass(Ui.R_BTN, 0x66000000, 0));
+        x.setBackground(Ui.glass(Ui.R_PILL, 0x66000000, 0));
         x.setContentDescription("Close picture");
         x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { closeImage(); } });
         FrameLayout.LayoutParams xl = new FrameLayout.LayoutParams(-2, Ui.dp(48), Gravity.TOP | Gravity.END);

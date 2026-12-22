@@ -974,7 +974,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         countText = null;
         int n = shownCount();
         if (n > 0) {
-            TextView kick = Ui.kicker(this, n + (n == 1 ? " book" : " books"), false);
+            TextView kick = Ui.overline(this, n + (n == 1 ? " book" : " books"));
+            if (searching) kick.setTextColor(Ui.TEXT2);
             kick.setSingleLine(true);
             if (!searching) { kick.setTextColor(Ui.TEXT_ART); Ui.onArt(kick); }
             tcol.addView(kick);
@@ -1141,12 +1142,12 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         };
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setMinimumHeight(Ui.dp(118));
-        card.setPadding(coverW + Ui.dp(34), Ui.dp(18), Ui.dp(16), Ui.dp(18));
+        card.setPadding(coverW + Ui.dp(32), Ui.dp(20), Ui.dp(20), Ui.dp(20));
         card.setBackground(Frost.glass(card, list, art, false));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView lab = Ui.orShort(Ui.kicker(this, "Continue reading", false), "Continue");
-        lab.setTextColor(Ui.TEXT_FROST);
+        // the title is a little wider at 12.5: it may shrink a touch to stay whole before it falls back to the short word
+        TextView lab = Ui.orShort(Ui.oneLine(Ui.kicker(this, "Continue reading", false), 0.88f), "Continue");
         col.addView(lab, new LinearLayout.LayoutParams(-1, -2));
         TextView tt = Ui.text(this, b.title, tight ? 17 : 21, Ui.TEXT, Ui.REG);
         tt.setMaxLines(tight ? 3 : 2);
@@ -1165,7 +1166,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         Ui.Ring ring = new Ui.Ring(this).thin().set(pct / 100f, String.valueOf(pct), "");
         ring.setContentDescription(pct + "% read");
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(Ui.dp(62), Ui.dp(62));
-        gl.leftMargin = Ui.dp(8);
+        gl.leftMargin = Ui.dp(4);
         card.addView(ring, gl);
         FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(-1, -2);
         cl.topMargin = Ui.dp(52);
@@ -1603,7 +1604,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     void buildSelectionBars() {
         selTop = new LinearLayout(this);
         selTop.setGravity(Gravity.CENTER_VERTICAL);
-        selTop.setBackground(Frost.bar());
+        selTop.setBackground(Ui.floating(Ui.R_CARD));
         selTop.setElevation(Ui.dp(14));
         selTop.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), Ui.dp(4));
         View x = Ui.barButton(this, Ic.CLOSE, Ui.TEXT);
@@ -1637,7 +1638,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
 
         selBottom = new Ui.Even(this, 11.5f, 0.65f);
         selBottom.setGravity(Gravity.CENTER_VERTICAL);
-        selBottom.setBackground(Frost.bar());
+        selBottom.setBackground(Ui.floating(Ui.R_CARD));
         selBottom.setElevation(Ui.dp(14));
         selBottom.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
         root.addView(selBottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -2869,7 +2870,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             card.setOrientation(LinearLayout.VERTICAL);
             card.setBackground(Ui.floating(Ui.R_CARD));
             card.setElevation(Ui.dp(12));
-            card.setPadding(Ui.dp(18), Ui.dp(12), Ui.dp(12), Ui.dp(10));
+            card.setPadding(Ui.dp(20), Ui.dp(14), Ui.dp(14), Ui.dp(12));
             card.setClickable(true);            // taps on the card don't reach the books under it
             LinearLayout top = new LinearLayout(LibraryActivity.this);
             top.setGravity(Gravity.CENTER_VERTICAL);
@@ -2888,7 +2889,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             step.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(step);
             top.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-            stopBtn = Ui.pill(LibraryActivity.this, "Stop", false);
+            stopBtn = Ui.small(LibraryActivity.this, "Stop");
             stopBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 if (stop) return;
                 stop = true;                    // the optimizer stops at its next step and leaves that book as it was
@@ -3053,7 +3054,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             boolean canUndo = (changed == null || justChanged) && BookEdit.canUndo(this, b);
             if (canUndo) {
                 undoable.add(b);
-                TextView u = Ui.pill(this, "Undo", false);
+                TextView u = Ui.small(this, "Undo");
                 Ic ui = new Ic(Ic.UNDO, Ui.TEXT);
                 ui.setBounds(0, 0, Ui.dp(16), Ui.dp(16));
                 u.setCompoundDrawables(ui, null, null, null);
@@ -3075,7 +3076,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         llp.setMargins(Ui.dp(20), 0, Ui.dp(20), Ui.dp(8));
         c.addView(list, llp);
         if (undoable.size() > 1 && changed != null) {
-            TextView ua = Ui.leading(Ui.pill(this, "Undo all " + undoable.size(), false), Ic.UNDO, Ui.TEXT, 18, 8);
+            TextView ua = Ui.leading(Ui.small(this, "Undo all " + undoable.size()), Ic.UNDO, Ui.TEXT, 18, 8);
             ua.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { Sheet.dismissCurrent(); undoAll(undoable); }
             });
@@ -3378,7 +3379,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         final TextView unlink = Ui.text(this, "Unlink", 13, Ui.TEXT, Ui.SEMI);
         unlink.setGravity(Gravity.CENTER);
         unlink.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-        unlink.setBackground(Ui.glass(Ui.R_BTN, 0x14FFFFFF, 0x66FFFFFF));
+        unlink.setBackground(Ui.smallFill(Ui.TEXT));
         Ui.pressable(unlink);
         final boolean[] armed = {false};
         unlink.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
@@ -3386,7 +3387,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 armed[0] = true;
                 unlink.setText("Tap to unlink");
                 unlink.setTextColor(Ui.LOW);
-                unlink.setBackground(Ui.glass(Ui.R_BTN, Ui.alpha(Ui.LOW, 0x1F), Ui.alpha(Ui.LOW, 0x99)));
+                unlink.setBackground(Ui.smallFill(Ui.LOW));
                 return;
             }
             unlinkFolder(f);

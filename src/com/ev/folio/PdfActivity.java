@@ -47,7 +47,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         root.addView(pdf, new FrameLayout.LayoutParams(-1, -1));
 
         pill = Ui.text(this, "", 13, Ui.TEXT, Ui.MED);
-        pill.setBackground(Ui.floating(999));
+        pill.setBackground(Ui.pagePill());
         pill.setPadding(Ui.dp(14), Ui.dp(7), Ui.dp(14), Ui.dp(7));
         pill.setAlpha(0);
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);

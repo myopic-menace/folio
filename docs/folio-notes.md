@@ -20,7 +20,20 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 3.0: Duskfall 1.1 look (details below).
 - 3.0.1: audit of the whole app for UX, bugs and spacing (details below).
 - 3.1: Duskfall 2.0 look (details below).
+- 3.2: Duskfall 2.1 look (details below).
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
+
+## 3.2 — Duskfall 2.1 (Ev's picks from the One look lab, Dec 22 2026, on top of 2.0)
+
+Look only. The picks: frosted glass, some see-through, faint outline, raised, 22 corners, roomy, mint titles in wide capitals, light white numbers, colour on bars, titles and the main button, pill buttons, lists with thin lines, one kind of card everywhere.
+- **One card** (`Glass`). `CARD` is the 2.1 card: #090D1B at 46% under the 145° sheen, a 1dp white 13% outline, and the three-part raised shadow, which is clipped to outside the card (`Glass.shadow`, `clipOutPath`) because the fill is see-through. `Frost` is the same card with its piece of blurred art under it, and shares `Glass.shadow` and `Glass.outline`; its round buttons have no shadow.
+- **`FLOAT`** is that card with the standard's solid fill (#0E1424), for things books scroll under: the two selection bars (were Outline Glass, `Frost.bar()` is gone), the search box, the Optimize card, the busy pill.
+- **`PAGE`** is the old soft raised surface (opaque #0A0E18, five-part shading), kept for the bars, dock and pills over reading pages (`Ui.readerBar`, `Ui.pagePill`) and for text fields (`Ui.fieldGlass`). Checked: the reader and PDF pictures with only bars up are the same, pixel for pixel, as 3.1's.
+- **Sheets, dialogs, toasts** keep 2.0's nearly solid fill; the cards inside them are the 2.1 card.
+- **Titles**: `Ui.cardTitle` (Jost 500, 12.5, capitals, mint) for card and section titles; `Ui.kicker` and `Ui.section` use it. `Ui.overline` is the line above the screen title. Sheet and dialog headings stay white (`Ui.h2`).
+- **Buttons**: `Ui.R_PILL`; `primary`, `outline`, `danger` and the small in-card buttons (`Ui.small`, `Ui.smallFill`: Undo, Stop, Unlink) are pills. Chips, fields and the search box keep 12dp corners: the picks did not name them.
+- The Continue reading title is wider at 12.5, so the card gives the words a little more room and the title may shrink to 88% before it falls back to "Continue".
+- Pictures and harness: /mnt/project-files/folio/duskfall-2.1/ (harness is duskfall-2.0's). Not confirmed on the phone.
 
 ## 3.1 — Duskfall 2.0 (Ev's standard of Dec 21 2026, replacing 1.1)
 

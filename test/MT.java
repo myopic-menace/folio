@@ -42,6 +42,21 @@ public class MT { static int bad = 0;
     entries = Arrays.asList(c("b.epub", "epub", 2, 0), c("a.epub", "epub", 1, 0));
     r = BookMatch.assign(books, entries);
     ok(r[0] == 1 && r[1] == 0, "exact matches pair up");
+
+    // 3.2.2: a restore keeps what was waiting for its files, unless the backup has that book
+    List<BookMatch.Cand> had = Arrays.asList(c("a.epub", "epub", 1, 1), c("b.pdf", "pdf", 2, 2));
+    ok(BookMatch.unmatched(had, Arrays.asList(c("a.epub", "epub", 1, 0), c("z.pdf", "pdf", 9, 9))).equals(Arrays.asList(1)), "only the waiting book the backup lacks stays");
+    ok(BookMatch.unmatched(had, new ArrayList<BookMatch.Cand>()).size() == 2, "an empty backup loses nothing");
+
+    // 3.2.2: a renamed file keeps its place
+    BookMatch.Stamp x = new BookMatch.Stamp("F", "pdf", 500, 1000), y = new BookMatch.Stamp("F", "pdf", 501, 1000);
+    ok(BookMatch.renamed(Arrays.asList(y, x), Arrays.asList(x))[0] == 1, "a renamed file is found by size and time");
+    ok(BookMatch.renamed(Arrays.asList(x, x), Arrays.asList(x))[0] == -1, "two it could have been: no guess");
+    r = BookMatch.renamed(Arrays.asList(x), Arrays.asList(x, x));
+    ok(r[0] == -1 && r[1] == -1, "two it could be now: no guess");
+    ok(BookMatch.renamed(Arrays.asList(x), Arrays.asList(new BookMatch.Stamp("G", "pdf", 500, 1000)))[0] == -1, "another folder: no guess");
+    BookMatch.Stamp no = new BookMatch.Stamp("F", "pdf", 500, 0);
+    ok(BookMatch.renamed(Arrays.asList(no), Arrays.asList(no))[0] == -1, "no time given: no guess");
     if (bad > 0) { System.out.println(bad + " failed"); System.exit(1); }
     System.out.println("all passed");
   }

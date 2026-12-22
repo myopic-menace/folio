@@ -78,14 +78,14 @@ public final class Epub implements Closeable {
             String n = local(p.getName());
             switch (n) {
                 case "title":
-                    if (title.isEmpty()) title = clean(p.nextText());
+                    if (title.isEmpty()) title = clean(collectText(p));
                     break;
                 case "creator":
-                    if (author.isEmpty()) author = clean(p.nextText());
+                    if (author.isEmpty()) author = clean(collectText(p));
                     break;
                 case "subject":
                 case "type": {
-                    String v = clean(p.nextText());
+                    String v = clean(collectText(p));
                     if (!v.isEmpty() && subjects.size() < 40) subjects.add(v);
                     break;
                 }
@@ -96,11 +96,11 @@ public final class Epub implements Closeable {
                     else if ("calibre:series_index".equals(name)) seriesIndex = OpfMeta.num(attr(p, "content"));
                     else if ("belongs-to-collection".equals(prop)) {
                         String id = attr(p, "id");
-                        String v = clean(p.nextText());
+                        String v = clean(collectText(p));
                         if (!v.isEmpty() && epub3Series == null) { epub3Series = v; epub3SeriesId = id; }
                     } else if ("group-position".equals(prop)) {
                         String ref = attr(p, "refines");
-                        String v = clean(p.nextText());
+                        String v = clean(collectText(p));
                         if (ref != null) positions.put(ref.replace("#", ""), OpfMeta.num(v));
                     }
                     break;
@@ -191,7 +191,7 @@ public final class Epub implements Closeable {
                 if (n.equals("navMap")) inNavMap = true;
                 else if (!inNavMap) continue;
                 else if (n.equals("navPoint")) { depth++; label = null; }
-                else if (n.equals("text") && label == null) label = clean(p.nextText());
+                else if (n.equals("text") && label == null) label = clean(collectText(p));
                 else if (n.equals("content")) {
                     String src = attr(p, "src");
                     if (src != null) add(dir, src, label == null ? "Untitled" : label, depth - 1);

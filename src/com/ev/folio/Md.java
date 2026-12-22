@@ -269,8 +269,11 @@ public final class Md {
 
     // ---------- inline ----------
     static final Pattern CODE = Pattern.compile("(`+)(.+?)\\1");
-    static final Pattern IMG = Pattern.compile("!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+&quot;[^&]*&quot;)?\\)");
-    static final Pattern LINK = Pattern.compile("\\[([^\\]]+)\\]\\(([^)\\s]+)(?:\\s+&quot;[^&]*&quot;)?\\)");
+    /** An address, which may hold brackets of its own: .../Mercury_(planet) */
+    static final String URL = "[^()\\s]*(?:\\([^()\\s]*\\)[^()\\s]*)+|[^)\\s]+";
+    static final Pattern BR = Pattern.compile("(?<!\\\\)&lt;br\\s*/?&gt;", Pattern.CASE_INSENSITIVE);
+    static final Pattern IMG = Pattern.compile("!\\[([^\\]]*)\\]\\((" + URL + ")(?:\\s+&quot;[^&]*&quot;)?\\)");
+    static final Pattern LINK = Pattern.compile("\\[([^\\]]+)\\]\\((" + URL + ")(?:\\s+&quot;[^&]*&quot;)?\\)");
     static final Pattern WIKI = Pattern.compile("(!?)\\[\\[([^\\]|#]*)(#[^\\]|]*)?(?:\\|([^\\]]*))?\\]\\]");
     static final Pattern AUTO = Pattern.compile("&lt;(https?://[^&\\s]+)&gt;|(?<![\"'=(/])\\b(https?://[^\\s<]+[^\\s<.,;:!?)\\]'\"])");
     static final Pattern BOLD = Pattern.compile("(\\*\\*|__)(?=\\S)(.+?)(?<=\\S)\\1");
@@ -289,6 +292,7 @@ public final class Md {
         em.appendTail(sb);
         s = esc(sb.toString());
         s = protect(s, CODE, keep, new Fn() { public String f(Matcher m) { return "<code>" + m.group(2).trim() + "</code>"; } });
+        s = protect(s, BR, keep, new Fn() { public String f(Matcher m) { return "<br>"; } });
         s = protect(s, IMG, keep, new Fn() { public String f(Matcher m) {
             return "<img src=\"" + m.group(2) + "\" alt=\"" + m.group(1) + "\">"; } });
         s = protect(s, WIKI, keep, new Fn() { public String f(Matcher m) {

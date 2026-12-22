@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.*;
 import android.webkit.*;
@@ -77,6 +78,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     int section = 0;
     float secFrac = 0, secEnd = 0;
     int page, pages;
+    /** When the chapter now loading was asked for; 0 once it shows. */
+    long turningAt;
     volatile String paramsJson = "{}";
     String cssTemplate, js;
 
@@ -102,6 +105,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     // jump targets consumed by the next openSection
     JSONObject pendingFind;
     int pendingOffset = -1;
+    String pendingHl;
     // clock / battery in the footer
     android.content.BroadcastReceiver tick;
     Object imageBack;
@@ -264,8 +268,6 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         for (Section s : sections) { if (s.title == null) s.title = last; else last = s.title; }
     }
 
-    static final Pattern TXT_HEAD = Pattern.compile("^\\s*((chapter|book|part|letter|section)\\s+([0-9]+|[ivxlcdm]+|[a-z]+)\\b.{0,60}|[ivxlcdm]{1,7}\\.?|prologue|epilogue|preface|introduction)\\s*$", Pattern.CASE_INSENSITIVE);
-
     void splitText(String text) {
         text = text.replace("\r\n", "\n").replace('\r', '\n');
         String[] paras = text.split("\n\\s*\n");
@@ -274,12 +276,16 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         for (String l : text.split("\n", 400)) { if (!l.trim().isEmpty()) { lines++; len += l.length(); } }
         boolean hardWrapped = lines > 20 && len / Math.max(1, lines) > 45 && len / Math.max(1, lines) < 82;
         StringBuilder cur = new StringBuilder();
-        int idCount = 0;
+        int idCount = 0, cutCount = 0, was = 0;       // was: how long the part would be with the headings of 3.2.1
         for (String p : paras) {
             String t = p.trim();
             if (t.isEmpty()) continue;
-            if (TXT_HEAD.matcher(t).matches() && t.length() < 80) {
-                if (cur.length() > 60000) flushText(cur);
+            boolean cut = t.length() < 80 && TextHead.CUT.matcher(t).matches();
+            if (cut) {
+                if (was > 60000) { flushText(cur); was = 0; }
+                was += Md.esc(t).length() + 17 + String.valueOf(cutCount++).length();
+            }
+            if (cut && TextHead.HEAD.matcher(t).matches()) {
                 String id = "c" + (idCount++);
                 cur.append("<h2 id=\"").append(id).append("\">").append(Md.esc(t)).append("</h2>\n");
                 Epub.Toc tc = new Epub.Toc();
@@ -291,7 +297,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             String body = Md.esc(t);
             body = hardWrapped ? body.replaceAll("\\s*\n\\s*", " ") : body.replace("\n", "<br>");
             cur.append("<p>").append(body).append("</p>\n");
-            if (cur.length() > 120000) flushText(cur);
+            if (cut) continue;
+            was += body.length() + 8;
+            if (was > 120000) { flushText(cur); was = 0; }
         }
         if (cur.length() > 0 || sections.isEmpty()) flushText(cur);
     }
@@ -355,6 +363,13 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             if (path.startsWith("__z/")) return offZip == null ? resp("text/plain", new byte[0], 404) : resp(mime(path), Ooxml.bytes(offZip, path.substring(4)));
             if (epub == null) return resp("text/plain", new byte[0], 404);
             String m = mime(path);
+            if (mainFrame && m.startsWith("image/") && !m.equals("image/svg+xml")) {
+                // a picture that is a page of its own
+                Section s = new Section();
+                s.cls = "";
+                s.html = "<p><img alt=\"\" src=\"" + BASE + Uri.encode(path, "/") + "\"></p>";
+                return resp("text/html", docHtml(s).getBytes(StandardCharsets.UTF_8));
+            }
             if (mainFrame || (m.equals("text/html") && epub.spineIndexOf(path) >= 0))
                 return resp("text/html", chapterHtml(path).getBytes(StandardCharsets.UTF_8));
             try (InputStream in = epub.entry(path)) { return resp(m, Store.readAll(in)); }
@@ -813,11 +828,12 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void openSection(int idx, float frac, String anchor) {
         if (idx < 0 || idx >= sections.size()) return;
         if (idx == section && web.getUrl() != null && anchor != null) {
-            web.evaluateJavascript("F.goAnchor(" + JSONObject.quote(anchor) + ")", null);
+            web.evaluateJavascript("F.goAnchor(" + JSONObject.quote(anchor) + ")||F.goFrac(0)", null);
             return;
         }
         section = idx;
-        secFrac = frac;
+        turningAt = SystemClock.uptimeMillis();
+        secFrac = frac; secEnd = 0;
         page = 0; pages = 0;
         try {
             JSONObject o = new JSONObject();
@@ -836,7 +852,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             o.put("zoom", (double) st.prefs.getFloat("zoom_" + book.id, 1f));
             if (pendingFind != null) o.put("find", pendingFind);
             if (pendingOffset >= 0) o.put("offset", pendingOffset);
-            pendingFind = null; pendingOffset = -1;
+            if (pendingHl != null) o.put("goHl", pendingHl);
+            pendingFind = null; pendingOffset = -1; pendingHl = null;
             paramsJson = o.toString();
         } catch (Exception ignored) {}
         web.animate().cancel();
@@ -845,12 +862,16 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         updateFooter();
     }
 
+    /** A chapter is on its way: a second tap must not skip it, and the old page no longer says where you are. */
+    boolean turning() { return turningAt > 0 && SystemClock.uptimeMillis() - turningAt < 4000; }
+
     void next() {
+        if (turning()) return;
         if (section < sections.size() - 1) openSection(section + 1, 0, null);
         else if (!book.finished && globalProgress() >= 0.995f) { book.finished = true; book.progress = 1f; st.save(); Ui.toast(this, "Finished — nice."); }
     }
 
-    void prev() { if (section > 0) openSection(section - 1, 1f, null); }
+    void prev() { if (!turning() && section > 0) openSection(section - 1, 1f, null); }
 
     void pushCss() {
         String js = "F.setCss(" + JSONObject.quote(css()) + "," + paged() + "," + topPad() + "," + bottomPad() + ")";
@@ -961,6 +982,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         @JavascriptInterface public String params() { return paramsJson; }
         @JavascriptInterface public void onPos(final float f, final float end, final int pg, final int pgs) {
             h.post(new Runnable() { public void run() {
+                if (turning()) return;
                 secFrac = f; secEnd = end; page = pg; pages = pgs;
                 updateFooter();
                 if (barsShown) updateBars();
@@ -1008,7 +1030,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             return "";
         }
         @JavascriptInterface public void zoom(float z) { st.prefs.edit().putFloat("zoom_" + book.id, z).apply(); }
-        @JavascriptInterface public void ready() { h.post(new Runnable() { public void run() { web.animate().alpha(1f).setDuration(160).start(); } }); }
+        @JavascriptInterface public void ready() { h.post(new Runnable() { public void run() { turningAt = 0; web.animate().alpha(1f).setDuration(160).start(); } }); }
     }
 
     /** Keep the page params in step so a reload (theme change, rotation) keeps the folds. */
@@ -1547,7 +1569,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     static JSONObject hlJson(Store.Highlight h) {
         JSONObject o = new JSONObject();
-        try { o.put("id", h.id); o.put("start", h.start); o.put("end", h.end); o.put("c", h.color); if (h.note != null) o.put("note", h.note); } catch (Exception ignored) {}
+        try { o.put("id", h.id); o.put("start", h.start); o.put("end", h.end); o.put("c", h.color); o.put("t", h.text); if (h.note != null) o.put("note", h.note); } catch (Exception ignored) {}
         return o;
     }
 
@@ -1754,7 +1776,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             public void onItemClick(AdapterView<?> a, View v, int p, long id) {
                 Store.Highlight hl = items.get(p);
                 Sheet.dismissCurrent();
-                goToOffset(hl.sec, hl.start);
+                goToHighlight(hl);
             }
         });
         lv.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
@@ -1768,9 +1790,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    void goToOffset(int sec, int offset) {
-        if (sec == section) web.evaluateJavascript("F.goOffset(" + offset + ")", null);
-        else { pendingOffset = offset; openSection(sec, 0, null); }
+    void goToHighlight(Store.Highlight hl) {
+        if (hl.sec == section) web.evaluateJavascript("F.goHl(" + JSONObject.quote(hl.id) + "," + hl.start + ")", null);
+        else { pendingOffset = hl.start; pendingHl = hl.id; openSection(hl.sec, 0, null); }
     }
 
     // ---------------- look up ----------------
@@ -1806,6 +1828,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         try {
             Section s = sections.get(i);
             String html = s.html;
+            if (html == null && mime(s.path).startsWith("image/")) html = "";
             if (html == null) try (InputStream in = epub.entry(s.path)) { html = Store.readText(in); }
             text = TextIndex.ofHtml(html);
             breaks = TextIndex.breaks(html);
@@ -2108,7 +2131,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         final Bitmap bm;
         final Matrix m = new Matrix();
         final Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-        float scale = 1, base = 1, tx, ty, dragY;
+        float scale = 1, base = 1, tx, ty, dragY, lastRaw = Float.NaN;
         final ScaleGestureDetector sgd;
         final GestureDetector gd;
         ZoomView(Bitmap b) {
@@ -2118,11 +2141,14 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 @Override public boolean onScale(ScaleGestureDetector d) { zoomAt(scale * d.getScaleFactor(), d.getFocusX(), d.getFocusY()); return true; }
             });
             gd = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
-                @Override public boolean onDown(MotionEvent e) { return true; }
+                @Override public boolean onDown(MotionEvent e) { lastRaw = e.getRawY(); return true; }
                 @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
                     if (sgd.isInProgress()) return true;
                     if (scale <= 1.01f) {
-                        dragY -= dy;
+                        // measured on the screen: the view itself moves under the finger
+                        float raw = b.getRawY();
+                        if (!Float.isNaN(lastRaw)) dragY += raw - lastRaw;
+                        lastRaw = raw;
                         setTranslationY(Math.max(0, dragY));
                         if (imageOverlay != null) imageOverlay.setAlpha(1f - Math.min(.6f, Math.max(0, dragY) / getHeight()));
                         return true;
@@ -2158,6 +2184,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             c.drawBitmap(bm, m, p);
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getPointerCount() > 1) lastRaw = Float.NaN;
             sgd.onTouchEvent(e);
             gd.onTouchEvent(e);
             if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {

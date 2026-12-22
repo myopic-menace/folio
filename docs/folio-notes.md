@@ -22,7 +22,18 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 3.1: Duskfall 2.0 look (details below).
 - 3.2: Duskfall 2.1 look (details below).
 - 3.2.1: cleanup, nothing to see: code nothing used was removed, with the floating "Continue reading" card that the header had replaced (`updatePill` is `updateHero` now) and `Fx`'s empty calls.
+- 3.2.2: bug hunt by reading the code (details below).
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
+
+## 3.2.2 — bug hunt (Dec 22 2026)
+
+- **Sync**: books whose file is gone are marked missing before the new files are matched, so a move inside the same check finds its book. A renamed file is matched by folder, kind, size and time (`BookMatch.renamed`), only when there is one candidate on each side. A file changed on disk loses its Optimize result (`opt`, `attention`, `optReport`).
+- **Backup**: `pending_restore` (books waiting for their files) goes into every export, and a restore keeps the waiting entries the backup lacks. The day's file is built in memory first, then written over.
+- **Turning chapters**: `turningAt` is set by `openSection` and cleared by the page's `ready()`. In between, `next`/`prev` and the old page's `onPos` are ignored (4 seconds at most), so folio.js must call `report()` after `ready()`.
+- **Highlights** are looked up by their saved words when the text at their offsets is different (`whereHl` in folio.js). The stored offsets don't change, and words that are gone are marked at the old offsets as before.
+- **Plain text**: `TextHead.HEAD` finds the headings. `TextHead.CUT` is the old pattern and still decides where a long book is cut into parts, because saved places and highlights count from there. Don't tidy it away.
+- **PDF**: a page that can't be opened takes the size of the one before; pages are always closed, since one left open blocks all others.
+- Tests: `test/NT.java` (headings, notes), more in `test/MT.java`.
 
 ## 3.2 — Duskfall 2.1 (Ev's picks from the One look lab, Dec 22 2026, on top of 2.0)
 

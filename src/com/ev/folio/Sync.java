@@ -104,8 +104,18 @@ public final class Sync {
 
         List<Entry> fresh = new ArrayList<>();
         List<Store.Book> redescribe = new ArrayList<>();
+        Set<String> changedFiles = new HashSet<>();
         Set<String> seen = new HashSet<>();
         synchronized (st) {
+            // what is gone is marked first, so that a file moved since the last check finds its book below
+            Set<String> there = new HashSet<>();
+            for (Entry e : all) there.add(e.uri);
+            List<Store.Book> gone = new ArrayList<>();
+            for (Store.Book b : st.books) {
+                if (b.linked() && scanned.contains(b.folder) && !there.contains(b.uri) && !b.missing) {
+                    b.missing = true; gone.add(b); r.changed = true;
+                }
+            }
             for (Entry e : all) {
                 if (!seen.add(e.uri)) continue;
                 Store.Book b = st.byUri(e.uri);
@@ -115,6 +125,7 @@ public final class Sync {
                     if (b.size != e.size || b.mtime != e.mtime) {
                         // the file changed on disk (new cover, fixed metadata…): read it again
                         if (!redescribe.contains(b)) redescribe.add(b);
+                        changedFiles.add(b.id);
                         b.size = e.size; b.mtime = e.mtime; b.srcName = e.name;
                         r.changed = true;
                     }
@@ -153,11 +164,21 @@ public final class Sync {
                 }
                 fresh.add(e);
             }
-            for (Store.Book b : st.books) {
-                if (b.linked() && scanned.contains(b.folder) && !seen.contains(b.uri) && !b.missing) {
-                    b.missing = true; r.missing++; r.changed = true;
-                }
+            // Renamed: the same file under a new name keeps its place, bookmarks and highlights.
+            List<Store.Book> lost = new ArrayList<>();
+            List<BookMatch.Stamp> was = new ArrayList<>(), now = new ArrayList<>();
+            for (Store.Book x : st.books) if (x.linked() && x.missing) { lost.add(x); was.add(new BookMatch.Stamp(x.folder, x.fmt, x.size, x.mtime)); }
+            for (Entry e : fresh) now.add(new BookMatch.Stamp(e.folder, e.fmt, e.size, e.mtime));
+            int[] from = BookMatch.renamed(was, now);
+            for (int i = from.length - 1; i >= 0; i--) {
+                if (from[i] < 0) continue;
+                Store.Book x = lost.get(from[i]);
+                Entry e = fresh.remove(i);
+                if (!x.edited && x.srcName != null && Importer.prettyName(x.srcName).equals(x.title)) x.title = Importer.prettyName(e.name);
+                x.uri = e.uri; x.srcName = e.name; x.sub = e.sub; x.missing = false;
+                r.reattached++; r.changed = true;
             }
+            for (Store.Book b : gone) if (b.missing) r.missing++;
         }
         if (r.changed) { st.save(); notifyChanged(); }
 
@@ -166,6 +187,8 @@ public final class Sync {
             for (Store.Book b : st.books) if (b.meta < Importer.META_VERSION && "epub".equals(b.fmt) && !redescribe.contains(b)) redescribe.add(b);
         }
         for (Store.Book b : redescribe) {
+            // another file now: what Optimize said about the old one no longer holds (describe reads its own mark)
+            if (changedFiles.contains(b.id)) { b.opt = 0; b.attention = null; b.optReport = null; }
             try { Importer.describe(c, b); r.changed = true; } catch (Throwable ignored) { b.meta = Importer.META_VERSION; }
         }
         if (!redescribe.isEmpty()) { st.save(); notifyChanged(); }
@@ -194,6 +217,7 @@ public final class Sync {
                 old.uri = b.uri; old.srcName = b.srcName; old.size = b.size; old.mtime = b.mtime; old.sub = b.sub; old.missing = false;
                 String oldCustom = old.customCover ? old.cover : null;
                 old.edited = false; old.customCover = false;
+                old.opt = 0; old.attention = null; old.optReport = null;
                 try { Importer.describe(c, old); } catch (Throwable ignored) {}
                 if (oldCustom != null && !oldCustom.equals(old.cover)) new File(oldCustom).delete();
                 if (b.cover != null && !b.cover.equals(old.cover)) new File(b.cover).delete();

@@ -101,12 +101,17 @@ public class PdfView extends View {
             renderer = new PdfRenderer(pfd);
             final int n = renderer.getPageCount();
             final float[] w = new float[n], h = new float[n];
+            RuntimeException bad = null;
+            int good = -1;
             for (int i = 0; i < n; i++) {
-                PdfRenderer.Page p = renderer.openPage(i);
-                w[i] = p.getWidth(); h[i] = p.getHeight();
-                p.close();
                 if (closed) return;
+                try (PdfRenderer.Page p = renderer.openPage(i)) {
+                    w[i] = Math.max(1, p.getWidth()); h[i] = Math.max(1, p.getHeight());
+                    if (good < 0) good = i;
+                } catch (RuntimeException e) { bad = e; }       // one damaged page stays blank, the others can be read
             }
+            if (good < 0 && bad != null) throw bad;
+            for (int i = 0; i < n; i++) if (w[i] == 0) { int like = i > 0 ? i - 1 : good; w[i] = w[like]; h[i] = h[like]; }
             main.post(new Runnable() { public void run() {
                 if (closed) return;
                 pw = w; ph = h; count = n;
@@ -185,13 +190,11 @@ public class PdfView extends View {
         float l = 1, t = 1, r = 0, b = 0;
         for (int i : sample) {
             if (closed) break;
-            try {
-                PdfRenderer.Page p = renderer.openPage(i);
+            try (PdfRenderer.Page p = renderer.openPage(i)) {
                 int w = 240, h = Math.max(1, Math.round(240f * p.getHeight() / p.getWidth()));
                 Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                 bm.eraseColor(Color.WHITE);
                 p.render(bm, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                p.close();
                 int[] px = new int[w * h];
                 bm.getPixels(px, 0, w, 0, 0, w, h);
                 bm.recycle();
@@ -309,7 +312,8 @@ public class PdfView extends View {
     }
 
     public float progress() {
-        if (count == 0 || maxY() <= 0) return count <= 1 ? 1 : 0;
+        if (count == 0 || tops == null) return count <= 1 ? 1 : 0;
+        if (contentH <= getHeight()) return 1f;       // all of it is on the screen
         if (sy >= maxY() - 1) return 1f;
         return Math.max(0, Math.min(1, (currentPage() + pageOffset()) / count));
     }
@@ -392,7 +396,6 @@ public class PdfView extends View {
                 int w = Math.round(h * pwc / phc);
                 final Bitmap bm = Bitmap.createBitmap(Math.max(1, w), Math.max(1, h), Bitmap.Config.ARGB_8888);
                 bm.eraseColor(Color.WHITE);
-                PdfRenderer.Page p = renderer.openPage(page);
                 Matrix m = null;
                 if (l > 0 || t > 0 || r < 1 || b < 1) {
                     // render only the cropped area, at full resolution
@@ -401,8 +404,8 @@ public class PdfView extends View {
                     m.setScale(sc, sc);
                     m.postTranslate(-l * pw[page] * sc, -t * ph[page] * sc);
                 }
-                p.render(bm, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                p.close();
+                // closed whatever happens: a page left open keeps every other page from opening
+                try (PdfRenderer.Page p = renderer.openPage(page)) { p.render(bm, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); }
                 main.post(new Runnable() { public void run() {
                     if (l == cl && t == ct && r == cr && b == cb) { cache.put(key, bm); invalidate(); }
                 } });

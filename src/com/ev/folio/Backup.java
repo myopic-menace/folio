@@ -44,8 +44,16 @@ public final class Backup {
         o.put("prefs", prefs);
         JSONArray books = new JSONArray();
         for (Store.Book b : st.snapshot()) books.put(entry(st, b));
+        // what is waiting for its files (an unlinked folder, books not back yet after a restore) belongs in the backup too
+        JSONArray waiting = waiting(st);
+        for (int i = 0; i < waiting.length(); i++) books.put(waiting.getJSONObject(i));
         o.put("books", books);
         return o;
+    }
+
+    /** Reading state kept for books that aren't in the library now. */
+    static JSONArray waiting(Store st) {
+        try { return new JSONArray(st.prefs.getString("pending_restore", "[]")); } catch (JSONException e) { return new JSONArray(); }
     }
 
     /** Applies a backup. Returns how many books were matched now (the rest wait for their files). */
@@ -85,7 +93,12 @@ public final class Backup {
                 if (to[i] >= 0) { apply(st, lib.get(to[i]), j); matched++; }
                 else pending.put(j);
             }
-        }
+            // what was waiting before and isn't in this backup goes on waiting
+            JSONArray old = waiting(st);
+            List<BookMatch.Cand> had = new ArrayList<>();
+            for (int i = 0; i < old.length(); i++) had.add(cand(old.getJSONObject(i)));
+            for (int i : BookMatch.unmatched(had, want)) pending.put(old.getJSONObject(i));
+        } else pending = waiting(st);
         st.prefs.edit().putString("pending_restore", pending.toString()).apply();
         st.save();
         return matched;
@@ -186,12 +199,16 @@ public final class Backup {
                 if (n != null && n.startsWith("folio-backup-") && n.endsWith(".json")) existing.add(new String[]{cur.getString(0), n});
             }
         }
-        for (String[] e : existing) if (e[1].equals(name)) DocumentsContract.deleteDocument(cr, DocumentsContract.buildDocumentUriUsingTree(tree, e[0]));
-        Uri file = DocumentsContract.createDocument(cr, dir, "application/json", name);
+        // made in full first, and today's file is written over: a failure on the way never leaves the day without its backup
+        ByteArrayOutputStream made = new ByteArrayOutputStream();
+        write(c, made);
+        Uri file = null;
+        for (String[] e : existing) if (e[1].equals(name)) file = DocumentsContract.buildDocumentUriUsingTree(tree, e[0]);
+        if (file == null) file = DocumentsContract.createDocument(cr, dir, "application/json", name);
         if (file == null) throw new IOException("Couldn't create backup file");
         try (OutputStream out = cr.openOutputStream(file, "wt")) {
             if (out == null) throw new IOException("Couldn't write backup");
-            write(c, out);
+            made.writeTo(out);
         }
         Collections.sort(existing, new Comparator<String[]>() { public int compare(String[] a, String[] b) { return b[1].compareTo(a[1]); } });
         int keep = 13;   // plus today's

@@ -63,5 +63,39 @@ public final class BookMatch {
         return out;
     }
 
+    /** The candidates in a that belong to none in b, as indexes into a. */
+    public static List<Integer> unmatched(List<Cand> a, List<Cand> b) {
+        boolean[] found = new boolean[a.size()];
+        for (int i : assign(a, b)) if (i >= 0) found[i] = true;
+        List<Integer> out = new ArrayList<>();
+        for (int i = 0; i < found.length; i++) if (!found[i]) out.add(i);
+        return out;
+    }
+
+    /** A file as a folder lists it: what stays the same when it is given a new name. */
+    public static final class Stamp {
+        public final String folder, fmt;
+        public final long size, mtime;
+        public Stamp(String folder, String fmt, long size, long mtime) { this.folder = folder; this.fmt = fmt; this.size = size; this.mtime = mtime; }
+        boolean same(Stamp o) {
+            return size > 0 && mtime > 0 && size == o.size && mtime == o.mtime && fmt != null && fmt.equals(o.fmt) && folder != null && folder.equals(o.folder);
+        }
+    }
+
+    /**
+     * For each new file the missing one it was before it was renamed, or -1: same folder, kind, size and time,
+     * and no other file on either side it could be.
+     */
+    public static int[] renamed(List<Stamp> gone, List<Stamp> fresh) {
+        int[] out = new int[fresh.size()];
+        for (int f = 0; f < out.length; f++) {
+            int hit = -1, hits = 0;
+            for (int g = 0; g < gone.size(); g++) if (gone.get(g).same(fresh.get(f))) { hit = g; hits++; }
+            if (hits == 1) for (int k = 0; k < out.length; k++) if (k != f && fresh.get(k).same(fresh.get(f))) { hits++; break; }
+            out[f] = hits == 1 ? hit : -1;
+        }
+        return out;
+    }
+
     private static boolean same(Cand a, Cand b) { return a.name.equals(b.name) && a.fmt.equals(b.fmt); }
 }

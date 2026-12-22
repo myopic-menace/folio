@@ -185,7 +185,8 @@
   }
   function findAnchor(id) {
     if (!id) return null;
-    return document.getElementById(id) || document.getElementsByName(id)[0] || null;
+    var d = dec(id);                        // a contents list may write it with % codes
+    return document.getElementById(id) || document.getElementsByName(id)[0] || document.getElementById(d) || document.getElementsByName(d)[0] || null;
   }
   /** Bring a rectangle (viewport coords) into view: its page, or ~30% down the screen when scrolling. */
   function showRect(rect) {
@@ -399,8 +400,32 @@
   }
   F.clearSel = function () { var s = window.getSelection(); if (s) s.removeAllRanges(); };
   function hlClass(h) { return 'folio-hl c-' + (h.c || 'y') + (h.note ? ' has-note' : ''); }
+  function tight(s) { return s.replace(/[\s\u00a0\ufeff\u00ad]+/g, ''); }
+  /**
+   * Where a highlight is now: its place, or, when a note or book was changed outside Folio and other words stand there,
+   * the nearest place with its words. Spaces don't count (the saved text has some the page lacks).
+   */
+  function whereHl(h) {
+    var I = index(), t = h.t || '', at = [h.start, h.end];
+    var cut = t.length > 1200 && t.charAt(t.length - 1) === '\u2026';       // only the start of a long one is saved
+    var want = tight(cut ? t.slice(0, -1) : t);
+    if (!want) return at;
+    var now = tight(I.text.substring(h.start, h.end));
+    if (cut ? now.substring(0, want.length) === want : now === want) return at;
+    var map = [], all = '', i;
+    for (i = 0; i < I.text.length; i++) if (I.text.charAt(i) !== ' ') map.push(i);
+    all = tight(I.text);
+    if (all.length !== map.length) return at;
+    var best = -1;
+    for (var p = all.indexOf(want); p >= 0; p = all.indexOf(want, p + 1)) if (best < 0 || Math.abs(map[p] - h.start) < Math.abs(map[best] - h.start)) best = p;
+    if (best < 0) return at;
+    return [map[best], cut ? map[best] + h.end - h.start : map[best + want.length - 1] + 1];
+  }
+  function markOf(id) { return document.querySelector('mark[data-hl="' + id + '"]'); }
+  F.goHl = function (id, offset) { var m = markOf(id); F.goOffset(m ? pointIndex(m, 0) : offset); };
   F.addHl = function (h) {
-    wrapRange(h.start, h.end, function () {
+    var at = whereHl(h);
+    wrapRange(at[0], at[1], function () {
       var m = document.createElement('mark');
       m.className = hlClass(h);
       m.setAttribute('data-hl', h.id);
@@ -438,6 +463,7 @@
   F.clearFind = function () { unwrap('mark.folio-hit'); };
 
   F.next = function () {
+    if (!F.ready) return;
     closePop();
     if (F.paged) {
       if (F.page < F.pages - 1) setPage(F.page + 1, true); else Folio.next();
@@ -447,6 +473,7 @@
     }
   };
   F.prev = function () {
+    if (!F.ready) return;
     closePop();
     if (F.paged) {
       if (F.page > 0) setPage(F.page - 1, true); else Folio.prev();
@@ -519,6 +546,7 @@
     // pictures still loading will change the layout: until the reader moves, the page belongs at the place asked for
     var early = document.readyState !== 'complete', placed = false;
     if (P.find) { placed = F.find(P.find.start, P.find.len, P.find.q); if (placed && early) keepAt(document.querySelector('mark.folio-hit')); }
+    if (P.goHl && markOf(P.goHl)) P.offset = pointIndex(markOf(P.goHl), 0);
     if (!placed && P.offset >= 0 && P.offset !== undefined && P.offset !== null) {
       F.goOffset(P.offset);
       placed = true;
@@ -532,6 +560,7 @@
     }
     root.classList.remove('folio-wait');
     Folio.ready();
+    report();       // the app listens to this page only from here on
   }
 
   document.addEventListener('DOMContentLoaded', function () {
@@ -734,7 +763,11 @@
           var tag = el.tagName.toLowerCase();
           if (tag === 'a' && el.getAttribute('href')) return;
           if (el.classList && el.classList.contains('fh')) { toggleFold(el); return; }
-          if (tag === 'mark' && el.classList.contains('folio-hl')) { Folio.hlTap(el.getAttribute('data-hl')); return; }
+          if (tag === 'mark' && el.classList.contains('folio-hl')) {
+            if (el.closest('a[href]')) return;      // a link inside a highlight: the tap follows it
+            Folio.hlTap(el.getAttribute('data-hl'));
+            return;
+          }
           if (center && (tag === 'img' || tag === 'image')) {
             // double-tap a picture to open it; a single tap still shows the menu
             var src = tag === 'img' ? (el.currentSrc || el.src) : (el.getAttribute('href') || el.getAttribute('xlink:href'));

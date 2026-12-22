@@ -51,14 +51,8 @@ public class Glass extends Drawable {
 
     /** A sheet with nothing blurred behind it is fully opaque. */
     public Glass solid(boolean s) { solid = s; invalidateSelf(); return this; }
-    /** Kept for older call sites: Duskfall cards have no inner line. */
-    public Glass inner(boolean on) { return this; }
     /** An edge line (accent 2 on a focused field); 0 for none. */
     public Glass edge(int color) { if (color == Ui.STROKE) color = 0; edge = color; invalidateSelf(); return this; }
-    /** Kept for older call sites: nothing glares any more. */
-    public Glass noGlare() { return this; }
-    /** No outer shadows (a surface sitting inside another one). */
-    public Glass flat() { shade = false; invalidateSelf(); return this; }
 
     boolean topOnly() { return mode == SHEET; }
     /** The 2.1 card, see-through or solid. */

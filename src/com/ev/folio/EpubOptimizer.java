@@ -908,8 +908,6 @@ final class EpubOptimizer {
         }
     }
 
-    static String coverPageHtml(boolean v3, String src, int w, int h) { return coverPageHtml(v3, src, w, h, true); }
-
     /** A page that shows one picture as large as the screen allows (the cover, or a picture from the reading order). */
     static String coverPageHtml(boolean v3, String src, int w, int h, boolean cover) {
         StringBuilder sb = new StringBuilder();
@@ -931,8 +929,6 @@ final class EpubOptimizer {
 
     // ---------------- images ----------------
     static boolean isSvg(EpubPkg.Item it) { return it.type.equals("image/svg+xml") || it.path.toLowerCase(Locale.ROOT).endsWith(".svg"); }
-
-    static void shrinkImages(EpubPkg p, Report r, Images img) throws IOException { shrinkImages(p, r, img, new Limits(), new Options()); }
 
     /**
      * Pictures: camera and editing data is dropped from every JPEG and PNG (the picture itself is untouched); a picture
@@ -1485,7 +1481,6 @@ final class EpubOptimizer {
             boolean col = false;
             Matcher b = OpfMeta.meta(p.opf, "property", "belongs-to-collection");
             while (b.find()) {
-                String id = Xh.attr(OpfMeta.openTag(b.group()), "id");
                 String cid = Xh.attr(OpfMeta.openTag(b.group()), "id");
                 String type = cid == null ? null : OpfMeta.refine(p.opf, cid, "collection-type");
                 if ((type == null || type.equalsIgnoreCase("series")) && OpfMeta.clean(OpfMeta.inner(b.group())).equalsIgnoreCase(now.series)) col = true;
@@ -1596,6 +1591,7 @@ final class EpubOptimizer {
     }
 
     // =====================================================================================
+
     /** Structural check of a finished EPUB. Empty list = good. */
     static List<String> validate(File f) { return validate(f, Collections.<String>emptySet(), true); }
 

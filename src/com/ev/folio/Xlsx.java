@@ -230,7 +230,6 @@ final class Xlsx {
         int xSplit = 0, ySplit = 0;
         boolean grid = true;
         double defW = 8.43, defH = 15;
-        boolean customDefW = false;
         ZipEntry e = z.getEntry(ref.path);
         try (InputStream in = z.getInputStream(e)) {
             XmlPullParser p = Ooxml.parser(in);
@@ -302,7 +301,7 @@ final class Xlsx {
                         }
                         case "sheetFormatPr": {
                             String w = p.getAttributeValue(null, "defaultColWidth"), bw = p.getAttributeValue(null, "baseColWidth"), h = p.getAttributeValue(null, "defaultRowHeight");
-                            if (w != null) { defW = parseDouble(w, defW); customDefW = true; }
+                            if (w != null) defW = parseDouble(w, defW);
                             else if (bw != null) defW = parseDouble(bw, 8) + 0.71;
                             if (h != null) defH = parseDouble(h, 15);
                             break;
@@ -1083,9 +1082,9 @@ final class Xlsx {
     static String fraction(double x, String np) {
         int slash = np.indexOf('/');
         String left = np.substring(0, slash).trim(), right = np.substring(slash + 1).trim();
-        String whole = "", numP = left;
+        String whole = "";
         int sp = left.lastIndexOf(' ');
-        if (sp > 0) { whole = left.substring(0, sp).trim(); numP = left.substring(sp + 1); }
+        if (sp > 0) whole = left.substring(0, sp).trim();
         int fixedDen = 0;
         try { fixedDen = Integer.parseInt(right); } catch (Exception ignored) {}
         long w = 0;

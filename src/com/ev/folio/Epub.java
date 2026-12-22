@@ -64,8 +64,6 @@ public final class Epub implements Closeable {
         return zip.getInputStream(e);
     }
 
-    public boolean has(String path) { return zip.getEntry(path) != null; }
-
     public int spineIndexOf(String path) {
         for (int i = 0; i < spine.size(); i++) if (spine.get(i).path.equals(path)) return i;
         return -1;
@@ -74,13 +72,11 @@ public final class Epub implements Closeable {
     void parseOpf(String opf) throws Exception {
         XmlPullParser p = parser(entry(opf));
         List<String> idrefs = new ArrayList<>();
-        String section = "";
         while (p.next() != XmlPullParser.END_DOCUMENT) {
             int ev = p.getEventType();
             if (ev != XmlPullParser.START_TAG) continue;
             String n = local(p.getName());
             switch (n) {
-                case "metadata": section = "meta"; break;
                 case "title":
                     if (title.isEmpty()) title = clean(p.nextText());
                     break;
@@ -160,7 +156,7 @@ public final class Epub implements Closeable {
         String dir = navPath.contains("/") ? navPath.substring(0, navPath.lastIndexOf('/') + 1) : "";
         XmlPullParser p = parser(entry(navPath));
         boolean inToc = false;
-        int navDepth = 0, olDepth = 0;
+        int olDepth = 0;
         while (p.next() != XmlPullParser.END_DOCUMENT) {
             int ev = p.getEventType();
             if (ev == XmlPullParser.START_TAG) {
@@ -168,7 +164,6 @@ public final class Epub implements Closeable {
                 if (n.equals("nav")) {
                     String type = typeAttr(p);
                     if (type.contains("toc")) inToc = true;
-                    navDepth++;
                 } else if (inToc && n.equals("ol")) olDepth++;
                 else if (inToc && n.equals("a")) {
                     String href = attr(p, "href");
@@ -177,7 +172,7 @@ public final class Epub implements Closeable {
                 }
             } else if (ev == XmlPullParser.END_TAG) {
                 String n = local(p.getName());
-                if (n.equals("nav")) { navDepth--; if (inToc) inToc = false; }
+                if (n.equals("nav")) inToc = false;
                 else if (inToc && n.equals("ol")) olDepth--;
             }
         }

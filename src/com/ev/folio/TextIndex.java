@@ -135,9 +135,6 @@ public final class TextIndex {
 
     public static final class Hit { public int section, start, len; public String before, match, after; }
 
-    /** All matches of q (case-insensitive, whitespace-normalized) in one section's text. */
-    public static List<Hit> find(String text, String lowerText, String q, int section, int max) { return find(text, lowerText, q, section, max, null); }
-
     public static List<Hit> find(String text, String lowerText, String q, int section, int max, int[] breaks) {
         List<Hit> out = new ArrayList<>();
         String nq = lower(normalize(q));

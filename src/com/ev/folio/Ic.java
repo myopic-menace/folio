@@ -20,8 +20,6 @@ public class Ic extends Drawable {
         p.setStrokeJoin(Paint.Join.ROUND);
     }
 
-    public void setColor(int c) { p.setColor(c); invalidateSelf(); }
-
     @Override public void draw(Canvas c) {
         Rect b = getBounds();
         float s = Math.min(b.width(), b.height()) / 24f;

@@ -9,7 +9,6 @@ import android.os.ParcelFileDescriptor;
 import android.util.LruCache;
 import android.view.*;
 import android.widget.OverScroller;
-import java.io.File;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -153,7 +152,6 @@ public class PdfView extends View {
         bmpPaint.setColorFilter(identity ? null : new ColorMatrixColorFilter(cm));
         int page = night ? 0xFF0E131B : 0xFFFFFFFF;
         if (warmth > 0) {
-            float[] v = cm.getArray();
             int r = 255, g = 255, b = 255;
             if (night) { r = 0x0E; g = 0x13; b = 0x1B; }
             else { g = (int) (255 * (1 - 0.10f * warmth)); b = (int) (255 * (1 - 0.42f * warmth)); }

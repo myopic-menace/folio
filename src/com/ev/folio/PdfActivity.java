@@ -1,6 +1,9 @@
 package com.ev.folio;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,6 +24,9 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     boolean barsShown;
     int count;
     final Handler h = new Handler(Looper.getMainLooper());
+    Awake awake;
+    /** Reads the PDF's words; null on a phone that can't (before Android 15), where search and picking words aren't offered. */
+    PdfText words;
     final Runnable hidePill = new Runnable() { public void run() { pill.animate().alpha(0).setDuration(300).start(); } };
     final Runnable saveLater = new Runnable() { public void run() { save(); } };
 
@@ -28,13 +34,18 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         super.onCreate(b);
         Ui.init(this);
         Ui.edgeToEdge(this);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         st = Store.get(this);
+        awake = new Awake(this, st);
         book = st.byId(getIntent().getStringExtra("id"));
         if (book == null) { finish(); return; }
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF070B1A);
         pdf = new PdfView(this, book, this);
+        if (PdfText.available()) {
+            pdf.text = words = new PdfText(this, book);
+            pdf.selMoved = new Runnable() { public void run() { if (mode != null) mode.invalidateContentRect(); } };
+        }
         pdf.setNight(st.pdfNight());
         pdf.setWarmth(st.prefs.getInt("warm", 0) / 100f);
         pdf.setCrop(st.prefs.getBoolean("pdf_crop", false));
@@ -117,10 +128,17 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             pdf.setNight(n);
             ((ImageView) nightBtn.findViewWithTag("icon")).setImageDrawable(new Ic(Ic.MOON, n ? Ui.ACCENT : Ui.TEXT));
         } });
+        View find = null;
+        if (words != null) {
+            find = Ui.barButton(this, Ic.SEARCH, Ui.TEXT);
+            find.setContentDescription("Search");
+            find.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { searchSheet(); } });
+        }
         View gear = Ui.barButton(this, Ic.GEAR, Ui.TEXT);
         gear.setContentDescription("Settings");
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { settingsSheet(); } });
-        for (View t : new View[]{list, bookmarkBtn, nightBtn, gear}) {
+        for (View t : new View[]{list, find, bookmarkBtn, nightBtn, gear}) {
+            if (t == null) continue;
             FrameLayout cell = new FrameLayout(this);
             cell.addView(t, new FrameLayout.LayoutParams(Ui.dp(52), Ui.dp(48), Gravity.CENTER));
             tools.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(52), 1f));
@@ -138,6 +156,9 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 topBar.setPadding(Ui.dp(20) + sys.left, sys.top + Ui.dp(10), Ui.dp(20) + sys.right, Ui.dp(6));
                 bottomBar.setPadding(Ui.dp(20) + sys.left, 0, Ui.dp(20) + sys.right, sys.bottom + Ui.dp(14));
                 pdf.setPads(sys.top + Ui.dp(6), sys.bottom + Ui.dp(24));
+                sysTop = sys.top;
+                sysBottom = sys.bottom;
+                placeHitPill();
                 return in;
             }
         });
@@ -155,7 +176,10 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     }
 
     /** What the bottom of the page is taken up by, so messages stay clear of the dock. */
-    @Override public int floor() { return barsShown && bottomBar != null ? bottomBar.getHeight() : 0; }
+    @Override public int floor() {
+        int dock = barsShown && bottomBar != null ? bottomBar.getHeight() : 0;
+        return hitPill != null && hitLow ? dock + Ui.dp(72) : dock;
+    }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration cf) {
         super.onConfigurationChanged(cf);
@@ -163,7 +187,11 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         if (root != null) root.requestApplyInsets();
     }
 
-    @Override public void onBackPressed() { if (!Sheet.dismissCurrent()) super.onBackPressed(); }
+    @Override public void onBackPressed() {
+        if (Sheet.dismissCurrent()) return;
+        if (pdf != null && pdf.sel != null) { pdf.clearSelection(); return; }
+        super.onBackPressed();
+    }
 
     void hideSystemBars() {
         WindowInsetsController ic = Ui.insets(this);
@@ -178,6 +206,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         book.opened = System.currentTimeMillis();       // it did open: it is now the one to continue reading
         st.save();
         count = n;
+        findMoved();
         seek.setMax(Math.max(0, n - 1));
         onPage(pdf.currentPage(), n);
     }
@@ -210,6 +239,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             hideSystemBars();
             conceal(topBar, -1); conceal(bottomBar, 1);
         }
+        placeHitPill();
     }
 
     @Override public void onError(boolean locked) {
@@ -238,19 +268,29 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         book.where = "Page " + (pdf.currentPage() + 1) + " of " + count;
         book.progress = pdf.progress();
         book.opened = System.currentTimeMillis();
-        // reaching the end of the last page finishes a PDF, as the last page of a book does
-        if (!book.finished && count > 1 && book.progress >= 0.999f) {
+        // reading to the end of the last page finishes a PDF, as the last page of a book does; a search result there doesn't
+        if (!book.finished && pdf.byHand && count > 1 && book.progress >= 0.999f) {
             book.finished = true;
             Ui.toast(this, "Finished — nice.");
         }
         st.save();
     }
 
-    @Override protected void onPause() { super.onPause(); h.removeCallbacks(saveLater); save(); }
+    @Override public void onUserInteraction() { super.onUserInteraction(); if (awake != null) awake.touched(); }
 
-    @Override protected void onDestroy() { super.onDestroy(); if (pdf != null) pdf.close(); }
+    @Override protected void onResume() { super.onResume(); if (awake != null) awake.touched(); }
+
+    @Override protected void onPause() { super.onPause(); if (awake != null) awake.pause(); h.removeCallbacks(saveLater); save(); }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        searchSeq++;
+        if (words != null) words.close();
+        if (pdf != null) pdf.close();
+    }
 
     void turn(int dir) {
+        pdf.byHand = true;
         pdf.scroller.forceFinished(true);
         pdf.scroller.startScroll((int) pdf.sx, (int) pdf.sy, 0, (int) (pdf.getHeight() * 0.85f) * dir, 260);
         pdf.postInvalidateOnAnimation();
@@ -260,7 +300,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int t = ReaderActivity.turnKey(e.getKeyCode(), e);
         if (t != 0 && !barsShown && Sheet.current == null && count > 0) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN) turn(t);
+            if (e.getAction() == KeyEvent.ACTION_DOWN) { onUserInteraction(); turn(t); }
             return true;
         }
         return super.dispatchKeyEvent(e);
@@ -330,14 +370,16 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     Sheet waiting;
     int tocFrom = -1;
 
-    /** Contents (the PDF's own outline) and bookmarks. */
+    /** Contents (the PDF's own outline), bookmarks and highlights. */
     void tocSheet(final int tab) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         // the same switch as in a book: it swaps the sheet in place and the underline slides to the new tab
         final Ui.Seg seg = new Ui.Seg(this);
-        String[] names = {"Contents", "Bookmarks" + (book.bookmarks.isEmpty() ? "" : " " + book.bookmarks.size())};
-        for (int i = 0; i < 2; i++) {
+        String[] names = {"Contents", "Bookmarks" + (book.bookmarks.isEmpty() ? "" : " " + book.bookmarks.size()),
+                "Highlights" + (book.highlights.isEmpty() ? "" : " " + book.highlights.size())};
+        // where words can't be picked there is nothing to highlight, but highlights from a backup still show
+        for (int i = 0; i < (words != null || !book.highlights.isEmpty() ? 3 : 2); i++) {
             final int k = i;
             seg.add(names[i]).setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 if (k == tab) return;
@@ -406,6 +448,24 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 if (current > 2) lv.setSelectionFromTop(current, Ui.dp(80));
                 c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
             }
+        } else if (tab == 2) {
+            if (book.highlights.isEmpty()) {
+                TextView t = Ui.text(this, "Press and hold on a word, then tap Highlight or Note", 14.5f, Ui.TEXT2, Ui.REG);
+                t.setGravity(Gravity.CENTER);
+                t.setPadding(Ui.dp(32), Ui.dp(20), Ui.dp(32), Ui.dp(36));
+                c.addView(t);
+            } else {
+                ListView lv = new ListView(this);
+                lv.setDivider(null);
+                lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
+                lv.setVerticalScrollBarEnabled(false);
+                Marks.list(this, lv, book.highlights, new Marks.Row() {
+                    public String where(Store.Highlight hl) { return "Page " + (hl.page() + 1); }
+                    public void go(Store.Highlight hl) { pdf.show(hl.page(), hl.boxes(), sysTop + Ui.dp(76)); }
+                    public void open(final Store.Highlight hl) { h.postDelayed(new Runnable() { public void run() { highlightSheet(hl, false); } }, 260); }
+                });
+                c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
+            }
         } else if (book.bookmarks.isEmpty()) {
             TextView t = Ui.text(this, "Tap the bookmark icon to save a page", 14.5f, Ui.TEXT2, Ui.REG);
             t.setGravity(Gravity.CENTER);
@@ -430,6 +490,324 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         waiting = tab == 0 && outline == null ? s : null;
     }
 
+    // ---------------- picking words and highlights ----------------
+    ActionMode mode;
+    Object selBack;
+
+    @Override public void onHighlight(Store.Highlight hl) { highlightSheet(hl, false); }
+
+    @Override public void onNoWords(final int page) {
+        words.hasText(page, new PdfText.Got<Boolean>() { public void got(Boolean any) {
+            if (!any && !isFinishing()) Ui.toast(PdfActivity.this, "This page is a picture, so its words can't be picked");
+        } });
+    }
+
+    @Override public void onSelect(PdfText.Sel s, boolean moving) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (s != null && selBack == null) {
+                android.window.OnBackInvokedCallback cb = new android.window.OnBackInvokedCallback() { public void onBackInvoked() { pdf.clearSelection(); } };
+                selBack = cb;
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb);
+            } else if (s == null && selBack != null) {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback) selBack);
+                selBack = null;
+            }
+        }
+        // the menu is out of the way while a finger is on the text
+        if (s == null || moving) closeMenu();
+        else if (mode == null) mode = pdf.startActionMode(new SelMenu(), ActionMode.TYPE_FLOATING);
+        else mode.invalidateContentRect();
+    }
+
+    void closeMenu() {
+        if (mode == null) return;
+        ActionMode m = mode;
+        mode = null;        // so that its end doesn't let go of the words
+        m.finish();
+    }
+
+    static final int M_HL = 1, M_NOTE = 2, M_COPY = 3, M_LOOK = 4, M_SHARE = 5;
+
+    /** The menu beside picked words: a book's, with the same names in the same order. */
+    class SelMenu extends ActionMode.Callback2 {
+        @Override public boolean onCreateActionMode(ActionMode m, Menu menu) {
+            menu.add(Menu.NONE, M_HL, 0, "Highlight");
+            menu.add(Menu.NONE, M_NOTE, 1, "Note");
+            menu.add(Menu.NONE, M_LOOK, 2, "Look up");
+            menu.add(Menu.NONE, M_COPY, 3, "Copy");
+            menu.add(Menu.NONE, M_SHARE, 4, "Share");
+            return true;
+        }
+        @Override public boolean onPrepareActionMode(ActionMode m, Menu menu) { return false; }
+        @Override public boolean onActionItemClicked(ActionMode m, MenuItem item) { chosen(item.getItemId()); return true; }
+        @Override public void onDestroyActionMode(ActionMode m) { if (mode == m) { mode = null; pdf.clearSelection(); } }
+        @Override public void onGetContentRect(ActionMode m, View v, Rect out) { pdf.selectionBounds(out); }
+    }
+
+    void chosen(int what) {
+        PdfText.Sel s = pdf.sel;
+        pdf.clearSelection();
+        if (s == null) return;
+        switch (what) {
+            case M_HL: addHighlight(s); break;
+            case M_NOTE: highlightSheet(addHighlight(s), true); break;
+            case M_LOOK: Marks.lookUp(this, s.text); break;
+            case M_COPY:
+                ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("Text", s.text));
+                if (Build.VERSION.SDK_INT < 33) Ui.toast(this, "Copied");
+                break;
+            case M_SHARE:
+                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s.text), "Share text"));
+                break;
+            default:
+        }
+    }
+
+    Store.Highlight addHighlight(PdfText.Sel s) {
+        Store.Highlight hl = new Store.Highlight();
+        hl.id = "h" + Long.toString(System.currentTimeMillis(), 36);
+        hl.sec = s.page;
+        hl.text = s.text.length() > 1200 ? s.text.substring(0, 1200) + "…" : s.text;
+        hl.raw = s.raw.length() > 1200 ? s.raw.substring(0, 1200) : s.raw;
+        hl.rects = PdfWords.even(s.rects);
+        hl.fileSize = book.size;
+        hl.color = "y";
+        hl.time = System.currentTimeMillis();
+        hl.progress = count == 0 ? 0 : s.page / (float) count;
+        // a guess from how far down the page it is, until the exact place is known a moment later
+        hl.start = Math.round(hl.rects[1] * 4);
+        hl.end = hl.start + hl.raw.length();
+        book.highlights.add(hl);
+        sortHighlights();
+        st.save();
+        pdf.invalidate();
+        pdf.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+        words.place(s, hl, new PdfText.Got<Store.Highlight>() { public void got(Store.Highlight x) { sortHighlights(); st.save(); } });
+        return hl;
+    }
+
+    void sortHighlights() {
+        Collections.sort(book.highlights, new Comparator<Store.Highlight>() {
+            public int compare(Store.Highlight a, Store.Highlight b) { return a.sec != b.sec ? Integer.compare(a.sec, b.sec) : Integer.compare(a.start, b.start); }
+        });
+    }
+
+    void highlightSheet(Store.Highlight hl, boolean focusNote) {
+        Marks.sheet(this, root, book, hl, focusNote, new Marks.Changed() {
+            public void changed() { pdf.invalidate(); }
+            public void removed() { pdf.invalidate(); }
+        });
+    }
+
+    /** Highlights made before the file was replaced by another version of it are looked up by their words. */
+    void findMoved() {
+        for (Store.Highlight hl : book.highlights) hl.nowRects = null;
+        if (words == null) return;
+        List<Store.Highlight> old = new ArrayList<>();
+        for (Store.Highlight hl : book.highlights) if (hl.rects != null && hl.fileSize > 0 && hl.fileSize != book.size) old.add(hl);
+        if (!old.isEmpty()) words.whereNow(old, count, new Runnable() { public void run() { pdf.invalidate(); } });
+    }
+
+    // ---------------- search ----------------
+    String lastQuery = "";
+    final List<PdfText.Hit> hits = new ArrayList<>();
+    int hitIdx = -1, searchSeq;
+    /** The page being searched right now (-1: not searching), and whether any page so far had words on it. */
+    int searchPage = -1;
+    boolean anyText;
+    static final int MOST = 500;
+    LinearLayout hitPill;
+    TextView hitText;
+    int sysTop, sysBottom;
+    boolean hitLow;
+    /** Shows the state of the search while its sheet is open. */
+    Runnable searchChanged;
+
+    static final String SEARCH_HINT = "Finds a word or a phrase. Tap a result to go to its page.";
+
+    String statusText() {
+        if (lastQuery.isEmpty()) return SEARCH_HINT;
+        if (tooShort(lastQuery)) return "Type at least 2 letters";
+        int n = hits.size();
+        String found = n == 0 ? "" : (n >= MOST ? MOST + "+" : String.valueOf(n)) + (n == 1 ? " match" : " matches");
+        if (searchPage >= 0) return (n == 0 ? "Searching…" : found) + (count > 20 ? " · page " + (searchPage + 1) + " of " + count : "");
+        if (n == 0) return anyText ? "No matches" : "This PDF is made of pictures, so there are no words to search";
+        Set<Integer> pages = new HashSet<>();
+        for (PdfText.Hit x : hits) pages.add(x.section);
+        return found + (count > 1 ? " on " + pages.size() + (pages.size() == 1 ? " page" : " pages") : "");
+    }
+
+    /** One Chinese character is a word. */
+    static boolean tooShort(String q) { return q.length() < 2 && !(q.length() == 1 && Character.isIdeographic(q.charAt(0))); }
+
+    void searchSheet() {
+        pdf.clearSelection();
+        final LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        final EditText et = Marks.searchField(this, "Search in this PDF", lastQuery);
+        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
+        el.leftMargin = el.rightMargin = Ui.dp(20);
+        c.addView(et, el);
+        final TextView status = Ui.text(this, statusText(), 13.5f, Ui.TEXT3, Ui.REG);
+        status.setPadding(Ui.dp(24), Ui.dp(10), Ui.dp(24), Ui.dp(6));
+        c.addView(status);
+        final ListView lv = new ListView(this);
+        lv.setDivider(null);
+        lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        lv.setVerticalScrollBarEnabled(false);
+        final BaseAdapter ad = new BaseAdapter() {
+            public int getCount() { return hits.size(); }
+            public Object getItem(int p) { return hits.get(p); }
+            public long getItemId(int p) { return p; }
+            public View getView(int p, View cv, ViewGroup parent) { return Marks.hitRow(PdfActivity.this, cv, hits.get(p), "Page " + (hits.get(p).section + 1), p == hitIdx); }
+        };
+        lv.setAdapter(ad);
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> a, View v, int p, long id) {
+                if (p >= hits.size()) return;
+                Marks.hideKeyboard(PdfActivity.this, et);
+                Sheet.dismissCurrent();
+                goToHit(p);
+            }
+        });
+        // as tall as there is room for, and shorter while the keyboard is up, so the last results can be reached
+        c.addView(lv, new LinearLayout.LayoutParams(-1, Ui.dp(Math.min(520, Math.max(260, (int) (getResources().getConfiguration().screenHeightDp * 0.55f)))), 1f));
+        final Runnable changed = new Runnable() { public void run() {
+            Ui.setTextSteady(status, statusText());
+            // read out when it is done, not for every page on the way
+            status.setAccessibilityLiveRegion(searchPage >= 0 ? View.ACCESSIBILITY_LIVE_REGION_NONE : View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            ad.notifyDataSetChanged();
+        } };
+        searchChanged = changed;
+        final Runnable run = new Runnable() { public void run() { runSearch(et.getText().toString()); } };
+        et.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence x, int a, int b, int d) {}
+            public void onTextChanged(CharSequence x, int a, int b, int d) {}
+            public void afterTextChanged(android.text.Editable e) { h.removeCallbacks(run); h.postDelayed(run, 350); }
+        });
+        et.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int a, KeyEvent e) { h.removeCallbacks(run); run.run(); Marks.hideKeyboard(PdfActivity.this, et); return true; }
+        });
+        Sheet.show(this, root, c, pdf).onDismiss(new Runnable() { public void run() {
+            Marks.hideKeyboard(PdfActivity.this, et);
+            h.removeCallbacks(run);
+            if (searchChanged == changed) searchChanged = null;
+        } });
+        et.requestFocus();
+        et.postDelayed(new Runnable() { public void run() {
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
+        } }, 280);
+        if (hitIdx > 2) lv.setSelectionFromTop(hitIdx, Ui.dp(60));
+    }
+
+    void showSearch() {
+        if (searchChanged != null) searchChanged.run();
+        if (hitPill != null) pillText();
+        pdf.hits = hitPill != null ? hits : Collections.<PdfText.Hit>emptyList();
+        pdf.invalidate();
+    }
+
+    void runSearch(String q) {
+        q = q.trim();
+        if (q.equals(lastQuery) && (searchPage >= 0 || !hits.isEmpty())) return;       // the same words again: the results stand
+        searchSeq++;
+        lastQuery = q;
+        hits.clear();
+        hitIdx = -1;
+        searchPage = -1;
+        anyText = false;
+        pdf.hit = null;
+        closeHitPill();
+        if (!tooShort(q) && count > 0) searchFrom(0, searchSeq);
+        showSearch();
+    }
+
+    /** One page after another, each asked for when the last is done, so that picking a word in between doesn't wait for the whole PDF. */
+    void searchFrom(final int page, final int seq) {
+        searchPage = page;
+        final String q = lastQuery;
+        final int room = MOST - hits.size();
+        final boolean ask = !anyText;
+        words.run(new Runnable() { public void run() {
+            if (seq != searchSeq) return;
+            // short pages go several at a time: the list doesn't need to change more often than can be seen
+            final List<PdfText.Hit> found = new ArrayList<>();
+            boolean text = false;
+            int i = page;
+            long until = android.os.SystemClock.uptimeMillis() + 60;
+            do {
+                PdfText.Found f = words.search(i++, q, room - found.size(), ask && !text);
+                found.addAll(f.hits);
+                text |= f.text;
+            } while (i < count && found.size() < room && seq == searchSeq && android.os.SystemClock.uptimeMillis() < until);
+            final int next = i;
+            final boolean any = text;
+            h.post(new Runnable() { public void run() {
+                if (seq != searchSeq || isDestroyed()) return;
+                hits.addAll(found);
+                anyText |= any;
+                if (next < count && hits.size() < MOST) searchFrom(next, seq); else searchPage = -1;
+                showSearch();
+            } });
+        } });
+    }
+
+    void goToHit(int k) {
+        if (k < 0 || k >= hits.size()) return;
+        hitIdx = k;
+        PdfText.Hit hit = hits.get(k);
+        pdf.hits = hits;
+        pdf.hit = hit;
+        int room = sysTop + Ui.dp(10 + 44 + 10 + 52 + 12);      // the title and the pill, whether they are up now or not
+        pdf.show(hit.section, hit.rects, room);
+        // the first lines of the first page can't move down, so there the pill goes to the bottom
+        hitLow = hit.rects.length >= 4 && pdf.toY(hit.section, hit.rects[1]) < room;
+        if (hitPill == null) {
+            hitPill = Marks.pill(this, new Marks.Pill() {
+                public void step(int dir) { goToHit(hitIdx + dir); }
+                public void list() { searchSheet(); }
+                public void close() { closeHitPill(); }
+            });
+            hitText = (TextView) hitPill.getChildAt(1);
+            root.addView(hitPill, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+            hitPill.setAlpha(0f);
+            hitPill.setTranslationY(-Ui.dp(30));
+            hitPill.animate().alpha(1f).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
+        }
+        pillText();
+        placeHitPill();
+    }
+
+    void pillText() {
+        String of = (hitIdx + 1) + " of " + hits.size() + (searchPage >= 0 ? "+" : "");
+        Ui.setTextSteady(hitText, of);
+        hitText.setContentDescription("Match " + of + ", open the results");
+    }
+
+    /** At the top, under the title while that is shown; at the bottom, above the dock, when the result itself is up there. */
+    void placeHitPill() {
+        if (hitPill == null) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) hitPill.getLayoutParams();
+        int gravity = (hitLow ? Gravity.BOTTOM : Gravity.TOP) | Gravity.CENTER_HORIZONTAL;
+        int tm = hitLow ? 0 : sysTop + Ui.dp(barsShown ? 10 + 44 + 10 : 8);
+        int bm = !hitLow ? 0 : barsShown ? bottomBar.getHeight() + Ui.dp(10) : Math.max(sysBottom, Ui.dp(16)) + Ui.dp(52);
+        if (lp.gravity == gravity && lp.topMargin == tm && lp.bottomMargin == bm) return;
+        lp.gravity = gravity; lp.topMargin = tm; lp.bottomMargin = bm;
+        hitPill.setLayoutParams(lp);
+    }
+
+    /** The results stay in the sheet, but their marks leave the pages. */
+    void closeHitPill() {
+        pdf.hits = Collections.emptyList();
+        pdf.hit = null;
+        pdf.invalidate();
+        if (hitPill == null) return;
+        final View p = hitPill;
+        hitPill = null;
+        p.animate().alpha(0f).translationY(-Ui.dp(30)).setDuration(200).setInterpolator(Ui.easeIn())
+                .withEndAction(new Runnable() { public void run() { root.removeView(p); } }).start();
+    }
+
     void settingsSheet() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
@@ -450,6 +828,15 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             st.put("warm", v);
             pdf.setWarmth(v / 100f);
         } }), wl);
+        c.addView(Sheet.label(this, "Screen stays on"));
+        for (int i = 0; i < Awake.MINUTES.length; i++) {
+            final int k = i;
+            c.addView(Sheet.choice(this, Awake.MINUTES[i] == 0 ? "Always" : Awake.MINUTES[i] + " minutes after a touch", null, Awake.choice(st) == i, new View.OnClickListener() { public void onClick(View v) {
+                st.put("awake", Awake.MINUTES[k]);
+                awake.touched();
+                Sheet.dismissCurrent();
+            } }));
+        }
         c.addView(Sheet.label(this, "Rotation"));
         String[] rot = {"Auto", "Portrait", "Landscape"};
         int cur = st.prefs.getInt("rotation", 0);

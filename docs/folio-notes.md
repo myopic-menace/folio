@@ -24,7 +24,19 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 3.2.1: cleanup, nothing to see: code nothing used was removed, with the floating "Continue reading" card that the header had replaced (`updatePill` is `updateHero` now) and `Fx`'s empty calls.
 - 3.2.2: bug hunt by reading the code (details below).
 - 3.2.3: deep audit with page tests, damaged files and LibreOffice comparisons (details below).
+- 3.3: search and highlights in PDFs, sharing several files, the screen may sleep (details below).
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
+
+## 3.3 — words in PDFs (Dec 23 2026)
+
+- **`PdfText`** (Android 15 and later, `PdfText.available()`; below that the button and long press do nothing) has its own `PdfRenderer` on its own thread, because pages being drawn hold theirs. Only this class touches the newer API; `build.sh` compiles Java against android-36 for it, so anything else newer than Android 11 needs its own version check.
+- **`PdfWords`** is the plain Java side (tested by `test/TT.java`): joining cut words, the ways to write a quote mark or dash, snippets, evening out the boxes.
+- **What the phone's PDF code does**: a selection's `getIndex()` is always -1, so places are kept as points; quote marks and dashes are not treated as the same (hence `variants`), accents and capitals are; a word cut at a line end comes as hyphen + CR LF; an empty selection throws; pressing a hyphen or space gives nothing (`PdfText.word` tries beside it). Coordinates are points from the page's top left after turning and cropping.
+- **A PDF highlight** is a `Store.Highlight` with `sec` = page, `rects` (points on the page), `raw` (its text as the PDF has it) and `fsize` (the file's size when it was made). When the file's size differs, `PdfText.whereNow` looks for the words again and fills `nowPage`/`nowRects`, which are never saved: with the old file back, everything is where it was. Use `page()` and `boxes()` to read a place.
+- **`Marks`** holds what books and PDFs share: highlight colours, sheet and list, look-up, search box, result row and pill.
+- **`PdfView.byHand`**: only scrolling or turning pages can finish a PDF, not a jump from search, contents or the slider's end.
+- **`Awake`**: the keep-screen-on flag is dropped N minutes after the last touch (`awake` pref: 10, 30 or 0 for always).
+- **Sharing**: a single file opens, several only get added; the same file twice counts once.
 
 ## 3.2.3 — deep audit (Dec 23 2026)
 

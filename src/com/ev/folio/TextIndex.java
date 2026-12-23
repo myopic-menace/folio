@@ -227,7 +227,7 @@ public final class TextIndex {
         return new String(a);
     }
 
-    public static final class Hit { public int section, start, len; public String before, match, after; }
+    public static class Hit { public int section, start, len; public String before, match, after; }
 
     /** foldedText is {@link #fold} of the text. */
     public static List<Hit> find(String text, String foldedText, String q, int section, int max, int[] breaks) {

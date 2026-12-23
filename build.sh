@@ -4,6 +4,7 @@ set -e
 T=${TC:-/home/claude/tc}
 export LD_LIBRARY_PATH=$T/bt/linux-x86/lib64
 JAR=$T/aj/android-34/android.jar
+JAVA_JAR=$T/aj/android-36/android.jar     # the words of a PDF can be read since Android 15 (PdfText checks before it does)
 VC=${VC:-1}
 VN=${VN:-1.0}
 cd "$(dirname "$0")"
@@ -16,7 +17,7 @@ $AAPT link -o build/base.apk -I $JAR --manifest build/AndroidManifest.xml --min-
 mkdir -p build/apk && (cd build/apk && unzip -qo ../base.apk)
 cp -r assets build/apk/assets
 
-javac -nowarn -encoding UTF-8 -source 8 -target 8 -bootclasspath $JAR -cp $JAR -d build/classes $(find src -name '*.java') 2>&1 \
+javac -nowarn -encoding UTF-8 -source 8 -target 8 -bootclasspath $JAVA_JAR -cp $JAVA_JAR -d build/classes $(find src -name '*.java') 2>&1 \
   | grep -v -E "JAVA_TOOL|^Note:|bootstrap class path|source value 8|target value 8|To suppress warnings|^warning: \[options\]|^[0-9]+ warnings?$" || true
 [ -f build/classes/com/ev/folio/LibraryActivity.class ] || { echo "javac failed"; exit 1; }
 java -cp $T/bt/common/framework/dx.jar com.android.dx.command.Main --dex --min-sdk-version=26 \

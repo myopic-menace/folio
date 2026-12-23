@@ -119,6 +119,22 @@ public class TT { static int bad = 0;
       items = PdfOutline.read(f);
       ok(items.size() == 1 && items.get(0).page == 1 && items.get(0).title.equals("Second"), "contents " + (front.isEmpty() ? "as they should be" : "with other letters before the PDF starts"));
     }
+    // words in PDFs (3.3)
+    eq("a whole word", PdfWords.flat("a who-\r\nle word"), "a word cut at the end of a line is whole again");
+    eq("Anglo- Saxon", PdfWords.flat("Anglo-\r\nSaxon"), "a name's own hyphen stays");
+    eq("one two", PdfWords.flat("one\r\ntwo"), "lines are joined with a space");
+    ok(PdfWords.variants("don't").contains("don\u2019t") && PdfWords.variants("don't").get(0).equals("don't"), "a typed quote mark also looks for the printed one");
+    ok(PdfWords.variants("\"so\"").contains("\u201cso\u201d"), "double quote marks open and close");
+    ok(PdfWords.variants("'tis").contains("\u2019tis"), "a word that opens with the closing mark");
+    ok(PdfWords.variants("1914-18").contains("1914\u201318"), "a typed hyphen also looks for a dash");
+    ok(PdfWords.variants("  ").isEmpty() && PdfWords.variants("plain").size() == 1, "nothing extra for plain words");
+    TextIndex.Hit ph = new TextIndex.Hit();
+    PdfWords.quote(ph, "in the ", "caf\u00e9 by the sea", "cafe");
+    eq("in the |caf\u00e9| by the sea", ph.before + "|" + ph.match + "|" + ph.after, "a result shows the words as printed");
+    eq("held to-", PdfWords.firstPiece(" held to-") , "a short passage is found by all of it");
+    eq("held to", PdfWords.firstPiece("held to-\r\ngether"), "a cut word is looked for without its hyphen");
+    float[] ev = PdfWords.even(new float[]{0, 10, 50, 20, 0, 34, 50, 40});
+    ok(Math.abs((ev[3] - ev[1]) - (ev[7] - ev[5])) < 0.01f, "marks on two lines are equally tall");
     System.out.println(bad == 0 ? "ALL GOOD" : bad + " FAILED");
     if (bad > 0) System.exit(1);
   }

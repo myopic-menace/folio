@@ -14,7 +14,9 @@ import java.util.concurrent.*;
 
 /** Continuous vertical PDF view with pinch / double-tap zoom, rendered with the platform PdfRenderer. */
 public class PdfView extends View {
-    public interface Listener { void onReady(int count); void onPage(int page, int count); void onTap(); void onError(boolean locked); }
+    public interface Listener { void onReady(int count); void onPage(int page, int count); void onTap(); void onError(boolean locked);
+        /** A highlight was tapped; words were picked (null: no longer), or are being picked right now. */
+        void onHighlight(Store.Highlight h); void onSelect(PdfText.Sel s, boolean moving); void onNoWords(int page); }
 
     final Store.Book book;
     final Listener listener;
@@ -43,6 +45,8 @@ public class PdfView extends View {
     final GestureDetector gd;
     final ScaleGestureDetector sgd;
     boolean scaling;
+    /** The place on the screen was come to by turning pages, not by a jump (the slider, contents, a search result). */
+    boolean byHand;
     ValueAnimatorLite zoomAnim;
     volatile boolean closed;
     /** Uniform crop (fractions of the page: left, top, right, bottom) when auto-crop is on. */
@@ -50,6 +54,8 @@ public class PdfView extends View {
     boolean cropOn;
     float warmth;
     Runnable onCropReady;
+    /** The words of the document, or null on phones that can't read them. */
+    PdfText text;
 
     public PdfView(Context c, Store.Book b, Listener l) {
         super(c);
@@ -65,6 +71,7 @@ public class PdfView extends View {
             @Override public boolean onDown(MotionEvent e) { scroller.forceFinished(true); return true; }
             @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
                 if (scaling) return true;
+                byHand = true;
                 scrollByPx(dx, dy);
                 return true;
             }
@@ -73,7 +80,18 @@ public class PdfView extends View {
                 postInvalidateOnAnimation();
                 return true;
             }
-            @Override public boolean onSingleTapConfirmed(MotionEvent e) { listener.onTap(); return true; }
+            @Override public boolean onSingleTapUp(MotionEvent e) {
+                tapDone = sel != null;
+                if (tapDone) clearSelection();
+                return true;
+            }
+            @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (tapDone) { tapDone = false; return true; }
+                Store.Highlight hl = highlightAt(e.getX(), e.getY());
+                if (hl != null) listener.onHighlight(hl); else listener.onTap();
+                return true;
+            }
+            @Override public void onLongPress(MotionEvent e) { if (!scaling) pickWord(e.getX(), e.getY()); }
             @Override public boolean onDoubleTap(MotionEvent e) {
                 animateZoom(zoom > 1.3f ? 1f : 2.5f, e.getX(), e.getY());
                 return true;
@@ -235,7 +253,9 @@ public class PdfView extends View {
         }
         contentH = y - gap + padBottom;
         cache.evictAll();
+        boolean was = byHand;
         goToPage(keepPage, keepOff);
+        byHand = was;
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) { relayout(); }
@@ -277,6 +297,7 @@ public class PdfView extends View {
     }
 
     public void goToPage(int page, float offset) {
+        byHand = false;
         if (tops == null) { pendingPage = page; pendingOff = offset; return; }
         page = Math.max(0, Math.min(count - 1, page));
         // the top of a page shows a sliver of the gap above it; a place further down comes back exactly where it was
@@ -290,6 +311,7 @@ public class PdfView extends View {
         if (sy >= maxY() - 1 && count > 0) p = count - 1;
         if (p != curPage) { curPage = p; listener.onPage(p, count); }
         invalidate();
+        if (sel != null && drag == 0 && selMoved != null) selMoved.run();
         if (!scaling) requestVisible();
     }
 
@@ -333,6 +355,7 @@ public class PdfView extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if (dragHandles(e)) return true;
         sgd.onTouchEvent(e);
         gd.onTouchEvent(e);
         if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) requestVisible();
@@ -361,8 +384,264 @@ public class PdfView extends View {
                 src.set(0, 0, b.getWidth(), b.getHeight());
                 c.drawBitmap(b, src, r, bmpPaint);
             }
+            drawMarks(c, i);
+        }
+        drawHandles(c);
+    }
+
+    // ---------------- highlights, search results and picked words ----------------
+
+    /** One path for all boxes of a passage, so that lines standing close don't get a darker band where their boxes meet. */
+    final Path marks = new Path();
+    final Paint mark = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** The search results on the page they are on, and the one that is being looked at. */
+    List<PdfText.Hit> hits = Collections.emptyList();
+    PdfText.Hit hit;
+
+    /** The accent is nearly white, so on white pages the teal of the Paper theme stands in for it, as in books. */
+    int accent() { return night ? Ui.ACCENT : Color.parseColor(ReaderActivity.THEMES[3][3]); }
+
+    float toX(int i, float x) { return (x - cl * pw[i]) / cw(i) * getWidth() * zoom - sx; }
+    float toY(int i, float y) { return (tops[i] + (y - ct * ph[i]) / ch(i) * hs[i]) * zoom - sy; }
+    int fromX(int i, float vx) { return Math.round(Math.max(0, Math.min(pw[i], (vx + sx) / zoom / getWidth() * cw(i) + cl * pw[i]))); }
+    int fromY(int i, float vy) { return Math.round(Math.max(0, Math.min(ph[i], ((vy + sy) / zoom - tops[i]) / hs[i] * ch(i) + ct * ph[i]))); }
+
+    /**
+     * Colours the words the way a marker does: on a white page the ink stays black (multiply), on a dark one the light
+     * letters stay light (screen). The strengths are the book reader's.
+     */
+    void wash(Canvas c, int page, float[] b, int color, float strength) {
+        marks.rewind();
+        float round = Ui.dp(2);
+        for (int k = 0; k + 3 < b.length; k += 4) marks.addRoundRect(toX(page, b[k]), toY(page, b[k + 1]), toX(page, b[k + 2]), toY(page, b[k + 3]), round, round, Path.Direction.CW);
+        int from = night ? 0 : 255;
+        mark.setStyle(Paint.Style.FILL);
+        mark.setColor(Color.rgb(Math.round(from + (Color.red(color) - from) * strength), Math.round(from + (Color.green(color) - from) * strength), Math.round(from + (Color.blue(color) - from) * strength)));
+        mark.setBlendMode(night ? BlendMode.SCREEN : BlendMode.MULTIPLY);
+        c.drawPath(marks, mark);
+        mark.setBlendMode(null);
+    }
+
+    void drawMarks(Canvas c, int i) {
+        c.save();
+        c.clipRect(r);
+        for (Store.Highlight h : book.highlights) {
+            float[] b = h.boxes();
+            if (b == null || h.page() != i) continue;
+            wash(c, i, b, Marks.hlColor(h.color), night ? 0.30f : 0.42f);
+            if (h.note == null) continue;
+            // a dotted line under words with a note, as in a book
+            mark.setColor(night ? 0xFFA9B5CA : 0xFF6B7480);
+            float d = Ui.dp(2);
+            for (int k = 0; k + 3 < b.length; k += 4) {
+                float y = toY(i, b[k + 3]) + d / 2, x1 = toX(i, b[k + 2]);
+                for (float x = toX(i, b[k]) + d / 2; x < x1; x += 2 * d) c.drawCircle(x, y, d / 2, mark);
+            }
+        }
+        for (PdfText.Hit x : hits) if (x.section == i) wash(c, i, x.rects, accent(), x == hit ? 0.55f : 0.20f);
+        if (sel != null && sel.page == i) wash(c, i, selBoxes, accent(), 0.34f);
+        c.restore();
+    }
+
+    Store.Highlight highlightAt(float vx, float vy) {
+        if (tops == null) return null;
+        float near = Ui.dp(4);
+        for (int k = book.highlights.size() - 1; k >= 0; k--) {
+            Store.Highlight h = book.highlights.get(k);
+            float[] b = h.boxes();
+            int i = h.page();
+            if (b == null || i < 0 || i >= count) continue;
+            for (int n = 0; n + 3 < b.length; n += 4)
+                if (vx >= toX(i, b[n]) - near && vx <= toX(i, b[n + 2]) + near && vy >= toY(i, b[n + 1]) - near && vy <= toY(i, b[n + 3]) + near) return h;
+        }
+        return null;
+    }
+
+    /** Brings a place on a page into view: it stays put when it is comfortably on the screen, else it goes a third of the way down. The top `room` of the screen may be covered. */
+    void show(int page, float[] b, int room) {
+        byHand = false;
+        if (tops == null || b == null || b.length < 4 || page < 0 || page >= count) { goToPage(page, 0); return; }
+        scroller.forceFinished(true);
+        if (zoomAnim != null) zoomAnim.cancel();
+        float y0 = toY(page, b[1]), y1 = toY(page, b[3]), x0 = toX(page, b[0]), x1 = toX(page, b[2]);
+        if (y0 < room || y1 > getHeight() * 0.72f) sy += y0 - getHeight() * 0.33f;
+        if (x0 < Ui.dp(12) || x1 > getWidth() - Ui.dp(12)) sx += (x0 + x1) / 2 - getWidth() / 2f;
+        clamp();
+        changed();
+    }
+
+    PdfText.Sel sel;
+    float[] selBoxes;
+    /** Told when the page moves under the picked words. */
+    Runnable selMoved;
+    /** A tap that only let go of the picked words. */
+    boolean tapDone;
+    /** Dragging: 1 the start, 2 the end, 0 nothing. The other end stays at (stayX, stayY), in points. */
+    int drag;
+    int stayX, stayY;
+    /** From the finger to the place in the text it is moving, and where the finger is. */
+    float grabX, grabY, fingerX, fingerY;
+    boolean pressing, asking, askAgain;
+    float pressX, pressY;
+    /** Each new pick makes the answers still on their way to an older one void. */
+    int pick;
+    android.widget.Magnifier lens;
+
+    void pickWord(final float vx, final float vy) {
+        if (text == null || tops == null) return;
+        final int i = pageAt((vy + sy) / zoom);
+        float y = (vy + sy) / zoom;
+        if (y < tops[i] || y > tops[i] + hs[i]) return;
+        clearSelection();
+        final int px = fromX(i, vx), py = fromY(i, vy), mine = ++pick;
+        pressing = true;
+        pressX = fingerX = vx; pressY = fingerY = vy;
+        text.word(i, px, py, new PdfText.Got<PdfText.Sel>() { public void got(PdfText.Sel s) {
+            if (mine != pick) return;
+            if (s == null) { pressing = false; listener.onNoWords(i); return; }
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            setSelection(s, pressing);
+        } });
+    }
+
+    void setSelection(PdfText.Sel s, boolean moving) {
+        sel = s;
+        selBoxes = PdfWords.even(s.rects);
+        invalidate();
+        listener.onSelect(s, moving);
+    }
+
+    void clearSelection() {
+        pick++;
+        drag = 0;
+        pressing = false;
+        removeCallbacks(edge);
+        dropLens();
+        if (sel == null) return;
+        sel = null;
+        invalidate();
+        listener.onSelect(null, false);
+    }
+
+    /** The boxes of the picked words on the screen, for the menu that floats beside them. */
+    void selectionBounds(Rect out) {
+        out.setEmpty();
+        if (sel == null || tops == null) return;
+        for (int k = 0; k + 3 < selBoxes.length; k += 4)
+            out.union(Math.round(toX(sel.page, selBoxes[k])), Math.round(toY(sel.page, selBoxes[k + 1])), Math.round(toX(sel.page, selBoxes[k + 2])), Math.round(toY(sel.page, selBoxes[k + 3])));
+        out.bottom += Ui.dp(22);        // the handles
+        if (!out.intersect(0, padTop, getWidth(), getHeight())) out.set(getWidth() / 2, getHeight() / 2, getWidth() / 2 + 1, getHeight() / 2 + 1);
+    }
+
+    static final int HANDLE = 10;       // dp, half its width
+
+    /** Where a handle hangs: under the line its end of the passage is on. */
+    float handleX(boolean end) { return toX(sel.page, end ? sel.bx : sel.ax); }
+    float handleY(boolean end) { return toY(sel.page, selBoxes[end ? selBoxes.length - 1 : 3]); }
+
+    void drawHandles(Canvas c) {
+        if (sel == null) return;
+        mark.setColor(accent());
+        mark.setStyle(Paint.Style.FILL);
+        float d = Ui.dp(HANDLE);
+        for (int k = 0; k < 2; k++) {
+            boolean end = k == 1;
+            float x = handleX(end), y = handleY(end), cx = x + (end ? d : -d);
+            // a drop whose tip is the exact place, as Android draws its own
+            c.drawCircle(cx, y + d, d, mark);
+            c.drawRect(Math.min(x, cx), y, Math.max(x, cx), y + d, mark);
         }
     }
+
+    /** Takes the touches that move a handle, or that go on from the long press that picked a word. */
+    boolean dragHandles(MotionEvent e) {
+        int what = e.getActionMasked();
+        fingerX = e.getX(); fingerY = e.getY();
+        if (what == MotionEvent.ACTION_DOWN) {
+            drag = 0;
+            if (sel == null) return false;
+            float d = Ui.dp(HANDLE), reach = Ui.dp(24);
+            float da = dist(handleX(false) - d, handleY(false) + d), db = dist(handleX(true) + d, handleY(true) + d);
+            if (Math.min(da, db) > reach) return false;
+            scroller.forceFinished(true);
+            grab(da < db ? 1 : 2);
+            getParent().requestDisallowInterceptTouchEvent(true);
+            return true;
+        }
+        if (drag == 0 && pressing && sel != null && what == MotionEvent.ACTION_MOVE && Math.hypot(fingerX - pressX, fingerY - pressY) > Ui.dp(12)) {
+            // the finger never left after the long press: it goes on to the end of the passage, or back to its start
+            boolean back = fingerY < pressY - Ui.dp(12) || Math.abs(fingerY - pressY) <= Ui.dp(12) && fingerX < pressX;
+            grab(back ? 1 : 2);
+            grabX = 0;
+            grabY = 0;
+        }
+        if (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL) {
+            boolean was = drag != 0, held = pressing;
+            pressing = false;
+            drag = 0;
+            removeCallbacks(edge);
+            dropLens();
+            if (was || held && sel != null) { if (sel != null) listener.onSelect(sel, asking); }
+            if (was) requestVisible();
+            // the end of a long press still goes to the detectors, which saw it begin
+            return was && !held;
+        }
+        if (drag == 0) return false;
+        if (what == MotionEvent.ACTION_MOVE) { extend(); postOnAnimation(edge); }
+        return true;
+    }
+
+    float dist(float x, float y) { return (float) Math.hypot(fingerX - x, fingerY - y); }
+
+    void grab(int which) {
+        drag = which;
+        boolean end = which == 2;
+        stayX = end ? sel.ax : sel.bx; stayY = end ? sel.ay : sel.by;
+        grabX = handleX(end) - fingerX;
+        grabY = toY(sel.page, end ? sel.by : sel.ay) - fingerY;
+        listener.onSelect(sel, true);
+    }
+
+    /** Asks for the words up to the finger, one question at a time: a long page takes a moment. */
+    void extend() {
+        if (sel == null || drag == 0) return;
+        if (asking) { askAgain = true; return; }
+        asking = true;
+        final int i = sel.page, mine = pick;
+        int x = fromX(i, fingerX + grabX), y = fromY(i, fingerY + grabY);
+        // both at one point would mean "the word here"
+        if (x == stayX && y == stayY) x = stayX > 0 ? stayX - 1 : 1;
+        showLens(i, x, y);
+        text.select(i, stayX, stayY, x, y, new PdfText.Got<PdfText.Sel>() { public void got(PdfText.Sel s) {
+            asking = false;
+            if (mine != pick || sel == null) return;
+            boolean again = askAgain && drag != 0;
+            askAgain = false;
+            if (s != null) setSelection(s, drag != 0 || pressing); else if (drag == 0) listener.onSelect(sel, false);
+            if (again) extend();
+        } });
+    }
+
+    /** While the finger is close to the top or the bottom of the screen, the page moves along. */
+    final Runnable edge = new Runnable() { public void run() {
+        if (drag == 0 || sel == null) return;
+        float room = Ui.dp(64), by = fingerY < room ? fingerY - room : fingerY > getHeight() - room ? fingerY - (getHeight() - room) : 0;
+        if (by == 0) return;
+        float was = sy;
+        scrollByPx(0, by * 0.14f);
+        if (sy == was) return;
+        extend();
+        removeCallbacks(this);
+        postOnAnimation(this);
+    } };
+
+    void showLens(int page, int x, int y) {
+        if (!isHardwareAccelerated()) return;
+        if (lens == null) lens = new android.widget.Magnifier.Builder(this).build();
+        lens.show(Math.max(0, Math.min(getWidth(), toX(page, x))), Math.max(0, Math.min(getHeight(), toY(page, y) - Ui.dp(6))));
+    }
+
+    void dropLens() { if (lens != null) { lens.dismiss(); lens = null; } }
 
     Bitmap best(int i) {
         int W = getWidth();
@@ -424,6 +703,8 @@ public class PdfView extends View {
     public void close() {
         if (closed) return;
         closed = true;
+        dropLens();
+        removeCallbacks(edge);
         scroller.forceFinished(true);
         if (zoomAnim != null) zoomAnim.cancel();
         worker.execute(new Runnable() { public void run() {

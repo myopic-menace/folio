@@ -750,7 +750,7 @@ final class Xlsx {
             for (String s : secs) { Boolean c = cond(s, v); if (c == null || c) { sec = s; break; } }
             if (sec == null) sec = secs.get(secs.size() - 1);
             if (secs.indexOf(sec) > 0 && v < 0) { v = -v; signed = false; }
-        } else if (v < 0 && secs.size() >= 2 && !secs.get(1).isEmpty()) { sec = secs.get(1); v = -v; signed = false; }
+        } else if (v < 0 && (secs.size() >= 3 || secs.size() == 2 && !secs.get(1).isEmpty())) { sec = secs.get(1); v = -v; signed = false; }
         else if (v == 0 && secs.size() >= 3) sec = secs.get(2);
         else sec = secs.get(0);
         if (sec.trim().equals("@") && secs.size() > 1) sec = secs.get(0);
@@ -787,6 +787,8 @@ final class Xlsx {
         }
         String p = pat.toString();
         String plain = stripLiterals(p).toLowerCase(Locale.ROOT);
+        // a number in a cell formatted as text shows as it is
+        if (plain.contains("@") && !plain.matches(".*[0#?].*")) { p = p.replaceFirst("(?<!\u0000)@", "General"); plain = "general"; }
         if (plain.contains("general")) {
             String g = general(Math.abs(v));
             String r = p.replaceFirst("(?i)general", java.util.regex.Matcher.quoteReplacement("\u0002"));
@@ -795,7 +797,8 @@ final class Xlsx {
         boolean date = elapsed > 0 || plain.matches(".*[ydhs].*") || (plain.contains("m") && !plain.matches(".*[0#?].*")) || plain.contains("am/pm") || plain.contains("a/p");
         if (date && !plain.matches(".*[0#?]e.*")) return new String[]{dateFmt(v, p, d1904), color};
         String num = numberFmt(v, p);
-        if (v < 0 && signed && !num.startsWith("-")) num = "-" + num;
+        // a small amount below zero that rounds to nothing is 0, not -0
+        if (v < 0 && signed && !num.startsWith("-") && !num.equals(numberFmt(0, p))) num = "-" + num;
         return new String[]{num, color};
     }
 
@@ -1024,13 +1027,14 @@ final class Xlsx {
         String ip = dot >= 0 ? np.substring(0, dot) : np, dp = dot >= 0 ? np.substring(dot + 1) : "";
         int scale = 0;
         while (ip.endsWith(",")) { scale++; ip = ip.substring(0, ip.length() - 1); }
+        while (dp.endsWith(",")) { scale++; dp = dp.substring(0, dp.length() - 1); }       // 0.0,, is in millions as well
         for (int i = 0; i < scale; i++) x /= 1000;
         boolean group = ip.contains(",");
         ip = ip.replace(",", "");
         dp = dp.replace(",", "");
         int decMax = 0, decMin = 0;
         for (int i = 0; i < dp.length(); i++) if (ph(dp.charAt(i))) { decMax++; if (dp.charAt(i) == '0') decMin = decMax; }
-        BigDecimal b = new BigDecimal(x).setScale(decMax, RoundingMode.HALF_UP);
+        BigDecimal b = new BigDecimal(x).round(new java.math.MathContext(15)).setScale(decMax, RoundingMode.HALF_UP);
         String s = b.toPlainString();
         String in = s, fr = "";
         int d = s.indexOf('.');
@@ -1073,7 +1077,9 @@ final class Xlsx {
         else if (k > 1) ex -= k - 1;
         double m = x / Math.pow(10, ex);
         String ms = fixed(m, mant);
-        if (ms.startsWith("10") && k <= 1 && !ms.startsWith("10.") || ms.equals("10")) { ex++; ms = fixed(m / 10, mant); }
+        // rounded up to one figure too many: 9.996 is 1.00E+1, not 10.00E+0
+        int step = k > 1 && ip.contains("#") ? k : 1;
+        if (parseDouble(ms.replace(",", ""), 0) >= Math.pow(10, Math.max(1, k))) { ex += step; ms = fixed(m / Math.pow(10, step), mant); }
         return ms + "E" + (ex < 0 ? "-" : sign) + pad(Math.abs(ex), Math.max(1, ed.length()));
     }
 

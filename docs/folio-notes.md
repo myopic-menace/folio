@@ -23,7 +23,21 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 3.2: Duskfall 2.1 look (details below).
 - 3.2.1: cleanup, nothing to see: code nothing used was removed, with the floating "Continue reading" card that the header had replaced (`updatePill` is `updateHero` now) and `Fx`'s empty calls.
 - 3.2.2: bug hunt by reading the code (details below).
+- 3.2.3: deep audit with page tests, damaged files and LibreOffice comparisons (details below).
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
+
+## 3.2.3 — deep audit (Dec 23 2026)
+
+- **Page width**: `W()` in folio.js is the body's exact width (`PW`, set in `measure()`), not `window.innerWidth`, which is a whole number. 1080 px at 2.625 is 411.43 wide, and every page drifted by the difference.
+- **Direction**: `start()` reads the book's direction, then pins html and body to left-to-right (`folio-ltr`, `folio-rtl` for the children) and horizontal writing, because columns otherwise grow where a page can't be moved to.
+- **Tables** (`fitBookTables`): `folio-small`, `folio-smaller`, then `folio-tight` (words break). Notes only in the paged layout; in the scroll layout a note's table scrolls sideways.
+- **Black on black**: `BookCss` takes `!important` off text and background colours as a page or style sheet is served. `markInk` gives inline black SVG drawings `folio-ink`, the class Optimize gives pictures.
+- **Search** compares `TextIndex.fold` (one kind of quote and dash, no accents). It must keep every character one character. `untag` reads tags as a browser does; the text has to match folio.js's `index()` letter for letter (checked on 166 chapters of the test set).
+- **Plain text**: `TextHead.width` finds the width the lines were cut at and `flow` joins them. `oldWrapped` is the 3.2.2 rule and only decides where a long book is cut into parts, like `CUT`. Don't tidy either away.
+- **PDF place**: `pageOffset()` can be below 0 (the current page is the one a third of the way down the screen).
+- **Library sorting** uses keys noted beforehand (`SortKey`), since a sync changes books on another thread.
+- **Excel formats** were compared with LibreOffice, 59 formats and 23 values. What still differs is on purpose (Excel's own 1900 dates, "1." for `#.##`, #### for negative times).
+- Tests: more in `test/TT.java` and `test/NT.java`.
 
 ## 3.2.2 — bug hunt (Dec 22 2026)
 

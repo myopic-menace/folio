@@ -410,49 +410,46 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             }
         }
         final String sort = SORT_KEYS[sortIdx()];
-        // each book's title and author keys are worked out once, not again for every comparison
-        final java.util.IdentityHashMap<Store.Book, String> tk = new java.util.IdentityHashMap<>(), ak = new java.util.IdentityHashMap<>();
-        for (Store.Book b : out) {
-            tk.put(b, titleKey(b.title));
-            if (sort.equals("author")) ak.put(b, sortAuthor(b));
-        }
+        // what books are sorted by is noted once: it is quicker, and a sync or Optimize that changes a book meanwhile can't upset the sorting
+        final java.util.IdentityHashMap<Store.Book, SortKey> keys = new java.util.IdentityHashMap<>();
+        for (Store.Book b : out) keys.put(b, new SortKey(b, sort));
         Collections.sort(out, new Comparator<Store.Book>() {
-            int titleCmp(Store.Book a, Store.Book b) { return natural(tk.get(a), tk.get(b)); }
-            public int compare(Store.Book a, Store.Book b) {
+            public int compare(Store.Book x, Store.Book y) {
+                SortKey a = keys.get(x), b = keys.get(y);
+                int c = 0;
                 switch (sort) {
-                    case "title": return titleCmp(a, b);
-                    case "author": {
-                        int c = ak.get(a).compareToIgnoreCase(ak.get(b));
-                        return c != 0 ? c : titleCmp(a, b);
-                    }
-                    case "series": {
-                        boolean sa = a.series != null, sb = b.series != null;
-                        if (sa != sb) return sa ? -1 : 1;
-                        if (sa) {
-                            int c = a.series.compareToIgnoreCase(b.series);
-                            if (c != 0) return c;
-                            c = Float.compare(a.seriesIndex, b.seriesIndex);
-                            if (c != 0) return c;
-                        }
-                        return titleCmp(a, b);
-                    }
-                    case "progress": {
-                        float pa = a.finished ? 2 : a.progress, pb = b.finished ? 2 : b.progress;
-                        int c = Float.compare(pb, pa);
-                        return c != 0 ? c : titleCmp(a, b);
-                    }
+                    case "title": break;
+                    case "author": c = a.author.compareToIgnoreCase(b.author); break;
+                    case "series":
+                        if ((a.series == null) != (b.series == null)) return a.series != null ? -1 : 1;
+                        if (a.series != null) c = a.series.compareToIgnoreCase(b.series);
+                        if (c == 0 && a.series != null) c = Float.compare(a.seriesIndex, b.seriesIndex);
+                        break;
+                    case "progress": c = Float.compare(b.progress, a.progress); break;
                     case "size": return Long.compare(b.size, a.size);
-                    case "year": {
-                        // oldest first; books without a year go last
-                        int ya = a.year > 0 ? a.year : Integer.MAX_VALUE, yb = b.year > 0 ? b.year : Integer.MAX_VALUE;
-                        return ya != yb ? Integer.compare(ya, yb) : titleCmp(a, b);
-                    }
+                    case "year": c = Integer.compare(a.year, b.year); break;      // oldest first; books without a year go last
                     case "added": return Long.compare(b.added, a.added);
                     default: return Long.compare(Math.max(b.opened, b.added), Math.max(a.opened, a.added));
                 }
+                return c != 0 ? c : natural(a.title, b.title);
             }
         });
         return out;
+    }
+
+    static final class SortKey {
+        final String title, author, series;
+        final float seriesIndex, progress;
+        final long size, added, opened;
+        final int year;
+        SortKey(Store.Book b, String sort) {
+            title = titleKey(b.title);
+            author = sort.equals("author") ? sortAuthor(b) : "";
+            series = b.series; seriesIndex = b.seriesIndex;
+            progress = b.finished ? 2 : b.progress;
+            size = b.size; added = b.added; opened = b.opened;
+            year = b.year > 0 ? b.year : Integer.MAX_VALUE;
+        }
     }
 
     static boolean has(String s, String q) { return s != null && fold(s).contains(q); }
@@ -472,6 +469,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         }
         String l = s.toLowerCase(Locale.ROOT);
         for (int i = 0; i < l.length(); i++) if (l.charAt(i) > 0x7f) { l = MARKS.matcher(java.text.Normalizer.normalize(l, java.text.Normalizer.Form.NFD)).replaceAll(""); break; }
+        l = l.replace('\u2019', '\'').replace('\u2018', '\'').replace('\u201c', '"').replace('\u201d', '"').replace('\u2013', '-').replace('\u2014', '-');   // "ender's" finds "Ender\u2019s"
         synchronized (FOLDED) { FOLDED.put(s, l); }
         return l;
     }
@@ -1789,6 +1787,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         sliderRow.addView(sl);
         SeekBar sb = new SeekBar(this);
         sb.setMax(15);
+        sb.setContentDescription("Max stretch");
         sb.setProgress(st.maxStretch());
         Ui.styleSlider(sb, null);
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -3168,7 +3167,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         col.addView(sub);
         if (!canWrite(f.uri)) {
             TextView ro = Ui.text(this, "Read only · Allow changes", 13, Ui.MINT_SOFT, Ui.SEMI);
-            ro.setPadding(0, Ui.dp(6), Ui.dp(8), Ui.dp(4));
+            ro.setPadding(0, Ui.dp(12), Ui.dp(8), Ui.dp(12));
             ro.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { Sheet.dismissCurrent(); askWrite(f, null, null); } });
             col.addView(ro);
         }

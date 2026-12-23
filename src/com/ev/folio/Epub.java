@@ -26,16 +26,39 @@ public final class Epub implements Closeable {
     final Map<String, Float> positions = new HashMap<>();
 
     public Epub(File f) throws Exception {
-        zip = new ZipFile(f);
-        String opf = null;
-        XmlPullParser p = parser(entry("META-INF/container.xml"));
-        while (p.next() != XmlPullParser.END_DOCUMENT) {
-            if (p.getEventType() == XmlPullParser.START_TAG && local(p.getName()).equals("rootfile")) {
-                opf = attr(p, "full-path");
-                break;
-            }
+        zip = openZip(f);
+        boolean ok = false;
+        try { read(); ok = true; }
+        finally { if (!ok) close(); }
+    }
+
+    /** A zip whose file names aren't UTF-8 is refused by Java; read letter for letter it opens, and its other files are fine. */
+    static ZipFile openZip(File f) throws IOException {
+        try { return new ZipFile(f); }
+        catch (ZipException | IllegalArgumentException e) {
+            try { return new ZipFile(f, java.nio.charset.StandardCharsets.ISO_8859_1); } catch (ZipException | IllegalArgumentException e2) { throw e; }
         }
-        if (opf == null) throw new IOException("No OPF");
+    }
+
+    /** The package file: named in container.xml, or, when that is missing or damaged, the one the zip holds. */
+    private String opfPath() throws IOException {
+        try {
+            XmlPullParser p = parser(entry("META-INF/container.xml"));
+            while (p.next() != XmlPullParser.END_DOCUMENT) {
+                if (p.getEventType() != XmlPullParser.START_TAG || !local(p.getName()).equals("rootfile")) continue;
+                String full = attr(p, "full-path");
+                if (full != null && !full.isEmpty()) return full.startsWith("/") ? full.substring(1) : full;
+            }
+        } catch (Exception ignored) {}
+        for (Enumeration<? extends ZipEntry> en = zip.entries(); en.hasMoreElements(); ) {
+            String n = en.nextElement().getName();
+            if (n.toLowerCase(Locale.ROOT).endsWith(".opf")) return n.replace('\\', '/');
+        }
+        throw new IOException("No OPF");
+    }
+
+    private void read() throws Exception {
+        String opf = opfPath();
         opfDir = opf.contains("/") ? opf.substring(0, opf.lastIndexOf('/') + 1) : "";
         parseOpf(opf);
         for (Chapter c : spine) totalSize += c.size;
@@ -57,7 +80,9 @@ public final class Epub implements Closeable {
             Enumeration<? extends ZipEntry> en = zip.entries();
             while (en.hasMoreElements()) {
                 ZipEntry z = en.nextElement();
-                if (z.getName().equalsIgnoreCase(path)) { e = z; break; }
+                // also names written with Windows slashes, or with the % codes of a link still in them
+                String n = z.getName().replace('\\', '/');
+                if (n.equalsIgnoreCase(path) || n.indexOf('%') >= 0 && resolve("", n).equalsIgnoreCase(path)) { e = z; break; }
             }
         }
         if (e == null) throw new FileNotFoundException(path);

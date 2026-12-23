@@ -250,12 +250,25 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
 
     @Override protected void onDestroy() { super.onDestroy(); if (pdf != null) pdf.close(); }
 
+    void turn(int dir) {
+        pdf.scroller.forceFinished(true);
+        pdf.scroller.startScroll((int) pdf.sx, (int) pdf.sy, 0, (int) (pdf.getHeight() * 0.85f) * dir, 260);
+        pdf.postInvalidateOnAnimation();
+    }
+
+    /** Page Up, Page Down, Space and the arrows of a keyboard or a page turner. While the bars are up, the arrows move between buttons. */
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        int t = ReaderActivity.turnKey(e.getKeyCode(), e);
+        if (t != 0 && !barsShown && Sheet.current == null && count > 0) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) turn(t);
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
     @Override public boolean onKeyDown(int code, KeyEvent e) {
         if (st.volumeKeys() && Sheet.current == null && count > 0 && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
-            pdf.scroller.forceFinished(true);
-            int dy = (int) (pdf.getHeight() * 0.85f) * (code == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1);
-            pdf.scroller.startScroll((int) pdf.sx, (int) pdf.sy, 0, dy, 260);
-            pdf.postInvalidateOnAnimation();
+            turn(code == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1);
             return true;
         }
         return super.onKeyDown(code, e);

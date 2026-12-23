@@ -280,7 +280,7 @@ public class PdfView extends View {
         if (tops == null) { pendingPage = page; pendingOff = offset; return; }
         page = Math.max(0, Math.min(count - 1, page));
         // the top of a page shows a sliver of the gap above it; a place further down comes back exactly where it was
-        sy = (tops[page] + offset * hs[page] - (offset > 0 ? 0 : page == 0 ? padTop : Ui.dp(4))) * zoom;
+        sy = (tops[page] + offset * hs[page] - (offset != 0 ? 0 : page == 0 ? padTop : Ui.dp(4))) * zoom;
         clamp();
         changed();
     }
@@ -305,10 +305,14 @@ public class PdfView extends View {
 
     public int currentPage() { return Math.max(0, curPage); }
 
+    /**
+     * How far down the current page the top of the screen is, as a part of its height. Below 0 while the end of the page before
+     * is still at the top (the current page is the one a third of the way down): without that, a PDF came back up to a third of a screen further on.
+     */
     public float pageOffset() {
         if (tops == null || curPage < 0 || hs[curPage] <= 0) return 0;
         float top = sy / zoom;
-        return Math.max(0, Math.min(1, (top - tops[curPage]) / hs[curPage]));
+        return Math.max(-20, Math.min(1, (top - tops[curPage]) / hs[curPage]));
     }
 
     public float progress() {

@@ -185,6 +185,14 @@ public final class Importer {
         o.inSampleSize = sample;
         Bitmap bm = BitmapFactory.decodeByteArray(data, 0, data.length, o);
         if (bm == null) return false;
+        if (bm.hasAlpha()) {
+            // a JPEG has no see-through parts: they would turn black, under a title that is often black too
+            Bitmap w = Bitmap.createBitmap(bm.getWidth(), bm.getHeight(), Bitmap.Config.ARGB_8888);
+            w.eraseColor(Color.WHITE);
+            new android.graphics.Canvas(w).drawBitmap(bm, 0, 0, null);
+            bm.recycle();
+            bm = w;
+        }
         if (bm.getWidth() > 480) {
             Bitmap s = Bitmap.createScaledBitmap(bm, 480, Math.round(480f * bm.getHeight() / bm.getWidth()), true);
             bm.recycle();

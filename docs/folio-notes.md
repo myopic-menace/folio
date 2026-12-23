@@ -23,6 +23,7 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 3.2: Duskfall 2.1 look (details below).
 - 3.2.1: cleanup, nothing to see: code nothing used was removed, with the floating "Continue reading" card that the header had replaced (`updatePill` is `updateHero` now) and `Fx`'s empty calls.
 - 3.2.2: bug hunt by reading the code (details below).
+- 3.2.3: deep audit with page tests, damaged files and LibreOffice comparisons (details below).
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
 ## 3.2.3 — deep audit (Dec 23 2026)

@@ -115,7 +115,7 @@ final class Marks {
             si.setType("text/plain");
             String body = "“" + hl.text + "”\n— " + book.title + (book.author != null && !book.author.isEmpty() ? ", " + book.author : "");
             if (hl.note != null && !hl.note.trim().isEmpty()) body += "\n\n" + hl.note;
-            si.putExtra(Intent.EXTRA_TEXT, body);
+            si.putExtra(Intent.EXTRA_TEXT, fits(body));
             a.startActivity(Intent.createChooser(si, "Share highlight"));
         } });
         acts.addView(share);
@@ -166,7 +166,7 @@ final class Marks {
     static void list(final Activity a, ListView lv, final Store.Book book, final Row on) {
         final List<Store.Highlight> items = book.highlights;
         if (items.size() > 1) lv.addFooterView(Sheet.row(a, Ic.COPY, "Share all highlights", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
-            Intent si = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, book.title).putExtra(Intent.EXTRA_TEXT, allText(book, on));
+            Intent si = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, book.title).putExtra(Intent.EXTRA_TEXT, fits(allText(book, on)));
             a.startActivity(Intent.createChooser(si, "Share highlights"));
         } }), null, false);
         lv.setAdapter(new BaseAdapter() {
@@ -240,8 +240,16 @@ final class Marks {
         return sb.toString();
     }
 
+    /** Android refuses to hand over much more than this at once, and closes the app that tries. */
+    static final int MOST = 100000;
+    static String fits(String s) {
+        if (s.length() <= MOST) return s;
+        int cut = Character.isHighSurrogate(s.charAt(MOST - 1)) ? MOST - 1 : MOST;
+        return s.substring(0, cut) + "…\n\n(The rest was too long to share.)";
+    }
+
     static void lookUp(Activity a, String text) {
-        text = text.trim();
+        text = fits(text.trim());
         if (text.isEmpty()) return;
         Intent pi = new Intent(Intent.ACTION_PROCESS_TEXT);
         pi.setType("text/plain");

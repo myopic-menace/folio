@@ -303,6 +303,8 @@
     }
     return false;
   }
+  /** One character in small letters, always one character, as in the app's own index. */
+  function lowerOf(ch) { var l = ch.toLowerCase(); return l.length === 1 ? l : ch; }
   function index() {
     if (IDX) return IDX;
     var chars = [], nodes = [], offs = [];
@@ -320,7 +322,7 @@
       }
     }
     var lower = new Array(chars.length);
-    for (var k = 0; k < chars.length; k++) { var l = chars[k].toLowerCase(); lower[k] = l.length === 1 ? l : chars[k]; }
+    for (var k = 0; k < chars.length; k++) lower[k] = lowerOf(chars[k]);
     IDX = { text: chars.join(''), lower: lower.join(''), nodes: nodes, offs: offs };
     return IDX;
   }
@@ -338,8 +340,8 @@
     return lo;
   }
   /** Wraps [start,end) of the index in elements made by make(); returns them in document order. */
-  function wrapRange(start, end, make) {
-    var I = index();
+  function wrapRange(start, end, make, at) {
+    var I = at || index();
     end = Math.min(end, I.text.length);
     if (start >= end) return [];
     var segs = [], i = start;
@@ -453,14 +455,27 @@
   }
   function markOf(id) { return document.querySelector('mark[data-hl="' + id + '"]'); }
   F.goHl = function (id, offset) { var m = markOf(id); F.goOffset(m ? pointIndex(m, 0) : offset); };
-  F.addHl = function (h) {
-    var at = whereHl(h);
+  function markHl(h, at, I) {
     wrapRange(at[0], at[1], function () {
       var m = document.createElement('mark');
       m.className = hlClass(h);
       m.setAttribute('data-hl', h.id);
       return m;
-    });
+    }, I);
+  }
+  /**
+   * All the highlights of a chapter as it opens. Finding a place takes reading the whole chapter, so it is read once and
+   * they are marked from the last to the first: marking one moves nothing before it. Where two overlap, one at a time.
+   */
+  function addHls(list) {
+    var I = index(), at = [], i;
+    for (i = 0; i < list.length; i++) at.push({ h: list[i], r: whereHl(list[i]) });
+    at.sort(function (a, b) { return a.r[0] - b.r[0]; });
+    for (i = 1; i < at.length; i++) if (at[i].r[0] < at[i - 1].r[1]) { list.forEach(F.addHl); return; }
+    for (i = at.length - 1; i >= 0; i--) markHl(at[i].h, at[i].r, I);
+  }
+  F.addHl = function (h) {
+    markHl(h, whereHl(h));
     if (F.paged && F.ready) { var p = F.page; measure(); if (F.page >= F.pages) setPage(F.pages - 1, false); else F.page = p; }
   };
   F.updateHl = function (h) {
@@ -473,7 +488,7 @@
   F.find = function (start, len, q) {
     unwrap('mark.folio-hit');
     var I = index();
-    q = (q || '').toLowerCase();
+    q = (q || '').split('').map(lowerOf).join('');
     if (I.lower.substr(start, len) !== q) {
       // fall back to the occurrence nearest the expected spot
       var best = -1, pos = I.lower.indexOf(q);
@@ -604,7 +619,7 @@
     if (zoomable()) applyZoom();
     freeze();
     applyFolds(P.folds);
-    if (P.hls) for (var i = 0; i < P.hls.length; i++) F.addHl(P.hls[i]);
+    if (P.hls && P.hls.length) addHls(P.hls);
     measure();
     // pictures still loading will change the layout: until the reader moves, the page belongs at the place asked for
     var early = document.readyState !== 'complete', placed = false;
@@ -747,8 +762,19 @@
     return false;
   }
   function insidePop(el) { for (var n = el; n; n = n.parentNode) if (n.classList && n.classList.contains('folio-pop')) return true; return false; }
+  /** A swipe that won't be finished: a second finger came down, or the system took the touch over. The page goes back. */
+  function dropSwipe() {
+    if (dragging && F.paged) setPage(F.page, true);
+    dragging = false;
+  }
+  document.addEventListener('touchcancel', function (e) {
+    dropSwipe();
+    if (pinch) { pinch.tg.style.transform = ''; pinch.tg.style.willChange = ''; pinch = null; }
+    multi = e.touches.length > 0;
+  }, { passive: true });
   document.addEventListener('touchstart', function (e) {
     multi = e.touches.length > 1;
+    if (multi) dropSwipe();
     if (e.touches.length === 2 && zoomable() && F.ready) {
       var tg = zTarget();
       if (tg) {

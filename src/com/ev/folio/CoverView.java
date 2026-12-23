@@ -87,6 +87,8 @@ public class CoverView extends View {
         // keyed by the file's timestamp too, so a re-extracted cover at the same path isn't served stale from cache
         String k = path == null ? null : keyOf(path);
         Bitmap cached = k == null ? null : CACHE.get(k);
+        // the same cover, dropped from the cache meanwhile: it is still in hand, so it doesn't blink
+        if (cached == null && k != null && k.equals(key) && bmp != null) { cached = bmp; CACHE.put(k, cached); }
         if (getAlpha() < 1f) { animate().cancel(); setAlpha(1f); }
         book = b;
         key = k;

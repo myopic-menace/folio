@@ -91,6 +91,8 @@ public final class Epub implements Closeable {
 
     public int spineIndexOf(String path) {
         for (int i = 0; i < spine.size(); i++) if (spine.get(i).path.equals(path)) return i;
+        // some books write a link in other capitals than the file it leads to
+        for (int i = 0; i < spine.size(); i++) if (spine.get(i).path.equalsIgnoreCase(path)) return i;
         return -1;
     }
 
@@ -250,7 +252,7 @@ public final class Epub implements Closeable {
         int depth = 1;
         while (depth > 0) {
             int ev = p.next();
-            if (ev == XmlPullParser.START_TAG) depth++;
+            if (ev == XmlPullParser.START_TAG) { depth++; if ("br".equalsIgnoreCase(local(p.getName()))) sb.append(' '); }
             else if (ev == XmlPullParser.END_TAG) depth--;
             else if (ev == XmlPullParser.TEXT) sb.append(p.getText());
             else if (ev == XmlPullParser.END_DOCUMENT) break;

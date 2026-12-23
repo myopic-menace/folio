@@ -30,14 +30,17 @@ final class Chart {
         X rich = t.find("rich");
         if (rich != null) {
             StringBuilder sb = new StringBuilder();
-            for (X p : rich.cs("p")) { String s = p.text().trim(); if (!s.isEmpty()) { if (sb.length() > 0) sb.append(' '); sb.append(s); } }
+            for (X p : rich.cs("p")) { String s = p.words(); if (!s.isEmpty()) { if (sb.length() > 0) sb.append(' '); sb.append(s); } }
             return sb.toString();
         }
         X v = t.find("v");
         return v == null ? null : v.text().trim();
     }
 
-    static List<String> strPts(X ref) {
+    static List<String> strPts(X ref) { return strPts(ref, false, false); }
+
+    /** The values a chart part keeps. With labels, numbers are written the way their cells show them: a date is stored as a day count. */
+    static List<String> strPts(X ref, boolean labels, boolean d1904) {
         List<String> out = new ArrayList<>();
         if (ref == null) return out;
         X cache = ref.find("strCache");
@@ -50,7 +53,11 @@ final class Chart {
         X pc = cache.c("ptCount");
         if (pc != null) n = pc.num("val", 0);
         Map<Integer, String> m = new TreeMap<>();
-        for (X pt : cache.cs("pt")) { X v = pt.c("v"); m.put(pt.num("idx", m.size()), v == null ? "" : v.text()); }
+        for (X pt : cache.cs("pt")) { X v = pt.c("v"); String t = v == null ? "" : v.text();
+            String code = !labels || cache.c("formatCode") == null && pt.attr("formatCode") == null ? null : pt.attr("formatCode", cache.c("formatCode") == null ? "" : cache.c("formatCode").text());
+            if (code != null) try { t = Xlsx.format(Double.parseDouble(t.trim()), code, d1904)[0].trim(); } catch (RuntimeException ignored) {}
+            m.put(pt.num("idx", m.size()), t);
+        }
         n = Math.max(n, m.isEmpty() ? 0 : ((TreeMap<Integer, String>) m).lastKey() + 1);
         n = Math.min(n, 5000);
         for (int i = 0; i < n; i++) out.add(m.containsKey(i) ? m.get(i) : "");
@@ -62,6 +69,7 @@ final class Chart {
         double[] d = new double[s.size()];
         for (int i = 0; i < d.length; i++) {
             try { d[i] = Double.parseDouble(s.get(i).trim()); } catch (Exception e) { d[i] = Double.NaN; }
+            if (Double.isInfinite(d[i])) d[i] = Double.NaN;
         }
         return d;
     }
@@ -97,6 +105,7 @@ final class Chart {
         List<Ser> series = new ArrayList<>();
         boolean pie = false, scatter = false, horizontal = false;
         int holePct = 0;
+        boolean d1904 = cs.c("date1904") != null && !"0".equals(cs.cv("date1904")) && !"false".equals(cs.cv("date1904"));
         for (X g : plot.els()) {
             String n = g.n;
             if (!n.endsWith("Chart")) continue;
@@ -115,7 +124,7 @@ final class Chart {
                 s.type = type;
                 s.horizontal = hz;
                 s.stacked = stacked && !type.equals("line") || (type.equals("area") && stacked);
-                s.percent = percent;
+                s.percent = percent && s.stacked;
                 s.lineish = type.equals("line") || type.equals("radar") || (type.equals("scatter") && (scStyle == null || scStyle.contains("line") || scStyle.contains("smooth")));
                 X tx = ser.c("tx");
                 if (tx != null) { List<String> nm = strPts(tx); s.name = !nm.isEmpty() ? nm.get(0) : tx.text().trim(); }
@@ -124,7 +133,7 @@ final class Chart {
                     s.vals = numPts(ser.c("yVal"));
                     if (s.xs.length != s.vals.length) s.xs = null;
                 } else {
-                    s.cats.addAll(strPts(ser.c("cat")));
+                    s.cats.addAll(strPts(ser.c("cat"), true, d1904));
                     s.vals = numPts(ser.c("val"));
                 }
                 X mk = ser.c("marker");
@@ -381,7 +390,10 @@ final class Chart {
 
     static double[] ticks(double min, double max, boolean fromZero) {
         if (fromZero) { if (min > 0) min = 0; if (max < 0) max = 0; }
-        if (max <= min) max = min + 1;
+        // values further apart than a double can tell: without room for the steps the axis would never end
+        double least = Math.max(Math.abs(min), Math.abs(max)) * 1e-9;
+        if (max <= min) max = min + Math.max(1, least);
+        else if (max - min < least) max = min + least;
         double step = nice((max - min) / 5);
         double lo = Math.floor(min / step + 1e-9) * step, hi = Math.ceil(max / step - 1e-9) * step;
         if (hi <= lo) hi = lo + step;

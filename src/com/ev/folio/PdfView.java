@@ -691,13 +691,20 @@ public class PdfView extends View {
         }
     }
 
+    /** Whether a page is on the screen or close to it. */
+    boolean near(int i) {
+        float[] t = tops, tall = hs;
+        float h = getHeight();
+        return t != null && i < t.length && t[i] < (sy + h) / zoom + h && t[i] + tall[i] > sy / zoom - h;
+    }
+
     void request(final int page, final int width) {
         final String key = page + "@" + width;
         if (cache.get(key) != null || !queued.add(key)) return;
         background(new Runnable() { public void run() {
             try {
                 if (closed) return;
-                if (Math.abs(page - curPage) > 3) return;
+                if (Math.abs(page - curPage) > 3 && !near(page)) return;
                 final float l = cl, t = ct, r = cr, b = cb;
                 float pwc = pw[page] * (r - l), phc = ph[page] * (b - t);
                 int h = Math.round(width * phc / pwc);

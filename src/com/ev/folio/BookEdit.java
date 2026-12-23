@@ -102,7 +102,12 @@ final class BookEdit {
     private static final java.util.Set<String> working = new java.util.HashSet<>();
 
     static boolean claim(Store.Book b) { synchronized (working) { return working.add(b.id); } }
-    static void release(Store.Book b) { synchronized (working) { working.remove(b.id); } }
+    static void release(Store.Book b) { synchronized (working) { working.remove(b.id); written.put(b.id, android.os.SystemClock.uptimeMillis()); } }
+    /** When Folio last finished with a book's file, so a folder check that began before then doesn't take the change for someone else's. */
+    private static final java.util.Map<String, Long> written = new java.util.HashMap<>();
+    static boolean changedSince(Store.Book b, long when) {
+        synchronized (working) { Long t = written.get(b.id); return working.contains(b.id) || (t != null && t >= when); }
+    }
 
     static String apply(Context c, Store.Book b, Job job) {
         lastDetail = null;
@@ -131,9 +136,8 @@ final class BookEdit {
             move(orig, was);
             String err = replace(c, b, out, was);
             if (err != null) {
-                // if writing went wrong midway, never lose the only good copy: keep it where Undo can find it
-                if (err.startsWith("writing failed") && !original(c, b).exists()) move(was, original(c, b));
-                else was.delete();
+                // if writing went wrong midway and the book couldn't be put back, never lose the only good copy: Undo brings it back
+                if (err.equals("writing failed")) keep(c, b, was); else was.delete();
                 return err;
             }
             if (map != null) movePlaces(b, map);
@@ -207,11 +211,8 @@ final class BookEdit {
                 long[] sm = stat(c, u);
                 if (ok && sm != null && sm[0] > 0 && sm[0] != src.length()) ok = false;
                 if (!ok) {
-                    if (restore != null) {
-                        try (InputStream in = new FileInputStream(restore); OutputStream w = cr.openOutputStream(u, "wt")) { if (w != null) copy(in, w); } catch (Exception ignored) {}
-                        return "writing failed — the original was put back";
-                    }
-                    return "writing failed";
+                    // said to be back only when all of it is
+                    return restore != null && putBack(cr, u, restore, c) ? "writing failed — the original was put back" : "writing failed";
                 }
                 if (sm != null) { b.size = sm[0]; b.mtime = sm[1]; }
             } else {
@@ -228,6 +229,18 @@ final class BookEdit {
         } catch (Throwable t) {
             return "writing failed";
         }
+    }
+
+    private static boolean putBack(ContentResolver cr, Uri u, File from, Context c) {
+        for (String how : new String[]{"wt", "rwt"}) {
+            try (InputStream in = new FileInputStream(from); OutputStream w = cr.openOutputStream(u, how)) {
+                if (w == null) continue;
+                copy(in, w);
+            } catch (Exception e) { continue; }
+            long[] now = stat(c, u);
+            if (now == null || now[0] <= 0 || now[0] == from.length()) return true;
+        }
+        return false;
     }
 
     // ---------------- the three kinds of change ----------------
@@ -362,6 +375,18 @@ final class BookEdit {
     static String capital(String s) { return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1); }
 
     // ---------------- images ----------------
+    /** A picture the way its camera meant it (ImageInfo.orientation): Android's decoder leaves it lying on its side. */
+    static Bitmap upright(Bitmap bm, int turn) {
+        if (bm == null || turn <= 1 || turn > 8) return bm;
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        if (turn == 2 || turn == 5 || turn == 7) m.postScale(-1, 1);
+        if (turn == 4) m.postScale(1, -1);
+        m.postRotate(turn == 3 ? 180 : turn == 6 || turn == 7 ? 90 : turn == 8 || turn == 5 ? 270 : 0);
+        Bitmap r = Bitmap.createBitmap(bm, 0, 0, bm.getWidth(), bm.getHeight(), m, true);
+        if (r != bm) bm.recycle();
+        return r;
+    }
+
     static final EpubOptimizer.Images IMAGES = new EpubOptimizer.Images() {
         @Override public byte[] recode(byte[] src, int maxW, int maxH, boolean jpeg, int quality) {
             try {
@@ -370,6 +395,8 @@ final class BookEdit {
                 BitmapFactory.decodeByteArray(src, 0, src.length, o);
                 if (o.outWidth <= 0 || o.outHeight <= 0) return null;
                 // decode at the smallest power-of-two that still covers the target, then scale exactly
+                int turn = ImageInfo.orientation(src);
+                if (turn >= 5) { int x = maxW; maxW = maxH; maxH = x; }     // it is stored on its side
                 float scale = Math.min(1f, Math.min(maxW / (float) o.outWidth, maxH / (float) o.outHeight));
                 int tw = Math.max(1, Math.round(o.outWidth * scale)), th = Math.max(1, Math.round(o.outHeight * scale));
                 int sample = 1;
@@ -384,6 +411,7 @@ final class BookEdit {
                     if (s != bm) bm.recycle();
                     bm = s;
                 }
+                bm = upright(bm, turn);
                 if (jpeg && bm.hasAlpha()) {
                     Bitmap flat = Bitmap.createBitmap(bm.getWidth(), bm.getHeight(), Bitmap.Config.ARGB_8888);
                     Canvas cv = new Canvas(flat);

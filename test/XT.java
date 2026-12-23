@@ -120,6 +120,7 @@ public class XT { static int bad = 0;
     ok(!r3.changed, "a forced second run finds nothing more to change: " + r3.lines());
 
     fastPaths();
+    audit();
 
     System.out.println(bad == 0 ? "optimizer 2.6 tests: all ok" : bad + " FAILED");
     if (bad > 0) System.exit(1);
@@ -169,6 +170,73 @@ public class XT { static int bad = 0;
     ok("x".equals(Xh.attr("<a href=\"x\" HREF='y'>", "href")) && "y".equals(Xh.attr("<a b='y'>", "b")) && Xh.attr("<a nhref=\"x\">", "href") == null && "1".equals(Xh.attr("<a a.b=\"1\" axb=\"2\">", "a.b")),
         "attribute values read the same on a repeated ask");
   }
+
+  /** 3.4.1: what reading every line turned up. */
+  static void audit() throws Exception {
+    int[] n = {0};
+    Set<String> used = new HashSet<>(Arrays.asList("b", "i", "x"));
+    for (String head : new String[]{"@charset \"utf-8\";\n", "@import url(a.css);", "@namespace epub \"http://www.idpf.org/2007/ops\";\n"})
+      ok(!EpubTune.idleClasses(head + ".b { font-weight: bold } .i { font-style: italic }", used).contains("b"), "the first rule after " + head.trim() + " counts, so its spans stay");
+    ok(EpubTune.idleClasses("@charset \"utf-8\"; span { color: red }", used) == null, "a span rule after @charset counts too");
+    ok(EpubTune.familyUsed("foo", ":root { --serif: \"Foo\", serif } p { font-family: var(--serif) }"), "a font named in a CSS variable is used");
+    String pg = "<p style=\"font-size:12pt\">a</p><svg viewBox=\"0 0 9 9\"><style>text { font-size: 8px }</style><text style=\"font-size:12px\">b</text></svg><p style='font-size:24px'>c</p>";
+    ok(EpubTune.pageSizes(pg, n).equals(pg.replace("12pt", "1rem").replace("24px", "1.5rem")) && n[0] == 2, "sizes in a drawing stay in its own units");
+
+    byte[] ex = exif(6, false);
+    ok(ImageInfo.orientation(ex) == 6 && ImageInfo.orientation(exif(8, true)) == 8 && ImageInfo.orientation(exif(1, true)) == 1 && ImageInfo.orientation(exif(77, true)) == 1, "the turn of a photo is read, either byte order");
+    boolean threw = false;
+    for (int k = 0; k <= ex.length; k++) try { ImageInfo.orientation(Arrays.copyOf(ex, k)); EpubTune.stripJpeg(Arrays.copyOf(ex, k)); } catch (RuntimeException e) { threw = true; }
+    ok(!threw, "camera data cut short anywhere doesn't stop Optimize");
+    byte[] fill = new byte[ex.length + 1];
+    fill[0] = ex[0]; fill[1] = ex[1]; fill[2] = (byte) 0xFF; System.arraycopy(ex, 2, fill, 3, ex.length - 2);
+    ok(ImageInfo.orientation(fill) == 6 && EpubTune.stripJpeg(fill) == null, "a turned photo with a fill byte keeps its turn");
+
+    String set = "<img src=\"a.png\" srcset=\"a.png 1x, big%20one.png 2x,c.png\"/>";
+    ok(Xh.refs(set, "t/").equals(new HashSet<>(Arrays.asList("t/a.png", "t/big one.png", "t/c.png"))), "pictures named in srcset are seen: " + Xh.refs(set, "t/"));
+    String moved = Xh.remap(set, "t/", new Xh.Remap() { public String map(String p) { return p.equals("t/c.png") ? null : p.replace(".png", ".jpg"); } });
+    ok(moved.equals("<img src=\"a.jpg\" srcset=\"a.jpg 1x, big%20one.jpg 2x,c.png\"/>"), "and follow a renamed file: " + moved);
+
+    ok(EpubWriter.decode("a%20\uD83D\uDE00\u00E9.jpg").equals("a \uD83D\uDE00\u00E9.jpg"), "a file name with a space and an emoji");
+    EpubOptimizer.Entry nav = EpubOptimizer.parseNav("<html xmlns:epub='x'><body><nav epub:type='toc'><ol><li><a href='a.xhtml'>ONE<br/>The Start</a></li></ol></nav></body></html>", "");
+    ok(nav.kids.get(0).label.equals("ONE The Start"), "a line break in a contents entry keeps its words apart");
+
+    // ---- details
+    List<String> old = Arrays.asList("Frankenstein, Victor (Fictitious character) -- Fiction", "Horror", "Science; fiction");
+    ok(OpfMeta.splitSubjects("Frankenstein, Victor (Fictitious character) -- Fiction, Horror, Science; fiction", old).equals(old), "subjects with a comma stay whole");
+    ok(OpfMeta.splitSubjects("Horror, New one;Frankenstein , Horror", old).equals(Arrays.asList("Horror", "New one", "Frankenstein")), "typed subjects still split at commas");
+    List<String[]> file = new ArrayList<>();
+    file.add(new String[]{"Mary Shelley", ""});
+    ok(OpfMeta.keepSort(file, "Mary Shelley", "Shelley, Mary").equals("") && OpfMeta.keepSort(file, "Mary Shelley", "Shelley, M.").equals("Shelley, M.") && OpfMeta.keepSort(file, "Percy Shelley", "").equals("Shelley, Percy"),
+        "a sort name that was only worked out isn't a change");
+    String opf = "<package version=\"3.0\" unique-identifier=\"uid\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n<meta refines=\"#c\" property=\"role\">aut</meta>\n<dc:identifier id=\"uid\">urn:isbn:9780141439471</dc:identifier>\n"
+        + "<dc:date>0975-01-01</dc:date>\n<dc:creator id=\"c\">Old Name</dc:creator>\n<dc:title>T</dc:title>\n</metadata></package>";
+    OpfMeta was = OpfMeta.read(opf), now = was.copy();
+    now.authors.clear(); now.authors.add(new String[]{"New Name", ""});
+    now.isbn = "9780140434859"; now.year = "";
+    String out = OpfMeta.write(opf, was, now);
+    OpfMeta back = OpfMeta.read(out);
+    ok(Xh.wellFormed(out) == null && back.authors.size() == 1 && back.authors.get(0)[0].equals("New Name") && back.title.equals("T") && out.indexOf("New Name") < out.indexOf("<dc:title>"), "an author whose role is written first is replaced in place: " + Xh.wellFormed(out));
+    ok(back.isbn.equals("9780140434859") && out.contains("9780141439471"), "a new ISBN counts even when the old one is the book's unique id: " + back.isbn);
+    ok(back.year.isEmpty() && !out.contains("dc:date"), "a cleared year stays cleared");
+    OpfMeta again = back.copy(); again.isbn = "9780143131847"; again.year = "0975";
+    String out2 = OpfMeta.write(out, back, again);
+    ok(OpfMeta.read(out2).isbn.equals("9780143131847") && !out2.contains("9780140434859") && OpfMeta.read(out2).year.equals("0975"), "and can be changed again");
+    again.isbn = "";
+    ok(OpfMeta.read(OpfMeta.write(out2, OpfMeta.read(out2), again)).isbn.equals("9780141439471"), "clearing it goes back to the book's own");
+  }
+  /** The start of a JPEG whose camera data says which way it is turned. */
+  static byte[] exif(int turn, boolean le) {
+    byte[] b = new byte[2 + 4 + 6 + 8 + 2 + 24 + 4 + 2];
+    int[] h = {0xFF, 0xD8, 0xFF, 0xE1, 0, 46, 'E', 'x', 'i', 'f', 0, 0};
+    for (int i = 0; i < h.length; i++) b[i] = (byte) h[i];
+    b[12] = b[13] = (byte) (le ? 'I' : 'M');
+    num(b, 14, 2, 42, le); num(b, 16, 4, 8, le); num(b, 20, 2, 2, le);
+    num(b, 22, 2, 0x010F, le); num(b, 24, 2, 2, le); num(b, 26, 4, 1, le);
+    num(b, 34, 2, 0x0112, le); num(b, 36, 2, 3, le); num(b, 38, 4, 1, le); num(b, 42, 2, turn, le);
+    b[50] = (byte) 0xFF; b[51] = (byte) 0xD9;
+    return b;
+  }
+  static void num(byte[] b, int at, int k, int v, boolean le) { for (int i = 0; i < k; i++) b[at + (le ? i : k - 1 - i)] = (byte) (v >> (8 * i)); }
 
   static void put(ZipOutputStream z, String n, String s) throws IOException { z.putNextEntry(new ZipEntry(n)); z.write(s.getBytes("UTF-8")); z.closeEntry(); }
 }

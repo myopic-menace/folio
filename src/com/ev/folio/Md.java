@@ -17,7 +17,7 @@ public final class Md {
     final Deque<Integer> open = new ArrayDeque<>();
 
     static final Pattern FENCE = Pattern.compile("^\\s{0,3}(```+|~~~+)\\s*([^`\\s]*).*$");
-    static final Pattern ATX = Pattern.compile("^\\s{0,3}(#{1,6})\\s+(.*?)\\s*#*\\s*$");
+    static final Pattern ATX = Pattern.compile("^\\s{0,3}(#{1,6})\\s+(.*?)(?:\\s+#+)?\\s*$");
     static final Pattern HR = Pattern.compile("^\\s{0,3}([-*_])(\\s*\\1){2,}\\s*$");
     static final Pattern LIST = Pattern.compile("^(\\s*)([-*+]|\\d{1,9}[.)])(\\s+|$)(.*)$");
     static final Pattern QUOTE = Pattern.compile("^\\s{0,3}>\\s?(.*)$");
@@ -120,7 +120,7 @@ public final class Md {
                 list(block, out);
                 continue;
             }
-            if (line.contains("|") && i + 1 < n && TABLE_SEP.matcher(L.get(i + 1)).matches()) {
+            if (table(L, i, false)) {
                 List<String> head = cells(line);
                 List<String> aligns = new ArrayList<>();
                 for (String c : cells(L.get(i + 1))) {
@@ -149,7 +149,7 @@ public final class Md {
                     String t = l.trim();
                     if (t.matches("=+")) { heading(1, para.toString(), out); para.setLength(0); i++; break; }
                     if (t.matches("-+") ) { heading(2, para.toString(), out); para.setLength(0); i++; break; }
-                    if (startsBlock(l)) break;
+                    if (startsBlock(l) || table(L, i, true)) break;
                     para.append('\n');
                 }
                 para.append(l.trim());
@@ -157,6 +157,18 @@ public final class Md {
             }
             if (para.length() > 0) out.append("<p>").append(inline(para.toString()).replace("\n", "<br>\n")).append("</p>\n");
         }
+    }
+
+    /**
+     * Do a table's titles and the line under them start here? "a | b" over a plain "---" is a heading, not a table. Right after
+     * a line of text (strict) the two lines must have as many columns.
+     */
+    static boolean table(List<String> L, int i, boolean strict) {
+        String head = L.get(i);
+        if (!head.contains("|") || i + 1 >= L.size() || !TABLE_SEP.matcher(L.get(i + 1)).matches()) return false;
+        String sep = L.get(i + 1);
+        if (strict) return sep.contains("|") && cells(head).size() == cells(sep).size();
+        return sep.contains("|") || cells(head).size() == 1;
     }
 
     static String td(String tag, String c, List<String> aligns, int k) {
@@ -201,9 +213,12 @@ public final class Md {
         while (ids.contains(id)) id = base + "-" + k++;
         again.put(base, k);
         ids.add(id);
-        Heading h = new Heading(); h.level = level; h.text = plain; h.id = id;
+        // the title for people: "snake_case" and "C#" as they are, and a link's words without its address
+        String shown = words(inline(text));
+        if (shown.isEmpty()) shown = plain;
+        Heading h = new Heading(); h.level = level; h.text = shown; h.id = id;
         headings.add(h);
-        if (title == null && level == 1) title = plain;
+        if (title == null && level == 1) title = shown;
         if (depth == 0) {
             // Obsidian-style folding: a heading owns everything until the next heading of the same or higher level.
             while (!open.isEmpty() && open.peek() >= level) { out.append("</div></section>\n"); open.pop(); }
@@ -214,6 +229,11 @@ public final class Md {
         } else {
             out.append("<h").append(level).append(" id=\"").append(id).append("\">").append(inline(text)).append("</h").append(level).append(">\n");
         }
+    }
+
+    /** The words of a piece of HTML made here. */
+    static String words(String html) {
+        return html.replaceAll("<br>", " ").replaceAll("<[^>]*>", "").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&").replaceAll("\\s+", " ").trim();
     }
 
     void list(List<String> block, StringBuilder out) {
@@ -271,30 +291,32 @@ public final class Md {
     }
 
     // ---------- inline ----------
-    static final Pattern CODE = Pattern.compile("(`+)(.+?)\\1");
     /** An address, which may hold brackets of its own: .../Mercury_(planet) */
     static final String URL = "[^()\\s]*(?:\\([^()\\s]*\\)[^()\\s]*)+|[^)\\s]+";
     static final Pattern BR = Pattern.compile("(?<!\\\\)&lt;br\\s*/?&gt;", Pattern.CASE_INSENSITIVE);
     static final Pattern IMG = Pattern.compile("!\\[([^\\]]*)\\]\\((" + URL + ")(?:\\s+&quot;[^&]*&quot;)?\\)");
     static final Pattern LINK = Pattern.compile("\\[([^\\]]+)\\]\\((" + URL + ")(?:\\s+&quot;[^&]*&quot;)?\\)");
     static final Pattern WIKI = Pattern.compile("(!?)\\[\\[([^\\]|#]*)(#[^\\]|]*)?(?:\\|([^\\]]*))?\\]\\]");
-    static final Pattern AUTO = Pattern.compile("&lt;(https?://[^&\\s]+)&gt;|(?<![\"'=(/])\\b(https?://[^\\s<]+[^\\s<.,;:!?)\\]'\"])");
-    static final Pattern BOLD = Pattern.compile("(\\*\\*|__)(?=\\S)(.+?)(?<=\\S)\\1");
+    static final Pattern AUTO = Pattern.compile("&lt;(https?://(?:(?!&gt;)\\S)+)&gt;|(?<![\"'=/])\\b(https?://[^\\s<]+)");
+    static final Pattern BOLD = Pattern.compile("\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*(?!\\*)|(?<![\\p{L}\\p{N}_])__(?=\\S)(.+?)(?<=\\S)__(?![\\p{L}\\p{N}_])");
     static final Pattern ITAL = Pattern.compile("(?<![\\w*])\\*(?=\\S)(.+?)(?<=\\S)\\*(?!\\*)|(?<![\\w_])_(?=\\S)(.+?)(?<=\\S)_(?![\\w_])");
     static final Pattern STRIKE = Pattern.compile("~~(?=\\S)(.+?)(?<=\\S)~~");
     static final Pattern MARK = Pattern.compile("==(?=\\S)(.+?)(?<=\\S)==");
     static final Pattern TAG = Pattern.compile("(^|\\s)#([\\p{L}_][\\p{L}\\p{N}_/-]*)");
-    static final Pattern ESCAPED = Pattern.compile("\\\\([\\\\`*_{}\\[\\]()#+\\-.!|~=>])");
+    /** A backslash and the sign it protects, or code: whichever comes first, since a backslash in code is only a backslash. */
+    static final Pattern ESCAPED = Pattern.compile("\\\\([\\\\`*_{}\\[\\]()#+\\-.!|~=>])|(`+)(.+?)\\2");
 
     static String inline(String s) {
         List<String> keep = new ArrayList<>();
-        // backslash escapes -> placeholders
+        // backslash escapes and code -> placeholders
         Matcher em = ESCAPED.matcher(s);
         StringBuffer sb = new StringBuffer();
-        while (em.find()) { keep.add(esc(em.group(1))); em.appendReplacement(sb, "\u0001" + (keep.size() - 1) + "\u0002"); }
+        while (em.find()) {
+            keep.add(em.group(1) != null ? esc(em.group(1)) : "<code>" + esc(em.group(3).trim()) + "</code>");
+            em.appendReplacement(sb, "\u0001" + (keep.size() - 1) + "\u0002");
+        }
         em.appendTail(sb);
         s = esc(sb.toString());
-        s = protect(s, CODE, keep, new Fn() { public String f(Matcher m) { return "<code>" + m.group(2).trim() + "</code>"; } });
         s = protect(s, BR, keep, new Fn() { public String f(Matcher m) { return "<br>"; } });
         s = protect(s, IMG, keep, new Fn() { public String f(Matcher m) {
             return "<img src=\"" + m.group(2) + "\" alt=\"" + m.group(1) + "\">"; } });
@@ -302,23 +324,14 @@ public final class Md {
             String target = m.group(2), alias = m.group(4);
             String label = alias != null ? alias : target + (m.group(3) != null && target.isEmpty() ? m.group(3).substring(1) : "");
             if (label.isEmpty() && m.group(3) != null) label = m.group(3).substring(1);
-            return "<span class=\"wikilink\">" + (m.group(1).isEmpty() ? "" : "↳ ") + label + "</span>"; } });
+            if (!m.group(1).isEmpty() && label.matches("\\d+(x\\d+)?")) label = target;       // ![[pic.png|300]]: a width, not a name
+            return "<span class=\"wikilink\">" + (m.group(1).isEmpty() ? "" : "↳ ") + marks(label) + "</span>"; } });
         s = protect(s, LINK, keep, new Fn() { public String f(Matcher m) {
-            return "<a href=\"" + m.group(2) + "\">" + m.group(1) + "</a>"; } });
-        s = protect(s, AUTO, keep, new Fn() { public String f(Matcher m) {
-            String u = m.group(1) != null ? m.group(1) : m.group(2);
-            return "<a href=\"" + u + "\">" + u + "</a>"; } });
-        s = BOLD.matcher(s).replaceAll("<strong>$2</strong>");
-        Matcher im = ITAL.matcher(s);
-        sb = new StringBuffer();
-        while (im.find()) im.appendReplacement(sb, Matcher.quoteReplacement("<em>" + (im.group(1) != null ? im.group(1) : im.group(2)) + "</em>"));
-        im.appendTail(sb);
-        s = sb.toString();
-        s = STRIKE.matcher(s).replaceAll("<del>$1</del>");
-        s = MARK.matcher(s).replaceAll("<mark>$1</mark>");
+            return "<a href=\"" + m.group(2) + "\">" + marks(m.group(1)) + "</a>"; } });
+        s = marks(addresses(s, keep));
         s = TAG.matcher(s).replaceAll("$1<span class=\"tag\">#$2</span>");
         // restore placeholders (may nest: restore repeatedly)
-        for (int pass = 0; pass < 3 && s.indexOf('\u0001') >= 0; pass++) {
+        for (int pass = 0; pass < 4 && s.indexOf('\u0001') >= 0; pass++) {
             Matcher pm = Pattern.compile("\u0001(\\d+)\u0002").matcher(s);
             sb = new StringBuffer();
             while (pm.find()) pm.appendReplacement(sb, Matcher.quoteReplacement(keep.get(Integer.parseInt(pm.group(1)))));
@@ -326,6 +339,52 @@ public final class Md {
             s = sb.toString();
         }
         return s;
+    }
+
+    /** Bold, italic, struck out and highlighted words. */
+    static String marks(String s) {
+        s = either(s, BOLD, "strong");
+        s = either(s, ITAL, "em");
+        s = STRIKE.matcher(s).replaceAll("<del>$1</del>");
+        return MARK.matcher(s).replaceAll("<mark>$1</mark>");
+    }
+
+    /** Puts the pattern's words (its first or second group) in a tag. */
+    private static String either(String s, Pattern p, String tag) {
+        Matcher m = p.matcher(s);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) m.appendReplacement(sb, Matcher.quoteReplacement("<" + tag + ">" + (m.group(1) != null ? m.group(1) : m.group(2)) + "</" + tag + ">"));
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    /** Web addresses written out become links: <https://…> whole, others without the quote, bracket or full stop that follows them. */
+    static String addresses(String s, List<String> keep) {
+        Matcher m = AUTO.matcher(s);
+        StringBuilder sb = new StringBuilder();
+        int last = 0;
+        while (m.find()) {
+            String u = m.group(1);
+            int end = m.end();
+            if (u == null) {
+                end = m.start(2) + addressEnd(m.group(2));
+                u = s.substring(m.start(2), end);
+                if (u.endsWith("//")) continue;
+            }
+            keep.add("<a href=\"" + u + "\">" + u + "</a>");
+            sb.append(s, last, m.start()).append('\u0001').append(keep.size() - 1).append('\u0002');
+            last = end;
+        }
+        return sb.append(s, last, s.length()).toString();
+    }
+
+    private static int addressEnd(String u) {
+        int end = u.length();
+        for (String e : new String[]{"&quot;", "&lt;", "&gt;"}) { int k = u.indexOf(e); if (k >= 0 && k < end) end = k; }
+        int depth = 0;                                          // .../Mercury_(planet) keeps its bracket, (https://…) doesn't
+        for (int i = 0; i < end; i++) { char c = u.charAt(i); if (c == '(') depth++; else if (c == ')' && --depth < 0) end = i; }
+        while (end > 0 && (".,;:!?]'\"*~".indexOf(u.charAt(end - 1)) >= 0) && !(u.charAt(end - 1) == ';' && u.startsWith("&amp;", end - 5))) end--;
+        return end;
     }
 
     interface Fn { String f(Matcher m); }

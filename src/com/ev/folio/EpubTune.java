@@ -35,6 +35,9 @@ final class EpubTune {
 
     static final Pattern FONT_TAG = Pattern.compile("<font\\b[^>]*\\sface\\s*=\\s*(\"[^\"]*\"|'[^']*')", F);
 
+    /** The font of words in a drawing: <text font-family="…">. */
+    static final Pattern SVG_FONT = Pattern.compile("\\sfont-family\\s*=\\s*(\"[^\"]*\"|'[^']*')", F);
+
     static List<String> pages(EpubPkg p) {
         List<String> l = new ArrayList<>();
         for (EpubPkg.Item it : p.items()) if (it.xhtml() && p.exists(it.path)) l.add(it.path);
@@ -61,6 +64,8 @@ final class EpubTune {
             while (m.find()) sb.append(m.group(2)).append(";\n");
             m = FONT_TAG.matcher(s);
             while (m.find()) sb.append("font-family:").append(m.group(1)).append(";\n");
+            m = SVG_FONT.matcher(s);
+            while (m.find()) sb.append("font-family:").append(m.group(1), 1, m.group(1).length() - 1).append(";\n");
         }
         return sb.toString();
     }
@@ -77,9 +82,9 @@ final class EpubTune {
         return f.trim().toLowerCase(Locale.ROOT);
     }
 
-    /** True when the family is named anywhere outside @font-face (as a font-family, a font shorthand or <font face>). */
+    /** True when the family is named anywhere outside @font-face (as a font-family, a font shorthand, a CSS variable, in a drawing or <font face>). */
     static boolean familyUsed(String fam, String css) {
-        Matcher m = Pattern.compile("(?:font-family|font)\\s*:\\s*([^;}]*)", F).matcher(css);
+        Matcher m = Pattern.compile("(?:font-family|font|--[\\w-]+)\\s*:\\s*([^;}]*)", F).matcher(css);
         while (m.find()) {
             for (String part : m.group(1).split(",")) {
                 String x = part.trim().toLowerCase(Locale.ROOT);
@@ -212,19 +217,33 @@ final class EpubTune {
         for (String path : editable(p)) {
             String s = p.read(path);
             if (s == null || !(s.contains("pt") || s.contains("px"))) continue;
-            Matcher m = STYLE_BLOCK.matcher(s);
-            StringBuffer sb = new StringBuffer();
-            while (m.find()) m.appendReplacement(sb, Matcher.quoteReplacement(m.group(1) + outsidePage(m.group(2), n) + m.group(3)));
-            m.appendTail(sb);
-            String t = sb.toString();
-            m = STYLE_ATTR.matcher(t);
-            sb = new StringBuffer();
-            while (m.find()) m.appendReplacement(sb, Matcher.quoteReplacement(m.group(1) + relSizes(m.group(2), n)));
-            m.appendTail(sb);
-            t = sb.toString();
+            String t = pageSizes(s, n);
             if (!t.equals(s) && Xh.wellFormed(t) == null) p.put(path, t);
         }
         return n[0];
+    }
+
+    static final Pattern SVG_BLOCK = Pattern.compile("<svg\\b.*?</svg\\s*>", F);
+
+    /** relSizes for a page's <style> blocks and style="" attributes. Sizes in a drawing count in the drawing's own units, so they stay. */
+    static String pageSizes(String s, int[] n) {
+        StringBuilder out = new StringBuilder(s.length());
+        Matcher g = SVG_BLOCK.matcher(s);
+        int last = 0;
+        while (g.find()) { out.append(htmlSizes(s.substring(last, g.start()), n)).append(g.group()); last = g.end(); }
+        return out.append(htmlSizes(s.substring(last), n)).toString();
+    }
+
+    private static String htmlSizes(String s, int[] n) {
+        Matcher m = STYLE_BLOCK.matcher(s);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) m.appendReplacement(sb, Matcher.quoteReplacement(m.group(1) + outsidePage(m.group(2), n) + m.group(3)));
+        m.appendTail(sb);
+        m = STYLE_ATTR.matcher(sb.toString());
+        sb = new StringBuffer();
+        while (m.find()) m.appendReplacement(sb, Matcher.quoteReplacement(m.group(1) + relSizes(m.group(2), n)));
+        m.appendTail(sb);
+        return sb.toString();
     }
 
     static String outsidePage(String css, int[] n) {
@@ -246,7 +265,8 @@ final class EpubTune {
         c = FONT_FACE.matcher(c).replaceAll(" ");
         Set<String> busy = new HashSet<>(), simple = new HashSet<>();
         for (String[] rule : rules(c)) {
-            String sels = rule[0], decls = rule[1];
+            // an @charset, @import or @namespace line before the rule isn't part of its selector
+            String sels = rule[0].substring(rule[0].lastIndexOf(';') + 1), decls = rule[1];
             if (sels.trim().startsWith("@")) continue;
             boolean noop = noop(decls);
             for (String sel : sels.split(",")) {
@@ -503,29 +523,7 @@ final class EpubTune {
     // =====================================================================================
     // JPEG data that isn't the picture
     /** EXIF orientation (1 = upright), or 1 when there is none. */
-    static int orientation(byte[] j) {
-        int i = 2;
-        while (i + 4 < j.length && (j[i] & 255) == 0xFF) {
-            int mk = j[i + 1] & 255;
-            if (mk == 0xDA || mk == 0xD9) break;
-            int len = ((j[i + 2] & 255) << 8) | (j[i + 3] & 255);
-            if (mk == 0xE1 && len > 16 && i + 4 + 6 <= j.length && new String(j, i + 4, 4, java.nio.charset.StandardCharsets.ISO_8859_1).equals("Exif")) {
-                int t = i + 10;
-                boolean le = j[t] == 'I';
-                int ifd = t + u32(j, t + 4, le);
-                if (ifd + 2 > j.length) return 1;
-                int count = u16(j, ifd, le);
-                for (int e = 0; e < count; e++) {
-                    int at = ifd + 2 + e * 12;
-                    if (at + 12 > j.length) break;
-                    if (u16(j, at, le) == 0x0112) return u16(j, at + 8, le);
-                }
-                return 1;
-            }
-            i += 2 + len;
-        }
-        return 1;
-    }
+    static int orientation(byte[] j) { return ImageInfo.orientation(j); }
 
     static int u16(byte[] b, int i, boolean le) { return le ? (b[i] & 255) | ((b[i + 1] & 255) << 8) : ((b[i] & 255) << 8) | (b[i + 1] & 255); }
     static int u32(byte[] b, int i, boolean le) { return le ? u16(b, i, true) | (u16(b, i + 2, true) << 16) : (u16(b, i, false) << 16) | u16(b, i + 2, false); }

@@ -91,6 +91,12 @@ final class Ooxml {
         }
         /** Concatenated text of every descendant text node. */
         String text() { StringBuilder sb = new StringBuilder(); text(sb); return sb.toString(); }
+        /** The text of a paragraph on one line: a line break or tab in it is a space, or the words on either side would run together. */
+        String words() { StringBuilder sb = new StringBuilder(); words(sb); return sb.toString().replaceAll("\\s+", " ").trim(); }
+        private void words(StringBuilder sb) {
+            if (n.equals("br") || n.equals("tab") || n.equals("cr")) sb.append(' ');
+            if (k != null) for (Object o : k) { if (o instanceof String) sb.append((String) o); else ((X) o).words(sb); }
+        }
         void text(StringBuilder sb) {
             if (k == null) return;
             for (Object o : k) { if (o instanceof String) sb.append((String) o); else ((X) o).text(sb); }

@@ -110,7 +110,7 @@ public final class Store {
             if (!authors.isEmpty()) for (String[] a : authors) m.authors.add(new String[]{a[0], a[1] == null ? "" : a[1]});
             else if (author != null && !author.isEmpty()) m.authors.add(new String[]{author, authorSort == null ? "" : authorSort});
             m.series = series == null ? "" : series; m.seriesIndex = seriesIndex;
-            m.year = year > 0 ? String.valueOf(year) : ""; m.isbn = nz(isbn); m.publisher = nz(publisher);
+            m.year = year > 0 ? String.format(Locale.ROOT, "%04d", year) : ""; m.isbn = nz(isbn); m.publisher = nz(publisher);
             m.language = nz(language); m.description = nz(description);
             m.subjects.addAll(subjects);
             return m;

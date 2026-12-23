@@ -257,7 +257,7 @@ public final class PdfOutline {
         if (len > 64L * 1024 * 1024) return;
         byte[] all = read(0, (int) len);
         String s = new String(all, StandardCharsets.ISO_8859_1);
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)\\s+(\\d+)\\s+obj\\b").matcher(s);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,9})\\s+(\\d+)\\s+obj\\b").matcher(s);
         while (m.find()) {
             int start = m.start();
             if (start > 0 && Character.isDigit(s.charAt(start - 1))) continue;

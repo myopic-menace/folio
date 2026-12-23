@@ -60,7 +60,7 @@ jobs:
         run: S=src/com/ev/folio; mkdir -p "$RUNNER_TEMP/tt" && javac -nowarn -encoding UTF-8 -d "$RUNNER_TEMP/tt" $S/TextIndex.java $S/PdfOutline.java test/TT.java && java -cp "$RUNNER_TEMP/tt" com.ev.folio.TT
 
       - name: Note and plain text tests
-        run: S=src/com/ev/folio; mkdir -p "$RUNNER_TEMP/nt" && javac -nowarn -encoding UTF-8 -d "$RUNNER_TEMP/nt" $S/Md.java $S/TextHead.java test/NT.java && java -cp "$RUNNER_TEMP/nt" com.ev.folio.NT
+        run: S=src/com/ev/folio; mkdir -p "$RUNNER_TEMP/nt" && javac -nowarn -encoding UTF-8 -d "$RUNNER_TEMP/nt" $S/Md.java $S/TextHead.java $S/BookCss.java test/NT.java && java -cp "$RUNNER_TEMP/nt" com.ev.folio.NT
 
       - name: Optimizer tests
         run: |

@@ -49,6 +49,7 @@ public final class PdfOutline {
     String infoTitle() throws IOException {
         readXref();
         if (trailer == null || trailer.containsKey("Encrypt")) return null;
+        root();
         Map<String, Object> info = dict(resolve(trailer.get("Info")));
         Object t = info == null ? null : resolve(info.get("Title"));
         return t instanceof Str ? text(((Str) t).b).replaceAll("[\\x00-\\x20\u00a0]+", " ").trim() : null;
@@ -58,7 +59,7 @@ public final class PdfOutline {
         readXref();
         List<Item> out = new ArrayList<>();
         if (trailer == null || trailer.containsKey("Encrypt")) return out;
-        Map<String, Object> root = dict(resolve(trailer.get("Root")));
+        Map<String, Object> root = root();
         if (root == null) return out;
         Map<String, Object> outlines = dict(resolve(root.get("Outlines")));
         if (outlines == null) return out;
@@ -71,6 +72,18 @@ public final class PdfOutline {
         if (names != null) collectNameTree(resolve(names.get("Dests")), named, 0, new HashSet<Object>());
         walk(outlines.get("First"), 0, out, pages, named, new HashSet<Integer>());
         return out;
+    }
+
+    /** The document's root. When the table leads somewhere else (letters before %PDF, a table that wasn't kept up), the objects are looked for one by one. */
+    Map<String, Object> root() throws IOException {
+        Map<String, Object> r = dict(resolve(trailer.get("Root")));
+        if (r != null && r.get("Pages") != null) return r;
+        Map<String, Object> was = trailer;
+        xref.clear(); cache.clear(); objStreams.clear();
+        trailer = null;
+        scanObjects();
+        if (trailer == null) trailer = was;
+        return dict(resolve(trailer.get("Root")));
     }
 
     void walk(Object itemRef, int depth, List<Item> out, Map<Integer, Integer> pages, Map<String, Object> named, Set<Integer> seen) throws IOException {
@@ -178,7 +191,7 @@ public final class PdfOutline {
         String hs = new String(head, StandardCharsets.ISO_8859_1).trim();
         if (hs.startsWith("xref")) return readXrefTable(off);
         // xref stream object
-        Object o = parseObjectAt(off);
+        Object o = parseObjectAt(off, -1);
         if (!(o instanceof Stream)) return null;
         Stream st = (Stream) o;
         byte[] data = decode(st);
@@ -242,9 +255,25 @@ public final class PdfOutline {
         }
         int t = s.lastIndexOf("trailer");
         if (t >= 0) trailer = dict(new Lex(all, t + 7, all.length).next());
-        if (trailer == null) {
-            // xref-stream files: the catalog is whatever object has /Type /Catalog
-            for (Integer num : xref.keySet()) {
+        if (trailer == null || trailer.get("Root") == null) {
+            // newer files have no trailer, and keep many objects packed inside others
+            for (Integer num : new ArrayList<>(xref.keySet())) {
+                Object o = resolve(new Ref(num, 0));
+                if (!(o instanceof Stream)) continue;
+                if ("XRef".equals(str(((Stream) o).dict.get("Type"))) && ((Stream) o).dict.containsKey("Root")) { trailer = ((Stream) o).dict; continue; }
+                if (!"ObjStm".equals(str(((Stream) o).dict.get("Type")))) continue;
+                try {
+                    fromObjStream(num, 0, -1);
+                    Object[] parsed = objStreams.get(num);
+                    int[] nums = parsed == null ? new int[0] : (int[]) parsed[1];
+                    for (int i = 0; i < nums.length; i++) if (!xref.containsKey(nums[i])) xref.put(nums[i], new long[]{2, num, i});
+                } catch (Exception ignored) {}
+            }
+            cache.clear();
+        }
+        if (trailer == null || trailer.get("Root") == null) {
+            // the catalog is whatever object has /Type /Catalog
+            for (Integer num : new ArrayList<>(xref.keySet())) {
                 Map<String, Object> d = dict(resolve(new Ref(num, 0)));
                 if (d != null && "Catalog".equals(str(d.get("Type")))) { trailer = new HashMap<>(); trailer.put("Root", new Ref(num, 0)); break; }
             }
@@ -264,7 +293,7 @@ public final class PdfOutline {
         Object v = null;
         if (e != null) {
             try {
-                if (e[0] == 1) v = parseObjectAt(e[1]);
+                if (e[0] == 1) v = parseObjectAt(e[1], num);
                 else if (e[0] == 2) v = fromObjStream((int) e[1], (int) e[2], num);
             } catch (Exception ex) { v = null; }
         }
@@ -299,11 +328,21 @@ public final class PdfOutline {
         return new Lex(data, first + offs[i], data.length).next();
     }
 
-    Object parseObjectAt(long off) throws IOException {
-        int window = (int) Math.min(len - off, 256 * 1024);
-        byte[] b = read(off, window);
-        Lex lx = new Lex(b, 0, b.length);
-        lx.nextRaw(); lx.nextRaw();             // "n g"
+    /** num: the object that should be there, or -1 for any. */
+    Object parseObjectAt(long off, int num) throws IOException {
+        // most objects are short; the page list or the names of a big document can run to megabytes
+        for (int window = 256 * 1024; ; window *= 8) {
+            Lex lx = new Lex(read(off, (int) Math.min(len - off, window)), 0, (int) Math.min(len - off, window));
+            Object o = parseObject(lx, off, num);
+            if (lx.p < lx.end - 8 || window >= len - off || window > 16 * 1024 * 1024) return o;
+        }
+    }
+
+    private Object parseObject(Lex lx, long off, int num) throws IOException {
+        byte[] b = lx.b;
+        Object n = lx.nextRaw();                // "n g"
+        lx.nextRaw();
+        if (num >= 0 && !(n instanceof Long && (Long) n == num)) return null;
         Object kw = lx.nextRaw();               // obj
         if (!(kw instanceof Keyword) || !"obj".equals(((Keyword) kw).v)) return null;
         Object o = lx.next();

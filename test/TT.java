@@ -10,7 +10,7 @@ public class TT { static int bad = 0;
 
   static TextIndex.Hit first(String html, String q) {
     String t = TextIndex.ofHtml(html);
-    List<TextIndex.Hit> l = TextIndex.find(t, TextIndex.lower(t), q, 0, 10, TextIndex.breaks(html));
+    List<TextIndex.Hit> l = TextIndex.find(t, TextIndex.fold(t), q, 0, 10, TextIndex.breaks(html));
     return l.isEmpty() ? null : l.get(0);
   }
 
@@ -53,6 +53,20 @@ public class TT { static int bad = 0;
     eq("end. Second", TextIndex.quote(t, 13, 23, br), "part of it");
     eq("Second start", TextIndex.quote(t, 17, 29, br), "a part that begins and ends at a break");
     TextIndex.Hit h = first(html, "second start");
+    // 3.2.3: search doesn't mind which quote mark, dash or accent, and the text is read the way the page reads it
+    String it = "<p>\u201cI don\u2019t,\u201d said Zo\u00eb \u2014 at the caf&eacute;; na&iuml;ve &Eacute;mile &#146;tis</p>";
+    for (String q : new String[]{"don't", "don\u2019t", "\"I don't,\"", "zoe", "Zo\u00cb", "zo\u00eb - at", "cafe;", "naive emile", "'tis"}) {
+      TextIndex.Hit x = first(it, q);
+      ok(x != null && x.len == q.length(), "finds " + q);
+    }
+    eq("don\u2019t", first(it, "don't").match, "and quotes the book's own letters");
+    ok(first("<p>\u0439 \u0438</p>", "\u0439").start == 0 && first("<p>\u0438 \u0439</p>", "\u0439").start == 2, "letters that only look accented stay apart");
+    for (char c = 0; c < 0xFFFF; c++) if (TextIndex.fold("a" + c + "b").length() != 3) { ok(false, "folding keeps every place: " + (int) c); break; }
+    eq("a b", TextIndex.ofHtml("<p>a<img alt=\"x > y\" src='1'/> b</p>"), "a > in a picture's description");
+    eq("a < b and c", TextIndex.ofHtml("<p>a < b <i title='it\"s'>and</i> c</p>"), "a < that starts no tag");
+    eq("xcode", TextIndex.ofHtml("<p>x</p><pre class=\"k\">\ncode</pre>"), "the first line break of a pre isn't text");
+    eq("one two", TextIndex.ofHtml("<p>one <script src=\"a.js\"/>two</p><script>no</script>"), "an empty script written short hides nothing");
+    eq("[]", Arrays.toString(TextIndex.breaks("<p>a <img alt=\"<p>\"/>b</p>")), "a tag in a description is no new line");
     ok(h != null && h.start == 17 && h.len == 12 && t.substring(h.start, h.start + h.len).equals("Second start"), "a result still points at the same letters");
     eq("Chapter 4 One end. |Second start| after a break and ital", h == null ? null : h.before + "|" + h.match + "|" + h.after, "the snippet reads normally");
     eq("[]", Arrays.toString(TextIndex.breaks("<body><p>a </p><p> b</p> <div>c</div></body>")), "nothing to add where there are spaces");
@@ -86,6 +100,25 @@ public class TT { static int bad = 0;
     File junk = File.createTempFile("folio-tt", ".pdf"); junk.deleteOnExit();
     Files.write(junk.toPath(), b("not a pdf at all"));
     eq(null, PdfOutline.title(junk), "a file that isn't a PDF");
+    // 3.2.3: contents of PDFs whose table is wrong, and of very large ones
+    String root = "<< /Type /Catalog /Pages 2 0 R /Outlines 3 0 R >>", outl = "<< /Type /Outlines /First 4 0 R /Last 4 0 R >>";
+    int many = 40000;
+    StringBuilder kids = new StringBuilder("<< /Type /Pages /Count " + many + " /Kids [");
+    for (int i = 0; i < many; i++) kids.append(i == many - 1 ? 5 : 100000 + i).append(" 0 R ");
+    byte[][] big = {b(root), b(kids.append("] >>").toString()), b(outl), b("<< /Title (Last page) /Parent 3 0 R /Dest [5 0 R /Fit] >>"), b("<< /Type /Page /Parent 2 0 R >>")};
+    List<PdfOutline.Item> items = PdfOutline.read(pdf("", big));
+    ok(items.size() == 1 && items.get(0).page == 0, "a page list longer than 256 KB is read to its end" + (items.isEmpty() ? "" : ": " + items.get(0).page));
+    byte[][] small = {b(root), b("<< /Type /Pages /Count 2 /Kids [6 0 R 5 0 R] >>"), b(outl), b("<< /Title (Second) /Parent 3 0 R /Dest [5 0 R /Fit] >>"), b("<< /Type /Page /Parent 2 0 R >>"), b("<< /Type /Page /Parent 2 0 R >>")};
+    byte[] whole = Files.readAllBytes(pdf("", small).toPath());
+    for (String front : new String[]{"", "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\n\r\n"}) {
+      File f = File.createTempFile("folio-tt", ".pdf");
+      f.deleteOnExit();
+      ByteArrayOutputStream o = new ByteArrayOutputStream();
+      o.write(b(front)); o.write(whole);
+      Files.write(f.toPath(), o.toByteArray());
+      items = PdfOutline.read(f);
+      ok(items.size() == 1 && items.get(0).page == 1 && items.get(0).title.equals("Second"), "contents " + (front.isEmpty() ? "as they should be" : "with other letters before the PDF starts"));
+    }
     System.out.println(bad == 0 ? "ALL GOOD" : bad + " FAILED");
     if (bad > 0) System.exit(1);
   }

@@ -23,6 +23,20 @@ mark { background: rgba({ACC}, 0.24) !important; color: inherit !important; bord
 hr { border: 0 !important; height: 1px; background: {RULE} !important; margin: 1.6em 0; }
 table { border-collapse: collapse; }
 
+/* Pages sit side by side from left to right. A right-to-left book keeps its direction inside them, and a book set in columns
+   of vertical text is set in lines: either would otherwise put its pages where they can't be reached. */
+html, body { writing-mode: horizontal-tb !important; }
+html.folio-ltr, html.folio-ltr body { direction: ltr !important; }
+html.folio-rtl body > :not([dir]), html.folio-rtl .folio-pop-body { direction: rtl; }
+
+/* a book's table that is wider than the page (folio.js marks it) */
+table.folio-small { width: 100% !important; font-size: 0.8em !important; }
+table.folio-small td, table.folio-small th { font-size: 1em !important; }
+table.folio-small td, table.folio-small th { width: auto !important; min-width: 0 !important; white-space: normal !important; padding: 0.25em 0.3em !important; }
+table.folio-smaller { font-size: 0.7em !important; }
+table.folio-smaller td, table.folio-smaller th { padding: 0.2em !important; }
+table.folio-tight td, table.folio-tight th { overflow-wrap: anywhere !important; }
+
 html.folio-paged { height: 100vh; overflow: hidden !important; touch-action: none; }
 html.folio-paged body { touch-action: none; }
 html.folio-scroll body:not(.folio-sheet):not(.folio-deck) { touch-action: pan-y; }
@@ -101,7 +115,8 @@ mark.folio-hl.has-note { border-bottom: 2px dotted {TEXT2} !important; border-ra
 mark.folio-hit { background: rgba({ACC}, {HITA}) !important; color: {HITTEXT} !important; border-radius: 3px; padding: 0; box-shadow: 0 2px 0 rgba({ACC}, {HITA}), 0 -2px 0 rgba({ACC}, {HITA}); }
 img { filter: {IMGFILTER}; }
 /* dark line drawings on a see-through background (marked by Optimize): light lines on dark themes */
-img.folio-ink { filter: {INKFILTER} !important; }
+img.folio-ink, svg.folio-ink { filter: {INKFILTER} !important; }
+svg.folio-ink, svg.folio-ink * { color: #000 !important; }
 
 /* ---------- footnote popup (lives outside the paged body) ---------- */
 .folio-pop { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 2147483000; display: flex; align-items: flex-end;

@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ev.folio" android:versionCode="39" android:versionName="3.2.2">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ev.folio" android:versionCode="40" android:versionName="3.2.3">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/>
     <queries>
         <intent>
@@ -10,7 +10,7 @@
         android:theme="@style/Folio" android:hardwareAccelerated="true"
         android:allowBackup="true" android:enableOnBackInvokedCallback="true">
         <activity android:name="com.ev.folio.LibraryActivity" android:exported="true" android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -35,9 +35,9 @@
             </intent-filter>
         </activity>
         <activity android:name="com.ev.folio.ReaderActivity" android:exported="false"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"/>
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"/>
         <activity android:name="com.ev.folio.PdfActivity" android:exported="false"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"/>
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"/>
         <activity android:name="com.ev.folio.CrashActivity" android:exported="false" android:process=":crash"/>
     </application>
 </manifest>

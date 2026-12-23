@@ -10,6 +10,7 @@ public final class Md {
     public final List<Heading> headings = new ArrayList<>();
     public String title;
     final Set<String> ids = new HashSet<>();
+    private final Map<String, Integer> again = new HashMap<>();
     /** Nesting depth (lists, quotes). Only top-level headings get fold sections. */
     int depth;
     /** Levels of the fold sections currently open. */
@@ -195,8 +196,10 @@ public final class Md {
         String plain = text.replaceAll("[*_`=~\\[\\]]", "").trim();
         String id = plain.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", "-").replaceAll("^-|-$", "");
         if (id.isEmpty()) id = "h";
-        String base = id; int k = 2;
+        String base = id;
+        int k = again.containsKey(base) ? again.get(base) : 2;       // where counting got to, for a note with the same heading thousands of times
         while (ids.contains(id)) id = base + "-" + k++;
+        again.put(base, k);
         ids.add(id);
         Heading h = new Heading(); h.level = level; h.text = plain; h.id = id;
         headings.add(h);

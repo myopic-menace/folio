@@ -309,13 +309,14 @@ public final class Store {
 
     /** The library as JSON. Another thread may be changing a book's lists right now; if so, try again. */
     private synchronized String serialize() {
-        for (int attempt = 0; attempt < 4; attempt++) {
+        for (int attempt = 0; attempt < 24; attempt++) {
             try {
                 JSONArray a = new JSONArray();
                 for (Book b : books) a.put(b.toJson());
                 return a.toString();
             } catch (ConcurrentModificationException e) {
-                Thread.yield();
+                // giving up would lose this save, so it waits a moment for the other thread to finish
+                if (attempt < 3) Thread.yield(); else android.os.SystemClock.sleep(4);
             } catch (Exception e) {
                 e.printStackTrace();
                 return null;

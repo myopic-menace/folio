@@ -120,7 +120,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         st = Store.get(this);
         applyRotation(this, st);
         book = st.byId(getIntent().getStringExtra("id"));
-        if (book != null) OPEN_ID = book.id;
+        if (book != null) { OPEN_ID = book.id; opener = ++openers; }
         if (book == null) { finish(); return; }
         md = book.isNote();
         office = Office.is(book.fmt);
@@ -271,12 +271,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void splitText(String text) {
         text = text.replace("\r\n", "\n").replace('\r', '\n');
         String[] paras = text.split("\n\\s*\n");
-        // decide whether to unwrap hard-wrapped lines
-        int lines = 0, len = 0;
-        for (String l : text.split("\n", 400)) { if (!l.trim().isEmpty()) { lines++; len += l.length(); } }
-        boolean hardWrapped = lines > 20 && len / Math.max(1, lines) > 45 && len / Math.max(1, lines) < 82;
+        int width = TextHead.width(text);       // lines cut at a fixed width are joined again
+        boolean oldWrapped = TextHead.oldWrapped(text);
         StringBuilder cur = new StringBuilder();
-        int idCount = 0, cutCount = 0, was = 0;       // was: how long the part would be with the headings of 3.2.1
+        int idCount = 0, cutCount = 0, was = 0;       // was: how long the part would be with the headings of 3.2.1 and the line breaks of 3.2.2
         for (String p : paras) {
             String t = p.trim();
             if (t.isEmpty()) continue;
@@ -294,11 +292,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 toc.add(tc);
                 continue;
             }
-            String body = Md.esc(t);
-            body = hardWrapped ? body.replaceAll("\\s*\n\\s*", " ") : body.replace("\n", "<br>");
-            cur.append("<p>").append(body).append("</p>\n");
+            cur.append("<p>").append(Md.esc(TextHead.flow(t, width)).replace("\n", "<br>")).append("</p>\n");
             if (cut) continue;
-            was += body.length() + 8;
+            String body = Md.esc(t);
+            was += (oldWrapped ? body.replaceAll("\\s*\n\\s*", " ") : body.replace("\n", "<br>")).length() + 8;
             if (was > 120000) { flushText(cur); was = 0; }
         }
         if (cur.length() > 0 || sections.isEmpty()) flushText(cur);
@@ -320,6 +317,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     }
 
     static final Pattern SELF_CLOSE = Pattern.compile("<(a|div|span|p|title|script|iframe|td|th|i|b|u|s|em|strong|h[1-6]|section|article|li|ul|ol|style|textarea|video|audio|object|canvas|table|tr|tbody|thead|sup|sub|small|label|aside|nav|header|footer|figure|figcaption|blockquote|pre|code|dt|dd|dl|cite|q|abbr)(\\s[^<>]*?)?\\s*/>", Pattern.CASE_INSENSITIVE);
+    /** XHTML may write a line break as a pair, which a browser would take for two. */
+    static final Pattern BR_PAIR = Pattern.compile("<br(\\s[^<>]*)?>\\s*</br\\s*>", Pattern.CASE_INSENSITIVE);
     static final Pattern HEAD_END = Pattern.compile("</head\\s*>", Pattern.CASE_INSENSITIVE);
     static final Pattern HTML_START = Pattern.compile("<html[^>]*>", Pattern.CASE_INSENSITIVE);
 
@@ -328,6 +327,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         try (InputStream in = epub.entry(path)) { s = Store.readText(in); }
         s = s.replaceFirst("^\\s*<\\?xml[^>]*\\?>", "");
         s = SELF_CLOSE.matcher(s).replaceAll("<$1$2></$1>");
+        s = BR_PAIR.matcher(s).replaceAll("<br$1>");
+        s = BookCss.html(s);
         String inject = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,user-scalable=no\"><script src=\"" + BASE + "__folio.js\"></script>";
         Matcher m = HEAD_END.matcher(s);
         if (m.find()) return s.substring(0, m.start()) + inject + s.substring(m.start());
@@ -349,6 +350,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (p.endsWith(".woff")) return "font/woff";
         if (p.endsWith(".woff2")) return "font/woff2";
         if (p.endsWith(".js")) return "application/javascript";
+        if (p.endsWith(".mp3")) return "audio/mpeg";
+        if (p.endsWith(".m4a") || p.endsWith(".aac")) return "audio/mp4";
+        if (p.endsWith(".ogg") || p.endsWith(".oga") || p.endsWith(".opus")) return "audio/ogg";
+        if (p.endsWith(".mp4") || p.endsWith(".m4v")) return "video/mp4";
+        if (p.endsWith(".webm")) return "video/webm";
         if (p.endsWith(".xhtml") || p.endsWith(".html") || p.endsWith(".htm") || p.endsWith(".xml")) return "text/html";
         return "application/octet-stream";
     }
@@ -372,7 +378,14 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             }
             if (mainFrame || (m.equals("text/html") && epub.spineIndexOf(path) >= 0))
                 return resp("text/html", chapterHtml(path).getBytes(StandardCharsets.UTF_8));
-            try (InputStream in = epub.entry(path)) { return resp(m, Store.readAll(in)); }
+            byte[] data;
+            try (InputStream in = epub.entry(path)) { data = Store.readAll(in); }
+            if (m.equals("text/css")) {
+                // read byte for byte, so that a style sheet in any encoding comes out as it went in
+                String css = new String(data, StandardCharsets.ISO_8859_1), calm = BookCss.css(css);
+                if (!calm.equals(css)) data = calm.getBytes(StandardCharsets.ISO_8859_1);
+            }
+            return resp(m, data);
         } catch (Exception e) {
             if (!mainFrame) return resp("text/plain", new byte[0], 404);
             // a chapter that is missing or can't be read says so; an empty page would never show, nor answer a tap
@@ -466,7 +479,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 if (HOST.equals(u.getHost())) {
                     String p = u.getPath() == null ? "" : u.getPath();
                     if (p.startsWith("/")) p = p.substring(1);
-                    return serve(Uri.decode(p), r.isForMainFrame());
+                    return serve(p, r.isForMainFrame());         // getPath() has decoded it; twice would break "100% true.html"
                 }
                 // never touch the network
                 return resp("text/plain", new byte[0], 404);
@@ -474,7 +487,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 if (HOST.equals(u.getHost())) {
-                    String p = u.getPath() == null ? "" : Uri.decode(u.getPath());
+                    String p = u.getPath() == null ? "" : u.getPath();
                     if (p.startsWith("/")) p = p.substring(1);
                     int idx = -1;
                     for (int i = 0; i < sections.size(); i++) if (sections.get(i).path.equals(p)) idx = i;
@@ -482,7 +495,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                     return true;
                 }
                 String scheme = u.getScheme() == null ? "" : u.getScheme();
-                if (scheme.equals("http") || scheme.equals("https") || scheme.equals("mailto")) {
+                // only a tap opens another app, never a page by itself
+                if (r.hasGesture() && (scheme.equals("http") || scheme.equals("https") || scheme.equals("mailto"))) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, u)); }
                     catch (Exception e) { Ui.toast(ReaderActivity.this, "No app here can open this link"); }
                 }
@@ -952,9 +966,12 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     /** The book on screen right now, so background clean-up never rewrites a file that is being read. */
     static volatile String OPEN_ID;
+    /** Which reader set it: closing a book and opening it again at once destroys the old reader after the new one has started. */
+    static int openers;
+    int opener;
 
     @Override protected void onDestroy() {
-        if (book != null && book.id.equals(OPEN_ID)) OPEN_ID = null;
+        if (opener == openers) OPEN_ID = null;
         super.onDestroy();
         if (web != null) { web.removeJavascriptInterface("Folio"); web.destroy(); }
         if (epub != null) epub.close();
@@ -964,6 +981,26 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     }
 
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f && !barsShown) hideSystemBars(); }
+
+    /** The turn a keyboard, a remote or a page turner asks for: 1 on, -1 back, 0 none. */
+    static int turnKey(int code, KeyEvent e) {
+        switch (code) {
+            case KeyEvent.KEYCODE_PAGE_DOWN: case KeyEvent.KEYCODE_DPAD_RIGHT: return 1;
+            case KeyEvent.KEYCODE_PAGE_UP: case KeyEvent.KEYCODE_DPAD_LEFT: return -1;
+            case KeyEvent.KEYCODE_SPACE: return e.isShiftPressed() ? -1 : 1;
+            default: return 0;
+        }
+    }
+
+    /** Before the page sees the key: it would scroll by itself. While the bars are up, the arrows move between buttons. */
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        int t = turnKey(e.getKeyCode(), e);
+        if (t != 0 && !sheet && !barsShown && Sheet.current == null && imageOverlay == null && web != null) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) web.evaluateJavascript(t > 0 ? "F.next()" : "F.prev()", null);
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
         if (st.volumeKeys() && Sheet.current == null && imageOverlay == null && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
@@ -1833,7 +1870,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             text = TextIndex.ofHtml(html);
             breaks = TextIndex.breaks(html);
         } catch (Exception ignored) {}
-        String[] t = {text, TextIndex.lower(text)};
+        String[] t = {text, TextIndex.fold(text)};
         synchronized (textCache) { textCache.put(i, t); breakCache.put(i, breaks); }
         return t;
     }
@@ -1943,7 +1980,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void runSearch(final String q, final TextView status, final BaseAdapter ad) {
         final String query = q.trim();
         final int seq = ++searchSeq;
-        if (query.length() < 2) {
+        if (query.length() < 2 && !(query.length() == 1 && Character.isIdeographic(query.charAt(0)))) {     // one Chinese character is a word
             hits.clear(); hitIdx = -1; lastQuery = query;
             status.setText(query.isEmpty() ? SEARCH_HINT : "Type at least 2 letters");
             ad.notifyDataSetChanged();
@@ -2061,7 +2098,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             Bitmap bm = null;
             try {
                 Uri u = Uri.parse(src);
-                String path = u.getPath() == null ? "" : Uri.decode(u.getPath());
+                String path = u.getPath() == null ? "" : u.getPath();
                 if (path.startsWith("/")) path = path.substring(1);
                 byte[] data;
                 if (path.startsWith("__z/")) { if (offZip == null) return; data = Ooxml.bytes(offZip, path.substring(4)); }

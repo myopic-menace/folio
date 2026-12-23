@@ -10,7 +10,10 @@
   (document.head || root).appendChild(style);
   P.tap = P.tap | 0; P.turn = P.turn | 0;
 
-  function W() { return window.innerWidth || 1; }
+  // The exact width of a page. window.innerWidth is a whole number, but a screen of 1080 pixels at 2.625 is 411.43 wide:
+  // counting pages with 411 moved the text half a pixel further on every page, off the edge in a long chapter.
+  var PW = 0;
+  function W() { return PW || window.innerWidth || 1; }
   /** Text from a link, or as it is when its % codes are broken (that would stop the whole tap). */
   function dec(s) { try { return decodeURIComponent(s); } catch (x) { return s; } }
   function body() { return document.body; }
@@ -28,9 +31,36 @@
     for (i = 0; i < ts.length; i++) if (ts[i].offsetWidth > ts[i].parentNode.clientWidth + 1) wide.push(ts[i]);
     for (i = 0; i < wide.length; i++) wide[i].classList.add('tight');
   }
+  /**
+   * A book's table that is wider than the page would run over the next page (or off the screen when scrolling): its
+   * letters get smaller first, and if that isn't enough its long words break.
+   */
+  function fitBookTables() {
+    var c = body().classList;
+    if (c.contains('folio-office') || SHEET || DECK || (c.contains('folio-doc') && !F.paged)) return;     // a note's table scrolls sideways there
+    var ts = document.querySelectorAll('table'), wide = [], i, k;
+    if (!ts.length) return;
+    for (i = 0; i < ts.length; i++) ts[i].classList.remove('folio-small', 'folio-smaller', 'folio-tight');
+    function over(t) { return !t.parentNode.closest('table') && t.offsetWidth > room(t) + 1; }
+    for (i = 0; i < ts.length; i++) if (over(ts[i])) wide.push(ts[i]);
+    var steps = ['folio-small', 'folio-smaller', 'folio-tight'];
+    for (k = 0; k < 3 && wide.length; k++) {
+      for (i = 0; i < wide.length; i++) wide[i].classList.add(steps[k]);
+      wide = wide.filter(over);
+    }
+  }
+  /** How wide the inside of the block around t is. */
+  function room(t) {
+    var p = t.parentNode, s = getComputedStyle(p), w = p === body() ? W() : p.clientWidth;
+    if (!w) return Infinity;                // an inline parent has no width of its own
+    return Math.min(w, W()) - (parseFloat(s.paddingLeft) || 0) - (parseFloat(s.paddingRight) || 0);
+  }
   function measure() {
-    if (!body()) return;
+    var b = body();
+    if (!b) return;
+    if (F.paged) PW = b.getBoundingClientRect().width || 0; else PW = 0;
     fitTables();
+    fitBookTables();
     if (!F.paged) return;
     F.pages = Math.max(1, Math.round(body().scrollWidth / W()));
   }
@@ -504,6 +534,36 @@
     putBack(keep);
   }
 
+  /** Black drawings with nothing behind them can't be seen on a dark page: they are marked, and dark themes turn them light. */
+  function markInk() {
+    if (SHEET || DECK || body().classList.contains('folio-doc')) return;       // Folio draws those itself
+    var list = document.querySelectorAll('svg'), left = 4000;
+    for (var i = 0; i < list.length; i++) {
+      var g = list[i];
+      if (g.parentNode.closest && g.parentNode.closest('svg')) continue;
+      if (g.querySelector('image, foreignObject, linearGradient, radialGradient, pattern, style, a')) continue;
+      var parts = g.querySelectorAll('path, line, polyline, polygon, rect, circle, ellipse, text, tspan, use'), dark = 0, k;
+      if ((left -= parts.length) < 0) return;
+      g.classList.add('folio-ink');         // the page's own light text colour must not count as the drawing's
+      for (k = 0; k < parts.length; k++) {
+        var s = getComputedStyle(parts[k]), f = inkOf(s.fill, s.fillOpacity), t = inkOf(s.stroke, s.strokeOpacity);
+        if (f > 0 || t > 0) break;
+        if (f < 0 || t < 0) dark++;
+      }
+      if (k < parts.length || !dark) g.classList.remove('folio-ink');
+    }
+  }
+  /** -1 for dark ink, 0 for no paint, 1 for a light or a real colour. */
+  function inkOf(c, opacity) {
+    if (!c || c === 'none' || +opacity === 0) return 0;
+    var m = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(c);
+    if (!m) return 1;
+    if (m[4] !== undefined && +m[4] === 0) return 0;
+    var r = +m[1], g = +m[2], b = +m[3];
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 60) return 1;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.35 ? 1 : -1;
+  }
+
   // ---- spreadsheet frozen panes: sticky offsets for the frozen rows / columns ----
   function freeze() {
     if (!SB) return;
@@ -538,6 +598,9 @@
     if (F.ready) return;
     F.ready = true;
     initKind();
+    if (getComputedStyle(body()).direction === 'rtl') root.classList.add('folio-rtl');
+    root.classList.add('folio-ltr');        // from here on pages run left to right, whichever way the words do
+    markInk();
     if (zoomable()) applyZoom();
     freeze();
     applyFolds(P.folds);
@@ -577,6 +640,8 @@
 
   var scrollTimer = 0;
   document.addEventListener('scroll', function () {
+    // pages are turned by moving the body; dragging a selection to the edge can scroll the window as well, which would leave every page askew
+    if (F.paged && (window.scrollX || window.scrollY)) window.scrollTo(0, 0);
     if (F.paged || !F.ready) return;
     if (Math.abs(scTop() - heldTop) > 2) { heldTop = -1; moved(); }
     clearTimeout(scrollTimer);

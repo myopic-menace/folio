@@ -163,7 +163,12 @@ final class Marks {
     }
 
     /** The highlights as a list: a tap goes to one, holding it opens it. */
-    static void list(final Activity a, ListView lv, final List<Store.Highlight> items, final Row on) {
+    static void list(final Activity a, ListView lv, final Store.Book book, final Row on) {
+        final List<Store.Highlight> items = book.highlights;
+        if (items.size() > 1) lv.addFooterView(Sheet.row(a, Ic.COPY, "Share all highlights", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
+            Intent si = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, book.title).putExtra(Intent.EXTRA_TEXT, allText(book, on));
+            a.startActivity(Intent.createChooser(si, "Share highlights"));
+        } }), null, false);
         lv.setAdapter(new BaseAdapter() {
             public int getCount() { return items.size(); }
             public Object getItem(int p) { return items.get(p); }
@@ -199,6 +204,7 @@ final class Marks {
         });
         lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> av, View v, int p, long id) {
+                if (p >= items.size()) return;
                 Store.Highlight hl = items.get(p);
                 Sheet.dismissCurrent();
                 on.go(hl);
@@ -206,12 +212,32 @@ final class Marks {
         });
         lv.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             public boolean onItemLongClick(AdapterView<?> av, View v, int p, long id) {
+                if (p >= items.size()) return false;
                 final Store.Highlight hl = items.get(p);
                 Sheet.dismissCurrent();
                 on.open(hl);
                 return true;
             }
         });
+    }
+
+    /** One share can carry about this many letters before Android refuses it. */
+    static final int MOST_SHARED = 150000;
+
+    /** Every highlight with its note and place, as Markdown, which also reads well as plain text. */
+    static String allText(Store.Book book, Row on) {
+        StringBuilder sb = new StringBuilder("# ").append(book.title).append('\n');
+        if (book.author != null && !book.author.trim().isEmpty()) sb.append(book.author.trim()).append('\n');
+        for (int i = 0; i < book.highlights.size(); i++) {
+            Store.Highlight hl = book.highlights.get(i);
+            String one = "\n> " + hl.text.trim().replaceAll("\\s*\\n\\s*", "\n> ") + "\n\n" + (hl.note == null || hl.note.trim().isEmpty() ? "" : hl.note.trim() + "\n\n") + "— " + on.where(hl) + "\n";
+            if (sb.length() + one.length() > MOST_SHARED) {
+                int left = book.highlights.size() - i;
+                return sb.append("\n(").append(left).append(" more in Folio)\n").toString();
+            }
+            sb.append(one);
+        }
+        return sb.toString();
     }
 
     static void lookUp(Activity a, String text) {

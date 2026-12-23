@@ -25,7 +25,15 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 3.2.2: bug hunt by reading the code (details below).
 - 3.2.3: deep audit with page tests, damaged files and LibreOffice comparisons (details below).
 - 3.3: search and highlights in PDFs, sharing several files, the screen may sleep (details below).
+- 3.4: links in PDFs, Back returns from a link, all highlights shared at once (details below).
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
+
+## 3.4 — links (Dec 23 2026)
+
+- **`PdfLinks`** reads links from the file with `PdfOutline`'s parser (`prepare()` fills `pages` and `named`). Android's own `getGotoLinks` misses links written as `/Dest` (Word's) and any to a whole page (`/Fit`), and measures the target with the wrong page's height, so it is only used for PDFs whose text is locked (`PdfText.links`). Boxes and targets are parts of the page as shown (0 to 1), after turning and cropping.
+- Only http, https and mail addresses open (`PdfLinks.address`); scripts, files and programs are ignored, and a tap there is a normal tap.
+- **`WayBack`**: `leave(pos)` before a link is followed, `at(place)` for every place reported; within 800 ms of the jump or before the first report it notes the target, and going further than `far` from it lets go. folio.js calls `Folio.leaving()` for links within a chapter. The message about it shows three times (`back_hint`).
+- **Share all highlights** is `Marks.allText`, Markdown, cut at 150,000 letters because Android refuses larger shares.
 
 ## 3.3 — words in PDFs (Dec 23 2026)
 

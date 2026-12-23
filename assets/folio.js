@@ -708,6 +708,8 @@
     pop = wrap;
     requestAnimationFrame(function () { requestAnimationFrame(function () { wrap.classList.add('open'); }); });
   }
+  /** Tells the app a link is followed, so that Back can return here. */
+  function leaving() { try { Folio.leaving(); } catch (x) {} }
   function tryFootnote(a) {
     if (!isNoteref(a)) return false;
     var href = a.getAttribute('href') || '';
@@ -718,7 +720,7 @@
     var block = null, go;
     if (u.pathname === location.pathname) {
       block = noteBlock(document, id);
-      go = function () { goAnchor(id); };
+      go = function () { leaving(); goAnchor(id); };
     } else {
       var html = Folio.footnote(dec(u.pathname.substring(1)));
       if (html) {
@@ -872,7 +874,7 @@
     try { u = new URL(href, location.href); } catch (x) { return; }
     if (u.origin === location.origin && u.pathname === location.pathname) {
       e.preventDefault();
-      if (u.hash) goAnchor(dec(u.hash.substring(1)));
+      if (u.hash) { var to = dec(u.hash.substring(1)); if (findAnchor(to)) leaving(); goAnchor(to); }
     }
   }, true);
 })();

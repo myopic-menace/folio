@@ -135,6 +135,27 @@ public class TT { static int bad = 0;
     eq("held to", PdfWords.firstPiece("held to-\r\ngether"), "a cut word is looked for without its hyphen");
     float[] ev = PdfWords.even(new float[]{0, 10, 50, 20, 0, 34, 50, 40});
     ok(Math.abs((ev[3] - ev[1]) - (ev[7] - ev[5])) < 0.01f, "marks on two lines are equally tall");
+    // links in PDFs (3.4)
+    String lcat = "<< /Type /Catalog /Pages 2 0 R /Dests << /chap [5 0 R /XYZ 0 80 0] >> >>", lpages = "<< /Type /Pages /Count 2 /MediaBox [0 0 100 200] /Kids [4 0 R 5 0 R] >>";
+    String annots = "[ << /Subtype /Link /Rect [10 180 50 190] /Dest [5 0 R /XYZ 0 50 0] >> << /Subtype /Link /Rect [10 150 50 160] /A << /S /GoTo /D /chap >> >>"
+      + " << /Subtype /Link /Rect [10 100 90 140] /QuadPoints [50 140 90 140 50 125 90 125 10 115 30 115 10 100 30 100] /A << /S /URI /URI (HTTPS://a.b/c) >> >>"
+      + " << /Subtype /Link /Rect [10 60 50 70] /A << /S /Launch /F (x.exe) >> >> << /Subtype /Link /F 2 /Rect [10 40 50 50] /Dest [5 0 R /Fit] >> << /Subtype /Link /Rect [10 20 50 30] /Dest [9 0 R /Fit] >> 7 0 R ]";
+    for (String turn : new String[]{"", " /Rotate 90"}) try (PdfLinks pl = new PdfLinks(pdf("", b(lcat), b(lpages), b("null"), b("<< /Type /Page /Parent 2 0 R" + turn + " /Annots " + annots + " >>"), b("<< /Type /Page /Parent 2 0 R >>")))) {
+      List<PdfLinks.Link> ll = pl.on(0);
+      eq(3, ll.size(), "links that lead somewhere" + turn);
+      if (ll.size() != 3) continue;
+      ok(ll.get(0).page == 1 && Math.abs(ll.get(0).y - 0.75f) < 0.001f, "a link to a place on a page");
+      ok(ll.get(1).page == 1 && Math.abs(ll.get(1).y - 0.6f) < 0.001f, "a link by name");
+      eq("https://a.b/c", ll.get(2).url, "a web link");
+      float[] q = turn.isEmpty() ? new float[]{0.7f, 0.35f} : new float[]{0.65f, 0.7f}, gap = turn.isEmpty() ? new float[]{0.7f, 0.46f} : new float[]{0.54f, 0.7f};
+      ok(PdfLinks.at(ll, q[0], q[1], 0, 0) == ll.get(2), "found where it is" + turn);
+      ok(PdfLinks.at(ll, gap[0], gap[1], 0, 0) == null, "not in the empty part beside its second line" + turn);
+      ok(pl.on(1).isEmpty() && pl.on(7).isEmpty(), "pages without links, and no such page");
+    }
+    eq(null, PdfLinks.address("javascript:alert(1)"), "a script isn't an address");
+    eq(null, PdfLinks.address("file:///sdcard/x"), "nor is a file");
+    eq("https://www.a.org/b%20c", PdfLinks.address(" www.a.org/b c"), "an address without https");
+    eq("mailto:a@b.c", PdfLinks.address("MAILTO:a@b.c"), "a mail address");
     System.out.println(bad == 0 ? "ALL GOOD" : bad + " FAILED");
     if (bad > 0) System.exit(1);
   }

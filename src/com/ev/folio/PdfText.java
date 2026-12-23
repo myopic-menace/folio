@@ -129,6 +129,36 @@ public final class PdfText {
         } catch (Throwable e) { return ""; }
     }
 
+    /** The links of a page as Android knows them: for a PDF whose text is locked, which PdfLinks can't read. */
+    void links(final int i, final Got<List<PdfLinks.Link>> to) {
+        run(new Runnable() { public void run() {
+            List<PdfLinks.Link> out = new ArrayList<>();
+            try {
+                PdfRenderer.Page p = page(i);
+                float w = p.getWidth(), h = p.getHeight();
+                for (android.graphics.pdf.content.PdfPageLinkContent c : p.getLinkContents()) {
+                    PdfLinks.Link l = new PdfLinks.Link();
+                    l.url = PdfLinks.address(c.getUri().toString());
+                    l.boxes = parts(boxes(c.getBounds()), w, h);
+                    if (l.url != null) out.add(l);
+                }
+                for (android.graphics.pdf.content.PdfPageGotoLinkContent c : p.getGotoLinks()) {
+                    PdfLinks.Link l = new PdfLinks.Link();
+                    l.page = c.getDestination().getPageNumber();
+                    l.y = Math.min(1, c.getDestination().getYCoordinate() / h);
+                    l.boxes = parts(boxes(c.getBounds()), w, h);
+                    if (l.page < doc.getPageCount()) out.add(l);
+                }
+            } catch (Throwable ignored) {}
+            tell(to, out);
+        } });
+    }
+
+    private static float[] parts(float[] b, float w, float h) {
+        for (int k = 0; k < b.length; k++) b[k] /= k % 2 == 0 ? w : h;
+        return b;
+    }
+
     void hasText(final int i, final Got<Boolean> to) { run(new Runnable() { public void run() { tell(to, !text(i).trim().isEmpty()); } }); }
 
     private List<PageMatchBounds> matches(int i, String q) {

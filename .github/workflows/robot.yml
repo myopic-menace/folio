@@ -1,0 +1,59 @@
+name: Robot tester
+
+# Installs the APK in releases/ on an Android emulator and taps through every screen (tools/robot).
+# "Publish release" runs this first and publishes only when it passes. A pull request that brings
+# an APK or changes the robot runs it too, and so can anyone from Actions > Robot tester.
+on:
+  workflow_call:
+    inputs:
+      only_new:
+        description: 'Do nothing when the version in releases/ is already published'
+        type: boolean
+        default: false
+  pull_request:
+    paths: ['releases/*.apk', 'tools/robot/**', '.github/workflows/robot.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  robot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pick the APK, and the version people have now
+        id: apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NEW=$(ls releases/*.apk | sort -V | tail -1); V=$(basename "$NEW" .apk); V="${V##*-}"
+          echo "new=$NEW" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.only_new }}" = "true" ] && gh release view "v$V" >/dev/null 2>&1; then echo "v$V is already released"; exit 0; fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/old"
+          gh release download --pattern '*.apk' --dir "$RUNNER_TEMP/old" || echo "No version before this one"
+          echo "old=$(ls "$RUNNER_TEMP"/old/*.apk 2>/dev/null | head -1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        if: steps.apk.outputs.go
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Tap through every screen
+        if: steps.apk.outputs.go
+        env:
+          NEW: ${{ steps.apk.outputs.new }}
+          OLD: ${{ steps.apk.outputs.old }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          tools/robot/run.sh "$NEW" ${OLD:+"$OLD"}
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.apk.outputs.go
+        with:
+          name: robot
+          path: robot-out/
+          retention-days: 14

@@ -1,0 +1,19 @@
+{
+  "app": "com.ev.folio",
+  "home": "^(Recent|Continue reading|All)$",
+  "minutes": 18,
+  "explore": 24,
+  "tour": [
+    { "name": "Library", "steps": [], "see": "Harbour Wall" },
+    { "name": "Book menu", "steps": ["hold:The Harbour Wall"], "see": "Edit details|Mark as finished|Selected" },
+    { "name": "Book", "steps": ["The Harbour Wall", "wait:3000"], "see": "lamp on the pier|Chapter" },
+    { "name": "Book bars", "steps": ["The Harbour Wall", "wait:3000", "at:50,50"], "see": "Contents|Text and page|Back" },
+    { "name": "PDF", "steps": ["Field Guide", "wait:3000", "at:50,50"], "see": "." },
+    { "name": "Word file", "steps": ["Trip notes", "wait:3000"], "see": "." },
+    { "name": "Spreadsheet", "steps": ["Budget", "wait:3000"], "see": "." },
+    { "name": "Slides", "steps": ["Harbour plan", "wait:3000"], "see": "." },
+    { "name": "Note", "steps": ["Packing list", "wait:3000"], "see": "." },
+    { "name": "Text file", "steps": ["Old letter", "wait:3000"], "see": "." },
+    { "name": "Settings", "steps": ["Settings"], "see": "Linked folders|Backup", "explore": 45 }
+  ]
+}

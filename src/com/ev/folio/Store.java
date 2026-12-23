@@ -18,10 +18,27 @@ public final class Store {
         public int sec, start, end;
         public long time;
         public float progress;
+        /**
+         * In a PDF: sec is the page, and these are the boxes of the marked words on it (left, top, right, bottom, one after
+         * another, in points), the words exactly as the page has them, and the size of the file they were marked in.
+         */
+        public float[] rects;
+        public String raw;
+        public long fileSize;
+        /** Where a PDF's words are now, when the file has changed since; not saved. */
+        public int nowPage = -1;
+        public float[] nowRects;
+        public int page() { return nowRects != null ? nowPage : sec; }
+        public float[] boxes() { return nowRects != null ? nowRects : rects; }
         JSONObject toJson() throws JSONException {
             JSONObject o = new JSONObject();
             o.put("id", id); o.put("sec", sec); o.put("start", start); o.put("end", end); o.put("text", text);
             o.put("note", note == null ? "" : note); o.put("color", color); o.put("time", time); o.put("progress", finite(progress));
+            if (rects != null) {
+                JSONArray a = new JSONArray();
+                for (float r : rects) a.put(Math.round(finite(r) * 10) / 10.0);
+                o.put("rects", a); o.put("raw", raw == null ? "" : raw); o.put("fsize", fileSize);
+            }
             return o;
         }
         static Highlight fromJson(JSONObject o) {
@@ -29,6 +46,12 @@ public final class Store {
             h.id = o.optString("id"); h.sec = o.optInt("sec"); h.start = o.optInt("start"); h.end = o.optInt("end");
             h.text = o.optString("text"); h.note = emptyNull(o.optString("note")); h.color = o.optString("color", "y");
             h.time = o.optLong("time"); h.progress = (float) o.optDouble("progress", 0);
+            JSONArray a = o.optJSONArray("rects");
+            if (a != null) {
+                h.rects = new float[a.length() / 4 * 4];
+                for (int i = 0; i < h.rects.length; i++) h.rects[i] = (float) finite((float) a.optDouble(i, 0));
+                h.raw = emptyNull(o.optString("raw")); h.fileSize = o.optLong("fsize");
+            }
             return h;
         }
     }
@@ -551,6 +574,8 @@ public final class Store {
     public boolean justify() { return prefs.getBoolean("justify", false); }
     public boolean paged(boolean note) { return prefs.getBoolean(note ? "paged_note" : "paged_book", !note); }
     public boolean volumeKeys() { return prefs.getBoolean("volkeys", true); }
+    /** Minutes without a touch before the screen may turn off while reading (0 = it stays on). */
+    public int awake() { return prefs.getInt("awake", 10); }
     public boolean pdfNight() { return prefs.getBoolean("pdf_night", false); }
     public int sort() { return prefs.getInt("sort", 0); }
     public boolean groupByStatus() { return prefs.getBoolean("group", false); }

@@ -109,15 +109,16 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     // clock / battery in the footer
     android.content.BroadcastReceiver tick;
     Object imageBack;
+    Awake awake;
     FrameLayout imageOverlay;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Ui.init(this);
         Ui.edgeToEdge(this);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         st = Store.get(this);
+        awake = new Awake(this, st);
         applyRotation(this, st);
         book = st.byId(getIntent().getStringExtra("id"));
         if (book != null) { OPEN_ID = book.id; opener = ++openers; }
@@ -700,7 +701,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 web.evaluateJavascript("F.clearSel()", null);
                 JSONObject info = parseJsJson(v);
                 if (info == null) return;
-                if (id == M_LOOK) { lookUp(info.optString("text")); return; }
+                if (id == M_LOOK) { Marks.lookUp(ReaderActivity.this, info.optString("text")); return; }
                 Store.Highlight hl = addHighlight(info, "y");
                 if (id == M_NOTE) highlightSheet(hl, true);
             } });
@@ -920,8 +921,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         st.save();
     }
 
+    @Override public void onUserInteraction() { super.onUserInteraction(); if (awake != null) awake.touched(); }
+
     @Override protected void onPause() {
         super.onPause();
+        if (awake != null) awake.pause();
         h.removeCallbacks(saveLater);
         savePos();
         if (tick != null) { try { unregisterReceiver(tick); } catch (Exception ignored) {} tick = null; }
@@ -929,6 +933,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     @Override protected void onResume() {
         super.onResume();
+        if (awake != null) awake.touched();
         updateTick();
         if (footRight != null) updateFooter();
     }
@@ -1418,6 +1423,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             tz.setTag(Sheet.ROW);
             c.addView(tz);
         }
+        View on = choiceRow("Screen stays on", Awake.NAMES, Awake.choice(st), new Pick() { public void pick(int i) { st.put("awake", Awake.MINUTES[i]); awake.touched(); } });
+        on.setTag(Sheet.ROW);
+        c.addView(on);
         View rot = choiceRow("Rotation", new String[]{"Auto", "Portrait", "Landscape"}, st.prefs.getInt("rotation", 0), new Pick() { public void pick(int i) { st.put("rotation", i); applyRotation(ReaderActivity.this, st); } });
         rot.setTag(Sheet.ROW);
         c.addView(rot);
@@ -1599,11 +1607,6 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void pushOpts() { web.evaluateJavascript("F.setOpts(" + st.prefs.getInt("tapmode", 0) + "," + st.prefs.getInt("turn", 0) + ")", null); }
 
     // ---------------- highlights ----------------
-    static final String[] HL_KEYS = {"y", "g", "b", "p"}, HL_NAMES = {"Yellow", "Green", "Blue", "Pink"};
-    static int hlColor(String k) {
-        switch (k) { case "g": return 0xFF34E2A0; case "b": return 0xFF5A96FF; case "p": return 0xFFFF6EB4; default: return 0xFFFFCD28; }
-    }
-
     static JSONObject hlJson(Store.Highlight h) {
         JSONObject o = new JSONObject();
         try { o.put("id", h.id); o.put("start", h.start); o.put("end", h.end); o.put("c", h.color); o.put("t", h.text); if (h.note != null) o.put("note", h.note); } catch (Exception ignored) {}
@@ -1632,197 +1635,23 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     /** Colour, note, copy, share, delete for one highlight. */
     void highlightSheet(final Store.Highlight hl, boolean focusNote) {
-        final LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));
-        LinearLayout quote = new LinearLayout(this);
-        final View bar = new View(this);
-        bar.setBackground(Ui.glass(2, hlColor(hl.color), 0));
-        quote.addView(bar, new LinearLayout.LayoutParams(Ui.dp(4), -1));
-        TextView q = Ui.text(this, hl.text, 15, Ui.TEXT, Typeface.create("serif", Typeface.NORMAL));
-        q.setMaxLines(5);
-        q.setEllipsize(TextUtils.TruncateAt.END);
-        q.setLineSpacing(Ui.dp(3), 1f);
-        q.setPadding(Ui.dp(14), Ui.dp(2), 0, Ui.dp(2));
-        quote.addView(q, new LinearLayout.LayoutParams(0, -2, 1f));
-        c.addView(quote);
-        LinearLayout colors = new LinearLayout(this);
-        colors.setGravity(Gravity.CENTER_VERTICAL);
-        colors.setPadding(0, Ui.dp(12), 0, 0);
-        final List<View> dots = new ArrayList<>();
-        for (int i = 0; i < HL_KEYS.length; i++) {
-            final String k = HL_KEYS[i];
-            final View d = new View(this);
-            dots.add(d);
-            d.setContentDescription(HL_NAMES[i]);
-            d.setTag(k);
-            d.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-                hl.color = k;
-                st.save();
-                web.evaluateJavascript("F.updateHl(" + hlJson(hl) + ")", null);
-                bar.setBackground(Ui.glass(2, hlColor(k), 0));
-                paintDots(dots, k);
-                v.animate().scaleX(1.2f).scaleY(1.2f).setDuration(110).withEndAction(new Runnable() { public void run() {
-                    d.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Ui.floaty()).start(); } }).start();
-            } });
-            // a 34dp dot in a 48dp target
-            LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(Ui.dp(48), Ui.dp(48));
-            colors.addView(d, dl);
-        }
-        paintDots(dots, hl.color);
-        colors.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        View copy = Ui.barButton(this, Ic.COPY, Ui.TEXT2);
-        copy.setContentDescription("Copy");
-        copy.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("Highlight", hl.text));
-            if (Build.VERSION.SDK_INT < 33) Ui.toast(ReaderActivity.this, "Copied");       // newer phones say so themselves
-        } });
-        colors.addView(copy);
-        View del = Ui.barButton(this, Ic.TRASH, Ui.DANGER);
-        del.setContentDescription("Delete highlight");
-        final Sheet[] me = new Sheet[1];
-        del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            final Runnable go = new Runnable() { public void run() {
-                book.highlights.remove(hl);
-                st.save();
-                web.evaluateJavascript("F.removeHl(" + JSONObject.quote(hl.id) + ")", null);
-                if (me[0] != null) me[0].dismiss();
-                Ui.toast(ReaderActivity.this, "Highlight deleted");
-            } };
-            if (hl.note == null || hl.note.trim().isEmpty()) { go.run(); return; }
-            hideKeyboard(v);
-            Sheet.confirm(ReaderActivity.this, root, null, "Delete this highlight?", "The note you wrote on it goes with it.", "Delete", true, go, "Cancel", null);
-        } });
-        colors.addView(del);
-        LinearLayout.LayoutParams rowl = new LinearLayout.LayoutParams(-1, -2);
-        rowl.leftMargin = -Ui.dp(7);        // the dots line up with the quote above, the bin with the field below
-        rowl.rightMargin = -Ui.dp(13);
-        c.addView(colors, rowl);
-        final EditText noteEt = new EditText(this);
-        noteEt.setHint("Add a note…");
-        Ui.fieldGlass(noteEt, false);
-        noteEt.setTextSize(15);
-        noteEt.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        noteEt.setMinLines(2);
-        noteEt.setMaxLines(6);
-        noteEt.setGravity(Gravity.TOP);
-        noteEt.setText(hl.note == null ? "" : hl.note);
-        LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, -2);
-        nl.topMargin = Ui.dp(12);
-        c.addView(noteEt, nl);
-        LinearLayout acts = new LinearLayout(this);
-        acts.setGravity(Gravity.CENTER_VERTICAL);
-        acts.setPadding(0, Ui.dp(14), 0, 0);
-        TextView share = Ui.text(this, "Share", 15, Ui.TEXT2, Ui.MED);
-        share.setPadding(Ui.dp(10), Ui.dp(12), Ui.dp(10), Ui.dp(12));
-        share.setBackground(Ui.ripple(null, 16));
-        share.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            Intent si = new Intent(Intent.ACTION_SEND);
-            si.setType("text/plain");
-            String body = "“" + hl.text + "”\n— " + book.title + (book.author != null && !book.author.isEmpty() ? ", " + book.author : "");
-            if (hl.note != null && !hl.note.trim().isEmpty()) body += "\n\n" + hl.note;
-            si.putExtra(Intent.EXTRA_TEXT, body);
-            startActivity(Intent.createChooser(si, "Share highlight"));
-        } });
-        acts.addView(share);
-        acts.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView save = Ui.text(this, "Save note", 15, Ui.TEXT, Ui.MED);
-        Ui.openPrimary(save);
-        save.setPadding(Ui.dp(22), Ui.dp(12), Ui.dp(22), Ui.dp(12));
-        save.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            String n = noteEt.getText().toString().trim();
-            hl.note = n.isEmpty() ? null : n;
-            st.save();
-            web.evaluateJavascript("F.updateHl(" + hlJson(hl) + ")", null);
-            hideKeyboard(noteEt);
-            Sheet.dismissCurrent();
-        } });
-        Ui.pressable(save);
-        acts.addView(save);
-        c.addView(acts);
-        ScrollView sv = new ScrollView(this);
-        sv.setVerticalScrollBarEnabled(false);
-        sv.addView(c);
-        me[0] = Sheet.show(this, root, sv, null).lightScrim().onDismiss(new Runnable() { public void run() { hideKeyboard(noteEt); } }).guard(null);
-        if (focusNote) {
-            noteEt.requestFocus();
-            noteEt.postDelayed(new Runnable() { public void run() {
-                ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(noteEt, 0);
-            } }, 300);
-        }
+        Marks.sheet(this, root, book, hl, focusNote, new Marks.Changed() {
+            public void changed() { web.evaluateJavascript("F.updateHl(" + hlJson(hl) + ")", null); }
+            public void removed() { web.evaluateJavascript("F.removeHl(" + JSONObject.quote(hl.id) + ")", null); }
+        });
     }
 
-    void paintDots(List<View> dots, String sel) {
-        for (View d : dots) {
-            String k = (String) d.getTag();
-            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-            g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            g.setColor(hlColor(k));
-            if (k.equals(sel)) g.setStroke(Ui.dp(3), 0xFFFFFFFF);
-            d.setBackground(new android.graphics.drawable.InsetDrawable(g, Ui.dp(7)));
-            d.setSelected(k.equals(sel));
-        }
-    }
-
-    void hideKeyboard(View v) {
-        ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(), 0);
-    }
+    void hideKeyboard(View v) { Marks.hideKeyboard(this, v); }
 
     void highlightList(LinearLayout c, ListView lv) {
-        final List<Store.Highlight> items = book.highlights;
-        if (items.isEmpty()) {
+        if (book.highlights.isEmpty()) {
             c.addView(emptyNote("Press and hold on text, then tap Highlight or Note"));
             return;
         }
-        lv.setAdapter(new BaseAdapter() {
-            public int getCount() { return items.size(); }
-            public Object getItem(int p) { return items.get(p); }
-            public long getItemId(int p) { return p; }
-            public View getView(int p, View cv, ViewGroup parent) {
-                Store.Highlight hl = items.get(p);
-                LinearLayout row = new LinearLayout(ReaderActivity.this);
-                row.setPadding(Ui.dp(22), Ui.dp(12), Ui.dp(22), Ui.dp(12));
-                View bar = new View(ReaderActivity.this);
-                bar.setBackground(Ui.glass(2, hlColor(hl.color), 0));
-                row.addView(bar, new LinearLayout.LayoutParams(Ui.dp(4), -1));
-                LinearLayout col = new LinearLayout(ReaderActivity.this);
-                col.setOrientation(LinearLayout.VERTICAL);
-                col.setPadding(Ui.dp(14), 0, 0, 0);
-                TextView t = Ui.text(ReaderActivity.this, hl.text, 15, Ui.TEXT, Typeface.create("serif", Typeface.NORMAL));
-                t.setMaxLines(3);
-                t.setEllipsize(TextUtils.TruncateAt.END);
-                t.setLineSpacing(Ui.dp(2), 1f);
-                col.addView(t);
-                if (hl.note != null && !hl.note.trim().isEmpty()) {
-                    TextView n = Ui.text(ReaderActivity.this, hl.note, 13.5f, Ui.ACCENT, Ui.REG);
-                    n.setMaxLines(3);
-                    n.setEllipsize(TextUtils.TruncateAt.END);
-                    n.setPadding(0, Ui.dp(6), 0, 0);
-                    col.addView(n);
-                }
-                String where = hl.sec < sections.size() && sections.get(hl.sec).title != null ? sections.get(hl.sec).title + " · " : "";
-                TextView m = Ui.text(ReaderActivity.this, where + Math.round(hl.progress * 100) + "%", 12, Ui.TEXT3, Ui.REG);
-                m.setPadding(0, Ui.dp(6), 0, 0);
-                col.addView(m);
-                row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-                return row;
-            }
-        });
-        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            public void onItemClick(AdapterView<?> a, View v, int p, long id) {
-                Store.Highlight hl = items.get(p);
-                Sheet.dismissCurrent();
-                goToHighlight(hl);
-            }
-        });
-        lv.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
-            public boolean onItemLongClick(AdapterView<?> a, View v, int p, long id) {
-                final Store.Highlight hl = items.get(p);
-                Sheet.dismissCurrent();
-                h.postDelayed(new Runnable() { public void run() { highlightSheet(hl, false); } }, 260);
-                return true;
-            }
+        Marks.list(this, lv, book.highlights, new Marks.Row() {
+            public String where(Store.Highlight hl) { return (hl.sec < sections.size() && sections.get(hl.sec).title != null ? sections.get(hl.sec).title + " · " : "") + Math.round(hl.progress * 100) + "%"; }
+            public void go(Store.Highlight hl) { goToHighlight(hl); }
+            public void open(final Store.Highlight hl) { h.postDelayed(new Runnable() { public void run() { highlightSheet(hl, false); } }, 260); }
         });
         c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
     }
@@ -1830,28 +1659,6 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void goToHighlight(Store.Highlight hl) {
         if (hl.sec == section) web.evaluateJavascript("F.goHl(" + JSONObject.quote(hl.id) + "," + hl.start + ")", null);
         else { pendingOffset = hl.start; pendingHl = hl.id; openSection(hl.sec, 0, null); }
-    }
-
-    // ---------------- look up ----------------
-    void lookUp(String text) {
-        text = text.trim();
-        if (text.isEmpty()) return;
-        Intent pi = new Intent(Intent.ACTION_PROCESS_TEXT);
-        pi.setType("text/plain");
-        pi.putExtra(Intent.EXTRA_PROCESS_TEXT, text);
-        pi.putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true);
-        if (!getPackageManager().queryIntentActivities(pi, 0).isEmpty()) {
-            startActivity(Intent.createChooser(pi, "Look up “" + (text.length() > 30 ? text.substring(0, 30) + "…" : text) + "”"));
-            return;
-        }
-        try {
-            Intent ws = new Intent(Intent.ACTION_WEB_SEARCH);
-            ws.putExtra(android.app.SearchManager.QUERY, "define " + text);
-            startActivity(ws);
-        } catch (Exception e) {
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=" + Uri.encode("define " + text)))); }
-            catch (Exception e2) { Ui.toast(this, "Install a dictionary app to look up words"); }
-        }
     }
 
     // ---------------- search ----------------
@@ -1878,17 +1685,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void searchSheet() {
         final LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        final EditText et = new EditText(this);
-        et.setSingleLine(true);
-        et.setHint(note ? "Search in this document" : "Search in this book");
-        Ui.fieldGlass(et, false);
-        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        et.setText(lastQuery);
-        et.setSelection(lastQuery.length());
-        Ic sic = new Ic(Ic.SEARCH, Ui.TEXT2);
-        sic.setBounds(0, 0, Ui.dp(18), Ui.dp(18));
-        et.setCompoundDrawables(sic, null, null, null);
-        et.setCompoundDrawablePadding(Ui.dp(10));
+        final EditText et = Marks.searchField(this, note ? "Search in this document" : "Search in this book", lastQuery);
         LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
         el.leftMargin = el.rightMargin = Ui.dp(20);
         c.addView(et, el);
@@ -1906,35 +1703,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             public long getItemId(int p) { return p; }
             public View getView(int p, View cv, ViewGroup parent) {
                 TextIndex.Hit hit = hits.get(p);
-                LinearLayout row = cv instanceof LinearLayout ? (LinearLayout) cv : null;
-                if (row == null) {
-                    row = new LinearLayout(ReaderActivity.this);
-                    row.setOrientation(LinearLayout.VERTICAL);
-                    row.setPadding(Ui.dp(24), Ui.dp(11), Ui.dp(22), Ui.dp(11));
-                    TextView in = Ui.kicker(ReaderActivity.this, "", false);
-                    in.setSingleLine(true);
-                    in.setEllipsize(TextUtils.TruncateAt.END);
-                    row.addView(in);
-                    TextView sn = Ui.text(ReaderActivity.this, "", 14.5f, Ui.TEXT2, Ui.REG);
-                    sn.setMaxLines(3);
-                    sn.setEllipsize(TextUtils.TruncateAt.END);
-                    sn.setLineSpacing(Ui.dp(2), 1f);
-                    sn.setPadding(0, Ui.dp(4), 0, 0);
-                    row.addView(sn);
-                }
-                String t = hit.section < sections.size() && sections.get(hit.section).title != null ? sections.get(hit.section).title : (sections.size() > 1 ? "Section " + (hit.section + 1) : book.title);
-                ((TextView) row.getChildAt(0)).setText(t);
-                android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
-                sb.append(hit.before);
-                int a = sb.length();
-                sb.append(hit.match);
-                sb.setSpan(new android.text.style.ForegroundColorSpan(Ui.TEXT), a, sb.length(), 0);
-                sb.setSpan(new android.text.style.BackgroundColorSpan(Ui.alpha(Ui.ACCENT, 0x40)), a, sb.length(), 0);
-                sb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), a, sb.length(), 0);
-                sb.append(hit.after);
-                ((TextView) row.getChildAt(1)).setText(sb);
-                row.setBackground(p == hitIdx ? Ui.glass(0, Ui.alpha(Ui.ACCENT, 0x14), 0) : Ui.ripple(null, 0));
-                return row;
+                return Marks.hitRow(ReaderActivity.this, cv, hit, hit.section < sections.size() && sections.get(hit.section).title != null ? sections.get(hit.section).title
+                        : sections.size() > 1 ? "Section " + (hit.section + 1) : book.title, p == hitIdx);
             }
         };
         lv.setAdapter(ad);
@@ -2024,30 +1794,12 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     void showHitPill() {
         if (hitPill == null) {
-            hitPill = new LinearLayout(this);
-            hitPill.setGravity(Gravity.CENTER_VERTICAL);
-            hitPill.setBackground(Ui.pagePill());
-            hitPill.setElevation(Ui.dp(10));
-            hitPill.setPadding(Ui.dp(4), Ui.dp(2), Ui.dp(4), Ui.dp(2));
-            hitPill.setClickable(true);     // a tap between its buttons doesn't turn the page behind it
-            View prev = Ui.barButton(this, Ic.BACK, Ui.TEXT);
-            prev.setContentDescription("Previous match");
-            prev.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (hitIdx > 0) goToHit(hitIdx - 1); } });
-            hitPill.addView(prev);
-            hitText = Ui.text(this, "", 13.5f, Ui.TEXT, Ui.MED);
-            hitText.setPadding(Ui.dp(2), 0, Ui.dp(2), 0);
-            hitText.setMinHeight(Ui.dp(48));
-            hitText.setGravity(Gravity.CENTER);
-            hitText.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { searchSheet(); } });
-            hitPill.addView(hitText);
-            View next = Ui.barButton(this, Ic.CHEVRON, Ui.TEXT);
-            next.setContentDescription("Next match");
-            next.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (hitIdx < hits.size() - 1) goToHit(hitIdx + 1); } });
-            hitPill.addView(next);
-            View x = Ui.barButton(this, Ic.CLOSE, Ui.TEXT2);
-            x.setContentDescription("Close search results");
-            x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { closeHitPill(); } });
-            hitPill.addView(x);
+            hitPill = Marks.pill(this, new Marks.Pill() {
+                public void step(int dir) { int k = hitIdx + dir; if (k >= 0 && k < hits.size()) goToHit(k); }
+                public void list() { searchSheet(); }
+                public void close() { closeHitPill(); }
+            });
+            hitText = (TextView) hitPill.getChildAt(1);
             root.addView(hitPill, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
             hitPill.setAlpha(0f);
             hitPill.setTranslationY(-Ui.dp(30));

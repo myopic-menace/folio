@@ -285,15 +285,25 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
 
     void handleIntent(Intent i) {
         if (i == null) return;
-        Uri u = null;
-        if (Intent.ACTION_VIEW.equals(i.getAction())) u = i.getData();
-        else if (Intent.ACTION_SEND.equals(i.getAction())) u = i.getParcelableExtra(Intent.EXTRA_STREAM);
-        if (u == null) {
-            if (Intent.ACTION_SEND.equals(i.getAction())) Ui.toast(this, "Share a file (EPUB, PDF, Markdown, text or Office) to add it");
+        boolean several = Intent.ACTION_SEND_MULTIPLE.equals(i.getAction()), sent = several || Intent.ACTION_SEND.equals(i.getAction());
+        // the same file twice in one go is one book
+        Set<Uri> uris = new LinkedHashSet<>();
+        try {
+            if (Intent.ACTION_VIEW.equals(i.getAction())) uris.add(i.getData());
+            else if (several) {
+                List<Uri> l = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (l != null) uris.addAll(l);
+            } else if (sent) uris.add((Uri) i.getParcelableExtra(Intent.EXTRA_STREAM));
+        } catch (RuntimeException ignored) {}       // not addresses at all
+        uris.remove(null);
+        // some apps only fill in the newer list
+        if (sent && uris.isEmpty() && i.getClipData() != null) for (int k = 0; k < i.getClipData().getItemCount(); k++) if (i.getClipData().getItemAt(k).getUri() != null) uris.add(i.getClipData().getItemAt(k).getUri());
+        if (uris.isEmpty()) {
+            if (sent) Ui.toast(this, "Share a file (EPUB, PDF, Markdown, text or Office) to add it");
             return;
         }
         setIntent(new Intent(this, LibraryActivity.class));
-        importUris(Collections.singletonList(u), true);
+        importUris(new ArrayList<>(uris), uris.size() == 1);
     }
 
     // ---------------- sync callbacks ----------------

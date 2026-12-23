@@ -16,7 +16,8 @@ import java.util.concurrent.*;
 public class PdfView extends View {
     public interface Listener { void onReady(int count); void onPage(int page, int count); void onTap(); void onError(boolean locked);
         /** A highlight was tapped; words were picked (null: no longer), or are being picked right now. */
-        void onHighlight(Store.Highlight h); void onSelect(PdfText.Sel s, boolean moving); void onNoWords(int page); }
+        void onHighlight(Store.Highlight h); void onSelect(PdfText.Sel s, boolean moving); void onNoWords(int page);
+        void onLink(PdfLinks.Link l); }
 
     final Store.Book book;
     final Listener listener;
@@ -87,6 +88,8 @@ public class PdfView extends View {
             }
             @Override public boolean onSingleTapConfirmed(MotionEvent e) {
                 if (tapDone) { tapDone = false; return true; }
+                PdfLinks.Link link = linkAt(e.getX(), e.getY());
+                if (link != null) { listener.onLink(link); return true; }       // inside a highlight too, as in books
                 Store.Highlight hl = highlightAt(e.getX(), e.getY());
                 if (hl != null) listener.onHighlight(hl); else listener.onTap();
                 return true;
@@ -443,6 +446,33 @@ public class PdfView extends View {
         c.restore();
     }
 
+    /** The links of the pages that have been on the screen; filled in from behind the scenes. */
+    final Map<Integer, List<PdfLinks.Link>> links = new HashMap<>();
+
+    PdfLinks.Link linkAt(float vx, float vy) {
+        if (tops == null) return null;
+        int i = pageAt((vy + sy) / zoom);
+        List<PdfLinks.Link> l = links.get(i);
+        if (l == null || l.isEmpty()) return null;
+        // as parts of the page, measured from its whole width and height
+        float w = getWidth() * zoom / (cr - cl), h = hs[i] * zoom / (cb - ct), near = Ui.dp(5);
+        return PdfLinks.at(l, (vx - toX(i, 0)) / w, (vy - toY(i, 0)) / h, near / w, near / h);
+    }
+
+    /** To where a link leads: that line comes to the top, just below what covers it. */
+    void goToPlace(int page, float down, int room) {
+        zoomStop();
+        if (down <= 0 || tops == null) { goToPage(page, 0); return; }
+        page = Math.max(0, Math.min(count - 1, page));
+        byHand = false;
+        sy += toY(page, down * ph[page]) - room;
+        sy = Math.max(sy, (tops[page] - (page == 0 ? padTop : Ui.dp(4))) * zoom);
+        clamp();
+        changed();
+    }
+
+    void zoomStop() { scroller.forceFinished(true); if (zoomAnim != null) zoomAnim.cancel(); }
+
     Store.Highlight highlightAt(float vx, float vy) {
         if (tops == null) return null;
         float near = Ui.dp(4);
@@ -461,8 +491,7 @@ public class PdfView extends View {
     void show(int page, float[] b, int room) {
         byHand = false;
         if (tops == null || b == null || b.length < 4 || page < 0 || page >= count) { goToPage(page, 0); return; }
-        scroller.forceFinished(true);
-        if (zoomAnim != null) zoomAnim.cancel();
+        zoomStop();
         float y0 = toY(page, b[1]), y1 = toY(page, b[3]), x0 = toX(page, b[0]), x1 = toX(page, b[2]);
         if (y0 < room || y1 > getHeight() * 0.72f) sy += y0 - getHeight() * 0.33f;
         if (x0 < Ui.dp(12) || x1 > getWidth() - Ui.dp(12)) sx += (x0 + x1) / 2 - getWidth() / 2f;

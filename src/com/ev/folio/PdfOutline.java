@@ -55,22 +55,32 @@ public final class PdfOutline {
         return t instanceof Str ? text(((Str) t).b).replaceAll("[\\x00-\\x20\u00a0]+", " ").trim() : null;
     }
 
-    List<Item> outline() throws IOException {
+    /** Number of the page object to number of the page, and the places that have a name: filled in by prepare(). */
+    final Map<Integer, Integer> pages = new HashMap<>();
+    final Map<String, Object> named = new HashMap<>();
+    int pageCount;
+    private Map<String, Object> root;
+
+    void prepare() throws IOException {
+        if (root != null) return;
         readXref();
-        List<Item> out = new ArrayList<>();
-        if (trailer == null || trailer.containsKey("Encrypt")) return out;
-        Map<String, Object> root = root();
-        if (root == null) return out;
-        Map<String, Object> outlines = dict(resolve(root.get("Outlines")));
-        if (outlines == null) return out;
-        Map<Integer, Integer> pages = new HashMap<>();
-        collectPages(root.get("Pages"), pages, new int[]{0}, 0, new HashSet<Integer>());
-        Map<String, Object> named = new HashMap<>();
+        if (trailer == null || trailer.containsKey("Encrypt")) return;
+        root = root();
+        if (root == null) return;
+        int[] n = {0};
+        collectPages(root.get("Pages"), pages, n, 0, new HashSet<Integer>());
+        pageCount = n[0];
         Map<String, Object> dests = dict(resolve(root.get("Dests")));
         if (dests != null) named.putAll(dests);
         Map<String, Object> names = dict(resolve(root.get("Names")));
         if (names != null) collectNameTree(resolve(names.get("Dests")), named, 0, new HashSet<Object>());
-        walk(outlines.get("First"), 0, out, pages, named, new HashSet<Integer>());
+    }
+
+    List<Item> outline() throws IOException {
+        prepare();
+        List<Item> out = new ArrayList<>();
+        Map<String, Object> outlines = root == null ? null : dict(resolve(root.get("Outlines")));
+        if (outlines != null) walk(outlines.get("First"), 0, out, new HashSet<Integer>());
         return out;
     }
 
@@ -86,7 +96,7 @@ public final class PdfOutline {
         return dict(resolve(trailer.get("Root")));
     }
 
-    void walk(Object itemRef, int depth, List<Item> out, Map<Integer, Integer> pages, Map<String, Object> named, Set<Integer> seen) throws IOException {
+    void walk(Object itemRef, int depth, List<Item> out, Set<Integer> seen) throws IOException {
         while (itemRef != null && out.size() < 5000 && depth < 12) {
             if (itemRef instanceof Ref && !seen.add(((Ref) itemRef).num)) return;
             Map<String, Object> it = dict(resolve(itemRef));
@@ -100,15 +110,16 @@ public final class PdfOutline {
                 Map<String, Object> a = dict(resolve(it.get("A")));
                 if (a != null && "GoTo".equals(str(a.get("S")))) dest = resolve(a.get("D"));
             }
-            i.page = destPage(dest, pages, named);
+            i.page = destPage(dest);
             if (!i.title.isEmpty()) out.add(i);
             Object first = it.get("First");
-            if (first != null) walk(first, depth + 1, out, pages, named, seen);
+            if (first != null) walk(first, depth + 1, out, seen);
             itemRef = it.get("Next");
         }
     }
 
-    int destPage(Object dest, Map<Integer, Integer> pages, Map<String, Object> named) throws IOException {
+    /** A destination in full, [page how numbers...]; empty when it can't be found. */
+    List<?> dest(Object dest) throws IOException {
         for (int hop = 0; hop < 4 && dest != null; hop++) {
             if (dest instanceof Str || dest instanceof Name) {
                 String key = dest instanceof Str ? new String(((Str) dest).b, StandardCharsets.ISO_8859_1) : ((Name) dest).v;
@@ -116,17 +127,16 @@ public final class PdfOutline {
                 continue;
             }
             if (dest instanceof Map) { dest = resolve(((Map<?, ?>) dest).get("D")); continue; }
-            if (dest instanceof List) {
-                List<?> l = (List<?>) dest;
-                if (l.isEmpty()) return -1;
-                Object p = l.get(0);
-                if (p instanceof Ref) { Integer idx = pages.get(((Ref) p).num); return idx == null ? -1 : idx; }
-                if (p instanceof Number) return ((Number) p).intValue();
-                return -1;
-            }
-            return -1;
+            return dest instanceof List ? (List<?>) dest : Collections.emptyList();
         }
-        return -1;
+        return Collections.emptyList();
+    }
+
+    int destPage(Object dest) throws IOException {
+        List<?> l = dest(dest);
+        Object p = l.isEmpty() ? null : l.get(0);
+        if (p instanceof Ref) { Integer idx = pages.get(((Ref) p).num); return idx == null ? -1 : idx; }
+        return p instanceof Number ? ((Number) p).intValue() : -1;
     }
 
     void collectPages(Object node, Map<Integer, Integer> out, int[] counter, int depth, Set<Integer> seen) throws IOException {

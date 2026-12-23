@@ -492,7 +492,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                     if (p.startsWith("/")) p = p.substring(1);
                     int idx = -1;
                     for (int i = 0; i < sections.size(); i++) if (sections.get(i).path.equals(p)) idx = i;
-                    if (idx >= 0) openSection(idx, 0, u.getFragment());
+                    if (idx >= 0) { if (r.hasGesture()) leave(); openSection(idx, 0, u.getFragment()); }
                     return true;
                 }
                 String scheme = u.getScheme() == null ? "" : u.getScheme();
@@ -670,6 +670,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     @Override public void onBackPressed() {
         if (Sheet.dismissCurrent()) return;
         if (imageOverlay != null) { closeImage(); return; }
+        if (way != null && way.back()) return;
         super.onBackPressed();
     }
 
@@ -898,6 +899,22 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         } catch (Exception ignored) {}
     }
 
+    /** Returns from a link that was followed. Going on for a good few pages from its target lets go of it (counted as in cum). */
+    WayBack way;
+    static final double WAY = 15000;
+
+    void leave() {
+        if (sections.isEmpty()) return;
+        if (way == null) way = new WayBack(this, st, new WayBack.To() { public void back(String pos) {
+            String[] a = pos.split(":");
+            int idx = Integer.parseInt(a[0]);
+            float f = Float.parseFloat(a[1]);
+            if (idx == section) web.evaluateJavascript("F.goFrac(" + f + ")", null);
+            else openSection(idx, f, null);
+        } });
+        way.leave(section + ":" + secFrac, "where you were");
+    }
+
     void jumpToGlobal(float g) {
         if (cum == null || sections.isEmpty()) return;
         long target = (long) (g * total);
@@ -1026,6 +1043,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             h.post(new Runnable() { public void run() {
                 if (turning()) return;
                 secFrac = f; secEnd = end; page = pg; pages = pgs;
+                if (way != null) way.at(cum[section] + f * sections.get(section).size, WAY);
                 updateFooter();
                 if (barsShown) updateBars();
                 h.removeCallbacks(saveLater);
@@ -1058,6 +1076,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 for (Store.Highlight hl : book.highlights) if (hl.id.equals(id)) { highlightSheet(hl, false); return; }
             } });
         }
+        /** A link to another place in this same chapter is about to be followed. */
+        @JavascriptInterface public void leaving() { h.post(new Runnable() { public void run() { leave(); } }); }
         /** Where the search result just shown ends, in dp from the top: the pill moves out of its way. */
         @JavascriptInterface public void hitAt(final float bottom) {
             h.post(new Runnable() { public void run() { hitBottom = bottom; placeHitPill(); } });
@@ -1648,7 +1668,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             c.addView(emptyNote("Press and hold on text, then tap Highlight or Note"));
             return;
         }
-        Marks.list(this, lv, book.highlights, new Marks.Row() {
+        Marks.list(this, lv, book, new Marks.Row() {
             public String where(Store.Highlight hl) { return (hl.sec < sections.size() && sections.get(hl.sec).title != null ? sections.get(hl.sec).title + " · " : "") + Math.round(hl.progress * 100) + "%"; }
             public void go(Store.Highlight hl) { goToHighlight(hl); }
             public void open(final Store.Highlight hl) { h.postDelayed(new Runnable() { public void run() { highlightSheet(hl, false); } }, 260); }

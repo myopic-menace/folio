@@ -50,6 +50,11 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         pdf.setWarmth(st.prefs.getInt("warm", 0) / 100f);
         pdf.setCrop(st.prefs.getBoolean("pdf_crop", false));
         ReaderActivity.applyRotation(this, st);
+        way = new WayBack(this, st, new WayBack.To() { public void back(String pos) {
+            String[] a = pos.split(":");
+            pdf.zoomStop();
+            pdf.goToPage(Integer.parseInt(a[0]), Float.parseFloat(a[1]));
+        } });
         loadOutline();
         root.addView(pdf, new FrameLayout.LayoutParams(-1, -1));
 
@@ -190,6 +195,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     @Override public void onBackPressed() {
         if (Sheet.dismissCurrent()) return;
         if (pdf != null && pdf.sel != null) { pdf.clearSelection(); return; }
+        if (way != null && way.back()) return;
         super.onBackPressed();
     }
 
@@ -212,6 +218,8 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     }
 
     @Override public void onPage(int page, int n) {
+        way.at(page, 3);
+        askLinks(page);
         String s = (page + 1) + " / " + n;
         pill.setText(s);
         barPage.setText("Page " + (page + 1) + " of " + n + "   ·   " + Math.round(pdf.progress() * 100) + "%");
@@ -286,6 +294,11 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         super.onDestroy();
         searchSeq++;
         if (words != null) words.close();
+        reader.execute(new Runnable() { public void run() {
+            try { if (links != null) links.close(); } catch (java.io.IOException ignored) {}
+            if (linksFile != null) linksFile.close();
+        } });
+        reader.shutdown();
         if (pdf != null) pdf.close();
     }
 
@@ -352,18 +365,56 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
 
     List<PdfOutline.Item> outline;
 
+    /** Reads the outline and the links from the file itself, one thing at a time, for as long as the PDF is open. */
+    final java.util.concurrent.ExecutorService reader = java.util.concurrent.Executors.newSingleThreadExecutor();
+    Docs.Handle linksFile;
+    PdfLinks links;
+    final Set<Integer> linksAsked = new HashSet<>();
+
     void loadOutline() {
-        new Thread(new Runnable() { public void run() {
+        reader.execute(new Runnable() { public void run() {
             List<PdfOutline.Item> items = new ArrayList<>();
-            try (Docs.Handle hd = Docs.file(PdfActivity.this, book)) { items = PdfOutline.read(hd.file); }
-            catch (Exception ignored) {}
+            try {
+                linksFile = Docs.file(PdfActivity.this, book);
+                links = new PdfLinks(linksFile.file);
+                items = links.outline();
+            } catch (Exception ignored) {}
             final List<PdfOutline.Item> fi = items;
             h.post(new Runnable() { public void run() {
                 outline = fi;
                 // the sheet is open and waiting for it
                 if (waiting != null && Sheet.current == waiting && !waiting.closing) { Sheet.nextInPlace = true; tocSheet(0); }
             } });
-        } }, "folio-outline").start();
+        } });
+    }
+
+    /** Has the links ready of the pages on the screen and next to it, so that a tap knows at once whether it is on one. */
+    void askLinks(int page) {
+        for (int k = Math.max(0, page - 2); k < count && k <= page + 4; k++) {
+            if (reader.isShutdown() || !linksAsked.add(k)) continue;
+            final int i = k;
+            reader.execute(new Runnable() { public void run() {
+                if (links == null) return;
+                if (links.locked) {
+                    if (words != null) words.links(i, new PdfText.Got<List<PdfLinks.Link>>() { public void got(List<PdfLinks.Link> l) { pdf.links.put(i, l); } });
+                    return;
+                }
+                final List<PdfLinks.Link> l = links.on(i);
+                if (!l.isEmpty()) h.post(new Runnable() { public void run() { pdf.links.put(i, l); } });
+            } });
+        }
+    }
+
+    WayBack way;
+
+    @Override public void onLink(PdfLinks.Link l) {
+        if (l.url != null) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(l.url))); }
+            catch (Exception e) { Ui.toast(this, "No app here can open this link"); }
+            return;
+        }
+        way.leave(pdf.currentPage() + ":" + pdf.pageOffset(), "page " + (pdf.currentPage() + 1));
+        pdf.goToPlace(l.page, l.y, sysTop + Ui.dp(barsShown ? 10 + 44 + 16 : 16));
     }
 
     /** The contents sheet opened before the outline was read, and the tab the sheet is switching from. */
@@ -459,7 +510,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 lv.setDivider(null);
                 lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
                 lv.setVerticalScrollBarEnabled(false);
-                Marks.list(this, lv, book.highlights, new Marks.Row() {
+                Marks.list(this, lv, book, new Marks.Row() {
                     public String where(Store.Highlight hl) { return "Page " + (hl.page() + 1); }
                     public void go(Store.Highlight hl) { pdf.show(hl.page(), hl.boxes(), sysTop + Ui.dp(76)); }
                     public void open(final Store.Highlight hl) { h.postDelayed(new Runnable() { public void run() { highlightSheet(hl, false); } }, 260); }

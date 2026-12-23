@@ -10,7 +10,7 @@ What it does:
 What counts as a problem: a crash, a freeze, an error in the page, an empty screen, words like `undefined` or `NaN`, a screen it could not reach, and a screen back does not lead out of. Anything that could be the emulator being slow has to happen twice.
 
 ## When it fails
-Open the run (Actions > Publish release, or Robot tester). The summary lists each problem with the steps before it. The `robot` file at the bottom has pictures, and the words on every screen (`*.txt`).
+Open the run (Actions > Publish release, or Robot tester). The summary lists each problem with the steps before it. The `robot` files at the bottom have pictures, and the words on every screen (`*.txt`). They are in the job's log too: save it with `gh api repos/<owner>/<repo>/actions/jobs/<job id>/logs > log`, then `python3 tools/robot/report.py unpack log <folder>`.
 - **The app is wrong:** fix it, build again and merge. The version number was never published, so it can be used again.
 - **A screen has a new name or place:** change `tour.json` in the same pull request.
 - **The emulator did not start:** run the failed job again.

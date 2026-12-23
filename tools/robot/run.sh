@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts an Android emulator, installs an APK and lets the robot (Robot.java) tap through it. See README.md.
 #   tools/robot/run.sh <new.apk> [<the version people have now>.apk]
+# PART=1 PARTS=3 takes a third of the screens, so three phones can share the work.
 # Needs ANDROID_HOME, Java and a computer that can run the emulator, such as GitHub's.
 # The pictures, the words on each screen and the report go to robot-out/.
 set -euo pipefail
@@ -42,15 +43,18 @@ adb install -r "$W/aligned.apk" > /dev/null
 adb shell mkdir -p /data/local/tmp/robot; adb push tour.json /data/local/tmp/robot/tour.json > /dev/null
 echo "::endgroup::"
 
+adb() { # the link to the phone drops now and then: wait for it and ask again
+  local i; for i in 1 2 3; do command adb "$@" && return; [ $? = 255 ] || return 1; echo "Lost the phone during: adb ${*:1:4}" >&2; sleep 5; timeout 90 $SDK/platform-tools/adb wait-for-device || tail -5 "$OUT/emulator.log" >&2; done; return 1
+}
 robot() { # mode
   adb shell am force-stop robot.tapper
-  timeout 2700 adb shell am instrument -w -r -e mode "$1" robot.tapper/.Robot | tee "$W/am.log" | sed -un 's/^INSTRUMENTATION_STATUS: say=//p'
+  timeout 2700 adb shell am instrument -w -r -e mode "$1" -e part "${PART:-1}" -e parts "${PARTS:-1}" robot.tapper/.Robot | tee "$W/am.log" | sed -un 's/^INSTRUMENTATION_STATUS: say=//p' || true
   adb pull -q /sdcard/Android/data/robot.tapper/files/. "$OUT/" > /dev/null || true
-  [ -f "$OUT/report-$1.json" ] || { cat "$W/am.log"; echo '{"mode":"'"$1"'","visited":[],"problems":[{"kind":"robot","where":"the robot","text":"It stopped without a report","steps":[]}]}' > "$OUT/report-$1.json"; }
+  [ -f "$OUT/report-$1.json" ] || { tail -30 "$W/am.log" "$OUT/emulator.log"; echo '{"mode":"'"$1"'","visited":[],"problems":[{"kind":"robot","where":"the robot","text":"It stopped without a report","steps":[]}]}' > "$OUT/report-$1.json"; }
 }
 # An app that needs books, songs or a week of data to have anything to show gets them here.
 seed() { if [ -f "$HERE/seed.sh" ]; then APP=$APP bash "$HERE/seed.sh"; fi; }
-fresh() { adb uninstall "$APP" > /dev/null 2>&1 || true; adb install "$1" > /dev/null; seed; }
+fresh() { command adb uninstall "$APP" > /dev/null 2>&1 || true; adb install "$1" > /dev/null; seed; }
 
 echo "▸ A new phone: $(basename "$NEW")"
 fresh "$NEW"; robot tour
@@ -59,9 +63,12 @@ if python3 "$HERE/report.py" "$OUT" soft; then
   echo "▸ Once more, to be sure"; mkdir -p "$OUT/first-try"; mv "$OUT"/*.jpg "$OUT"/*.txt "$OUT"/report-tour.json "$OUT/first-try/"
   adb shell rm -rf /sdcard/Android/data/robot.tapper/files; fresh "$NEW"; robot tour
 fi
-if [ -n "$OLD" ]; then
+if [ -n "$OLD" ] && [ "${PART:-1}" = 1 ]; then
   echo "▸ Updating from $(basename "$OLD")"
   fresh "$OLD"; robot open; rm -f "$OUT/report-open.json" "$OUT"/*-opened.jpg; adb shell rm -rf /sdcard/Android/data/robot.tapper/files
   adb install -r "$NEW" > /dev/null; robot open
 fi
+# The same pictures and words again in the log itself, for whoever can read the log but not download files:
+#   python3 tools/robot/report.py unpack <saved log> <folder>
+echo "::group::Pictures and words, packed"; (cd "$OUT" && tar cz --exclude=first-try --exclude=emulator.log . | base64 -w 3000 | sed 's/^/robot-pack:/'); echo "::endgroup::"
 python3 "$HERE/report.py" "$OUT"

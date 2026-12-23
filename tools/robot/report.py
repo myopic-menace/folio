@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Reads the robot's reports and says how it went. Exits 1 when something is wrong.
+With "unpack <log> <folder>" it takes the pictures and words back out of a run's log.
 With "soft" it exits 0 only when every problem could be the emulator being slow, so a second try is worth it."""
-import glob, json, os, sys
+import base64, glob, io, json, os, re, sys, tarfile
+if sys.argv[1] == 'unpack':
+    packed = ''.join(re.findall(r'robot-pack:(\S+)', open(sys.argv[2], encoding='utf-8', errors='replace').read()))
+    tarfile.open(fileobj=io.BytesIO(base64.b64decode(packed))).extractall(sys.argv[3], filter='data')
+    sys.exit(0)
 out = sys.argv[1]
 reports = [json.load(open(f, encoding='utf-8')) for f in sorted(glob.glob(out + '/report-*.json'), reverse=True)]
 problems = [dict(p, mode=r['mode']) for r in reports for p in r['problems']]

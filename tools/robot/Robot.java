@@ -67,12 +67,13 @@ public class Robot extends Instrumentation {
     private final JSONArray visited = new JSONArray();
     private final Map<String, Long> fileSizes = new HashMap<>();
     private String where = "start", mode;
-    private int shots, taps;
+    private int shots, taps, part, parts;
     private long endAt;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         mode = args.getString("mode", "tour");
+        part = Integer.parseInt(args.getString("part", "1")); parts = Integer.parseInt(args.getString("parts", "1"));
         start();
     }
 
@@ -371,7 +372,9 @@ public class Robot extends Instrumentation {
         try { steps(cfg.optJSONArray("setup")); atHome("After setting up"); } catch (Missing e) { problem("missing", e.getMessage()); words("first-run"); return; }
         picture("home"); words("home"); visited.put("Home"); errorFiles(false);
         shell("am force-stop " + app); snapshot(true);
-        JSONArray all = cfg.getJSONArray("tour"); int left = all.length();
+        // Several phones can share the tour: each takes every so many-th screen.
+        JSONArray every = cfg.getJSONArray("tour"), all = new JSONArray(); for (int i = part - 1; i < every.length(); i += parts) all.put(every.get(i));
+        int left = all.length();
         for (int i = 0; i < all.length(); i++, left--) {
             JSONObject s = all.getJSONObject(i); where = s.getString("name"); trail.clear();
             long share = Math.max(15000, (endAt - SystemClock.uptimeMillis()) / left);
@@ -393,7 +396,7 @@ public class Robot extends Instrumentation {
             leave(); errorFiles(false);
             say(where + ": done, " + taps + " taps so far, " + problems.size() + " problems");
         }
-        shake();
+        if (part == 1) shake();
     }
 
     private void atHome(String when) throws Missing {
@@ -524,7 +527,7 @@ public class Robot extends Instrumentation {
         String f = String.format(Locale.ROOT, "%03d-%s.jpg", ++shots, name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-"));
         try (FileOutputStream o = new FileOutputStream(new File(out, f))) {
             Bitmap b = ua.takeScreenshot(); if (b == null) return "";
-            b = b.copy(Bitmap.Config.ARGB_8888, false); Bitmap.createScaledBitmap(b, b.getWidth() / 2, b.getHeight() / 2, true).compress(Bitmap.CompressFormat.JPEG, 82, o); return f;
+            b = b.copy(Bitmap.Config.ARGB_8888, false); Bitmap.createScaledBitmap(b, b.getWidth() / 2, b.getHeight() / 2, true).compress(Bitmap.CompressFormat.JPEG, 70, o); return f;
         } catch (Exception e) { return ""; }
     }
 

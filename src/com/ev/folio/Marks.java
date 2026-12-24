@@ -115,7 +115,7 @@ final class Marks {
             si.setType("text/plain");
             String body = "“" + hl.text + "”\n— " + book.title + (book.author != null && !book.author.isEmpty() ? ", " + book.author : "");
             if (hl.note != null && !hl.note.trim().isEmpty()) body += "\n\n" + hl.note;
-            si.putExtra(Intent.EXTRA_TEXT, body);
+            si.putExtra(Intent.EXTRA_TEXT, fits(body));
             a.startActivity(Intent.createChooser(si, "Share highlight"));
         } });
         acts.addView(share);
@@ -240,8 +240,15 @@ final class Marks {
         return sb.toString();
     }
 
+    /** A text short enough to hand to another app. */
+    static String fits(String s) {
+        if (s.length() <= MOST_SHARED) return s;
+        int cut = Character.isHighSurrogate(s.charAt(MOST_SHARED - 1)) ? MOST_SHARED - 1 : MOST_SHARED;
+        return s.substring(0, cut) + "…\n\n(The rest was too long to share.)";
+    }
+
     static void lookUp(Activity a, String text) {
-        text = text.trim();
+        text = fits(text.trim());
         if (text.isEmpty()) return;
         Intent pi = new Intent(Intent.ACTION_PROCESS_TEXT);
         pi.setType("text/plain");

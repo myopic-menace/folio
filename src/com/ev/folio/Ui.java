@@ -574,6 +574,9 @@ public final class Ui {
     public static Drawable pagePill() { return new Glass(Glass.PAGE, R_BTN); }
 
     /** The card for things books scroll under (the selection bars, the Optimize card, the busy pill): solid, so covers never show through. */
+    /** Taps on a floating bar beside its buttons stop there: they don't reach the books or the page under it. */
+    static void solid(View v) { v.setOnTouchListener(new View.OnTouchListener() { public boolean onTouch(View x, android.view.MotionEvent e) { return true; } }); }
+
     public static Drawable floating(float radiusDp) { return new Glass(Glass.FLOAT, radiusDp >= 999 ? R_BTN : Math.min(radiusDp, R_CARD)); }
 
     static float density = 3f;

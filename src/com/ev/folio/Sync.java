@@ -70,6 +70,7 @@ public final class Sync {
                     do { again = false; r.add(scan(c)); } while (again);
                 } catch (Throwable t) { t.printStackTrace(); }
                 finally { lastRun = System.currentTimeMillis(); running.set(false); }
+                if (again) start(c, true);      // asked for in the moment between the last look and the end
                 final Result fr = r;
                 MAIN.post(new Runnable() { public void run() { Listener l = listener; if (l != null) l.onDone(fr); } });
             }
@@ -80,6 +81,7 @@ public final class Sync {
     static Result scan(final Context c) {
         Store st = Store.get(c);
         Result r = new Result();
+        long began = System.nanoTime();
         Set<String> held = new HashSet<>();
         for (UriPermission p : c.getContentResolver().getPersistedUriPermissions()) if (p.isReadPermission()) held.add(p.getUri().toString());
         List<Entry> all = new ArrayList<>();
@@ -122,10 +124,13 @@ public final class Sync {
                 if (b != null) {
                     if (b.missing) { b.missing = false; r.changed = true; }
                     if (!eq(b.sub, e.sub)) { b.sub = e.sub; r.changed = true; }
-                    if (b.size != e.size || b.mtime != e.mtime) {
+                    // what the folder said about a book Folio is changing, or has just changed, is already out of date
+                    if ((b.size != e.size || b.mtime != e.mtime) && !BookEdit.changedSince(b, began)) {
                         // the file changed on disk (new cover, fixed metadata…): read it again
                         if (!redescribe.contains(b)) redescribe.add(b);
                         changedFiles.add(b.id);
+                        // another file by the same name: it is known by its own size from now on
+                        if (b.size != e.size) b.srcSize = e.size;
                         b.size = e.size; b.mtime = e.mtime; b.srcName = e.name;
                         r.changed = true;
                     }
@@ -214,7 +219,7 @@ public final class Sync {
                     if (x.linked() && x.missing && eq(x.folder, b.folder) && x.fmt.equals(b.fmt) && sameBook(x, b)) { old = x; break; }
             }
             if (old != null) {
-                old.uri = b.uri; old.srcName = b.srcName; old.size = b.size; old.mtime = b.mtime; old.sub = b.sub; old.missing = false;
+                old.uri = b.uri; old.srcName = b.srcName; old.size = b.size; old.srcSize = b.srcSize; old.mtime = b.mtime; old.sub = b.sub; old.missing = false;
                 String oldCustom = old.customCover ? old.cover : null;
                 old.edited = false; old.customCover = false;
                 old.opt = 0; old.attention = null; old.optReport = null;

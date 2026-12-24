@@ -7,6 +7,8 @@ public class UT { static int bad = 0;
     eq("Chapter IV", Xh.titleCase("CHAPTER IV"), "tc2");
     eq("A Tale of Two Cities", Xh.titleCase("A TALE OF TWO CITIES"), "tc3");
     eq("Don't Look Back", Xh.titleCase("DON'T LOOK BACK"), "tc4");
+    eq("O'Brien and D\u2019Artagnan", Xh.titleCase("O'BRIEN AND D\u2019ARTAGNAN"), "tc4b");
+    eq("I'll Go O'er There", Xh.titleCase("I'LL GO O'ER THERE"), "tc4c");
     eq("Part One: The Well-Lit Room", Xh.titleCase("PART ONE: THE WELL-LIT ROOM"), "tc5");
     eq("Prologue", Xh.titleCase("PROLOGUE"), "tc6");
     eq("Chapter 4", EpubOptimizer.fixLabel("4", true, false), "fl1");

@@ -110,7 +110,7 @@ public final class Store {
             if (!authors.isEmpty()) for (String[] a : authors) m.authors.add(new String[]{a[0], a[1] == null ? "" : a[1]});
             else if (author != null && !author.isEmpty()) m.authors.add(new String[]{author, authorSort == null ? "" : authorSort});
             m.series = series == null ? "" : series; m.seriesIndex = seriesIndex;
-            m.year = year > 0 ? String.valueOf(year) : ""; m.isbn = nz(isbn); m.publisher = nz(publisher);
+            m.year = year > 0 ? String.format(Locale.ROOT, "%04d", year) : ""; m.isbn = nz(isbn); m.publisher = nz(publisher);
             m.language = nz(language); m.description = nz(description);
             m.subjects.addAll(subjects);
             return m;
@@ -253,13 +253,14 @@ public final class Store {
     }
 
     final Context ctx;
-    final File file;
+    final File file, placeFile;
     public final List<Book> books = new ArrayList<>();
     public final SharedPreferences prefs;
 
     private Store(Context c) {
         ctx = c;
         file = new File(c.getFilesDir(), "library.json");
+        placeFile = new File(c.getFilesDir(), "place.json");
         prefs = c.getSharedPreferences("folio", Context.MODE_PRIVATE);
         load();
     }
@@ -273,6 +274,7 @@ public final class Store {
         if (file.exists()) {
             try {
                 parse(readText(file));
+                readPlace();
                 // a known-good copy, so one damaged write can never empty the library
                 try { copyFile(file, bak); } catch (IOException ignored) {}
                 return;
@@ -313,21 +315,83 @@ public final class Store {
     private static final java.util.concurrent.ExecutorService WRITER = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final Object writeLock = new Object();
     private String pendingJson;
+    /** Every save gets a number, so what was known later always wins on disk, whichever thread gets there first. */
+    private long saves, pendingAt, pendingPlaceAt, libraryAt, placeAt;
+    private String pendingPlace, placeOf;
 
     /** Saves the library: the snapshot is taken now, the file is written in the background (newest snapshot wins). */
     public void save() {
+        long at;
+        synchronized (writeLock) { at = ++saves; }
         final String json = serialize();
         if (json == null) return;
         synchronized (writeLock) {
             boolean queued = pendingJson != null;
-            pendingJson = json;
+            if (queued && at < pendingAt) return;       // another thread saved later and is waiting already
+            pendingJson = json; pendingAt = at;
             if (queued) return;
         }
         WRITER.execute(new Runnable() { public void run() {
-            String j;
-            synchronized (writeLock) { j = pendingJson; pendingJson = null; }
-            if (j != null) write(j);
+            String j; long at;
+            synchronized (writeLock) { j = pendingJson; at = pendingAt; pendingJson = null; }
+            if (j == null || at < libraryAt || !write(file, j)) return;
+            libraryAt = at;
+            if (!placeFile.exists()) return;
+            // the library now holds this place too, unless a page was turned while it was being put together
+            if (placeAt < at) placeFile.delete();
+            else try { writePlace(readText(placeFile)); } catch (IOException e) { e.printStackTrace(); }
         } });
+    }
+
+    /**
+     * Saves only the place in the book being read. It goes in a small file of its own, because writing the whole library
+     * again after every page is slow and costs battery. The next save() takes it over, and leaving the book does that.
+     */
+    public void savePlace(Book b) {
+        boolean first;
+        synchronized (writeLock) { first = !b.id.equals(placeOf); placeOf = b.id; }
+        if (first) { save(); return; }                  // the file holds one book, so the one before has to be in the library
+        String json;
+        synchronized (writeLock) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("id", b.id); o.put("pos", b.pos); o.put("where", b.where == null ? "" : b.where);
+                o.put("progress", finite(b.progress)); o.put("opened", b.opened); o.put("finished", b.finished);
+                json = o.toString();
+            } catch (JSONException e) { e.printStackTrace(); return; }
+            boolean queued = pendingPlace != null;
+            pendingPlace = json; pendingPlaceAt = ++saves;
+            if (queued) return;
+        }
+        WRITER.execute(new Runnable() { public void run() {
+            String j; long at;
+            synchronized (writeLock) { j = pendingPlace; at = pendingPlaceAt; pendingPlace = null; }
+            if (j == null || at < libraryAt) return;
+            placeAt = at;
+            writePlace(j);
+        } });
+    }
+
+    /** The place says which library.json it belongs to, so it never counts after a library written later. */
+    private void writePlace(String json) {
+        try {
+            JSONObject o = new JSONObject(json);
+            o.put("libTime", file.lastModified()); o.put("libSize", file.length());
+            write(placeFile, o.toString());
+        } catch (JSONException e) { e.printStackTrace(); }
+    }
+
+    /** Folio was closed mid-book, before a full save: the last page read is in the small file. */
+    private void readPlace() {
+        if (!placeFile.exists()) return;
+        try {
+            JSONObject o = new JSONObject(readText(placeFile));
+            if (o.optLong("libTime") != file.lastModified() || o.optLong("libSize") != file.length()) return;
+            Book b = byId(o.optString("id"));
+            if (b == null) return;
+            b.pos = o.optString("pos"); b.where = o.optString("where"); b.progress = (float) o.optDouble("progress", 0);
+            b.opened = o.optLong("opened"); b.finished = o.optBoolean("finished");
+        } catch (Exception e) { e.printStackTrace(); }
     }
 
     /** The library as JSON. Another thread may be changing a book's lists right now; if so, try again. */
@@ -348,16 +412,19 @@ public final class Store {
         return null;
     }
 
-    private void write(String json) {
+    private static boolean write(File file, String json) {
         try {
             File tmp = new File(file.getPath() + ".tmp");
             try (FileOutputStream o = new FileOutputStream(tmp)) {
                 o.write(json.getBytes(StandardCharsets.UTF_8));
                 o.getFD().sync();
             }
-            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file); }
+            if (tmp.renameTo(file)) return true;
+            file.delete();
+            return tmp.renameTo(file);
         } catch (Exception e) {
             e.printStackTrace();
+            return false;
         }
     }
 

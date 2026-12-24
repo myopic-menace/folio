@@ -50,5 +50,44 @@ final class ImageInfo {
         return i;
     }
 
+    /**
+     * Which way a JPEG has to be turned to stand upright, from its camera data (EXIF): 1 = as it is, 3 = upside down,
+     * 6 and 8 = on its side, the others mirrored as well. 1 for anything else, and for camera data that is cut short.
+     */
+    static int orientation(byte[] j) {
+        if (j == null || j.length < 4 || (j[0] & 255) != 0xFF || (j[1] & 255) != 0xD8) return 1;
+        int i = 2;
+        while (i + 4 <= j.length && (j[i] & 255) == 0xFF) {
+            int mk = j[i + 1] & 255;
+            if (mk == 0xFF) { i++; continue; }                     // fill byte
+            if (mk == 0xDA || mk == 0xD9) return 1;
+            int len = ((j[i + 2] & 255) << 8) | (j[i + 3] & 255);
+            if (len < 2) return 1;
+            if (mk == 0xE1 && i + 18 <= j.length && j[i + 4] == 'E' && j[i + 5] == 'x' && j[i + 6] == 'i' && j[i + 7] == 'f') {
+                int t = i + 10;                                    // offsets count from here
+                boolean le = j[t] == 'I';
+                long ifd = t + n(j, t + 4, 4, le);
+                if (ifd + 2 > j.length) return 1;
+                int count = (int) n(j, (int) ifd, 2, le);
+                for (int e = 0; e < count; e++) {
+                    long at = ifd + 2 + e * 12L;
+                    if (at + 12 > j.length) return 1;
+                    if (n(j, (int) at, 2, le) != 0x0112) continue;
+                    int o = (int) n(j, (int) at + 8, 2, le);
+                    return o >= 1 && o <= 8 ? o : 1;
+                }
+                return 1;
+            }
+            i += 2 + len;
+        }
+        return 1;
+    }
+
+    private static long n(byte[] b, int at, int bytes, boolean le) {
+        long v = 0;
+        for (int k = 0; k < bytes; k++) v = v << 8 | (b[at + (le ? bytes - 1 - k : k)] & 255);
+        return v;
+    }
+
     static int be32(byte[] b, int o) { return ((b[o] & 255) << 24) | ((b[o + 1] & 255) << 16) | ((b[o + 2] & 255) << 8) | (b[o + 3] & 255); }
 }

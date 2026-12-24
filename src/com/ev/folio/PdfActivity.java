@@ -28,7 +28,8 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     /** Reads the PDF's words; null on a phone that can't (before Android 15), where search and picking words aren't offered. */
     PdfText words;
     final Runnable hidePill = new Runnable() { public void run() { pill.animate().alpha(0).setDuration(300).start(); } };
-    final Runnable saveLater = new Runnable() { public void run() { save(); } };
+    /** Not once the book is being left: that saved the place already, and it may be open again by now. */
+    final Runnable saveLater = new Runnable() { public void run() { if (!isFinishing() && !isDestroyed() && keepPos()) st.savePlace(book); } };
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -270,8 +271,11 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 .withEndAction(new Runnable() { public void run() { v.setVisibility(View.INVISIBLE); } }).start();
     }
 
-    void save() {
-        if (book == null || pdf == null || count == 0) return;
+    void save() { if (keepPos()) st.save(); }
+
+    /** Puts where you are into the book; saving it is up to the caller. */
+    boolean keepPos() {
+        if (book == null || pdf == null || count == 0) return false;
         book.pos = pdf.currentPage() + ":" + pdf.pageOffset();
         book.where = "Page " + (pdf.currentPage() + 1) + " of " + count;
         book.progress = pdf.progress();
@@ -281,7 +285,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             book.finished = true;
             Ui.toast(this, "Finished — nice.");
         }
-        st.save();
+        return true;
     }
 
     @Override public void onUserInteraction() { super.onUserInteraction(); if (awake != null) awake.touched(); }
@@ -302,10 +306,15 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         if (pdf != null) pdf.close();
     }
 
+    int turnTo = -1;
+
     void turn(int dir) {
         pdf.byHand = true;
+        // pressed again while the page still moves: on from where that turn ends, not from halfway
+        int from = !pdf.scroller.isFinished() && pdf.scroller.getFinalY() == turnTo ? turnTo : (int) pdf.sy;
+        turnTo = (int) Math.max(0, Math.min(pdf.maxY(), from + (int) (pdf.getHeight() * 0.85f) * dir));
         pdf.scroller.forceFinished(true);
-        pdf.scroller.startScroll((int) pdf.sx, (int) pdf.sy, 0, (int) (pdf.getHeight() * 0.85f) * dir, 260);
+        pdf.scroller.startScroll((int) pdf.sx, (int) pdf.sy, 0, turnTo - (int) pdf.sy, 260);
         pdf.postInvalidateOnAnimation();
     }
 
@@ -608,7 +617,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 if (Build.VERSION.SDK_INT < 33) Ui.toast(this, "Copied");
                 break;
             case M_SHARE:
-                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s.text), "Share text"));
+                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Marks.fits(s.text)), "Share text"));
                 break;
             default:
         }

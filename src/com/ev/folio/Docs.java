@@ -52,11 +52,13 @@ public final class Docs {
         h.close();
         // unique per handle: the reader and a background scan may hold the same book at once
         File tmp = new File(c.getCacheDir(), "open-" + b.id + "-" + System.nanoTime());
+        boolean whole = false;
         try (InputStream in = stream(c, b); OutputStream out = new FileOutputStream(tmp)) {
             byte[] buf = new byte[65536];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        }
+            whole = true;
+        } finally { if (!whole) tmp.delete(); }
         h = new Handle();
         h.file = tmp; h.temp = tmp;
         return h;

@@ -227,8 +227,8 @@ final class Xlsx {
         List<double[]> cols = new ArrayList<>();             // {min, max, width, hidden}
         List<int[]> merges = new ArrayList<>();
         Map<String, String[]> links = new HashMap<>();
-        int xSplit = 0, ySplit = 0;
-        boolean grid = true;
+        int xSplit = 0, ySplit = 0, farRow = 0, farCol = 0, cutRow = 0;     // the furthest cell with something in it, and the row where the space ran out
+        boolean grid = !ref.path.contains("/chartsheets/");
         double defW = 8.43, defH = 15;
         ZipEntry e = z.getEntry(ref.path);
         try (InputStream in = z.getInputStream(e)) {
@@ -283,7 +283,13 @@ final class Xlsx {
                             String r = p.getAttributeValue(null, "ref");
                             String id = null, loc = p.getAttributeValue(null, "location");
                             for (int i = 0; i < p.getAttributeCount(); i++) if (Ooxml.attrName(p, i).equals("r:id")) id = p.getAttributeValue(i);
-                            if (r != null) links.put(r.contains(":") ? r.split(":")[0] : r, new String[]{id, loc});
+                            if (r == null) break;
+                            String[] ab = r.replace("$", "").split(":"), to = {id, loc};
+                            links.put(ab[0], to);
+                            if (ab.length < 2) break;
+                            // a link over several cells works in each of them
+                            int r1 = rowIndex(ab[0]), r2 = Math.min(rowIndex(ab[1]), MAX_ROWS), c1 = colIndex(ab[0]), c2 = Math.min(colIndex(ab[1]), MAX_COLS);
+                            if ((long) (r2 - r1 + 1) * (c2 - c1 + 1) <= 5000) for (int y = r1; y <= r2; y++) for (int x = c1; x <= c2; x++) links.put(colName(x) + y, to);
                             break;
                         }
                         case "pane": {
@@ -324,7 +330,11 @@ final class Xlsx {
                     else if (n.equals("c") && cur != null) {
                         boolean val = cur.v != null || cur.is != null || (cur.f != null && !cur.f.isEmpty());
                         boolean fill = cur.s > 0 && cur.s < xfs.size() && fillOf(xfs.get(cur.s)) != null;
-                        if ((val || fill) && totalCells < MAX_CELLS && curRow <= MAX_ROWS * 4) {
+                        if (val) { farRow = Math.max(farRow, curRow); farCol = Math.max(farCol, curCol); }
+                        // cells past what is shown aren't kept: they would use up the space of the sheets after this one
+                        if (curRow > MAX_ROWS || curCol > MAX_COLS || curCol < 1) { cur = null; continue; }
+                        if (val && totalCells >= MAX_CELLS && cutRow == 0) cutRow = curRow;
+                        if ((val || fill) && totalCells < MAX_CELLS) {
                             TreeMap<Integer, Cell> row = rows.get(curRow);
                             if (row == null) { row = new TreeMap<>(); rows.put(curRow, row); }
                             row.put(curCol, cur);
@@ -338,16 +348,17 @@ final class Xlsx {
         // drawings (charts, pictures)
         List<Anchor> anchors = drawings(ref.path);
 
-        // extent: rows/cols with values, merges touching them, drawings
-        int maxRow = 0, maxCol = 0;
-        for (Map.Entry<Integer, TreeMap<Integer, Cell>> r : rows.entrySet()) {
-            for (Map.Entry<Integer, Cell> c : r.getValue().entrySet()) {
-                if (hasValue(c.getValue())) { maxRow = Math.max(maxRow, r.getKey()); maxCol = Math.max(maxCol, c.getKey()); }
-            }
+        if (cutRow > 0 && rows.isEmpty()) return tabs(index) + "<p class=\"sheet-msg\">This workbook is too large to show whole, so this sheet is left out.</p>";
+
+        // extent: rows/cols with values, merges touching them (not whole merged columns or rows), drawings
+        int maxRow = farRow, maxCol = farCol;
+        for (int[] m : merges) if (m[0] <= farRow && m[1] <= farCol) {
+            if (m[2] - m[0] < 500) maxRow = Math.max(maxRow, m[2]);
+            if (m[3] - m[1] < 200) maxCol = Math.max(maxCol, m[3]);
         }
-        for (int[] m : merges) if (m[0] <= maxRow && m[1] <= maxCol) { maxRow = Math.max(maxRow, m[2]); maxCol = Math.max(maxCol, m[3]); }
         for (Anchor a : anchors) { maxRow = Math.max(maxRow, a.r2 + 2); maxCol = Math.max(maxCol, a.c2 + 1); }
-        boolean truncRows = maxRow > MAX_ROWS, truncCols = maxCol > MAX_COLS;
+        boolean truncRows = maxRow > MAX_ROWS || cutRow > 0, truncCols = maxCol > MAX_COLS;
+        if (cutRow > 0) maxRow = Math.max(1, Math.min(maxRow, cutRow - 1));
         maxRow = Math.min(Math.max(maxRow, 1), MAX_ROWS);
         maxCol = Math.min(Math.max(maxCol, 1), MAX_COLS);
 
@@ -389,9 +400,10 @@ final class Xlsx {
             for (int c = m[1]; c <= Math.min(m[3], maxCol); c++) if (visIdx[c] >= 0) cs++;
             if (rs == 0 || cs == 0 || !rendered.contains(m[0]) || visIdx[m[1]] < 0) continue;
             mergeAt.put(key(m[0], m[1]), new int[]{rs, cs});
-            for (int r = m[0]; r <= m[2]; r++) for (int c = m[1]; c <= m[3]; c++) if (r != m[0] || c != m[1]) covered.add(key(r, c));
+            for (int r = m[0]; r <= Math.min(m[2], maxRow); r++) for (int c = m[1]; c <= Math.min(m[3], maxCol); c++) if (r != m[0] || c != m[1]) covered.add(key(r, c));
         }
 
+        Map<String, Ooxml.Rel> sheetRels = null;
         StringBuilder css = new StringBuilder();
         Map<Integer, String> xfCls = new HashMap<>();
         StringBuilder o = new StringBuilder(64 + totalCells * 28);
@@ -490,7 +502,8 @@ final class Xlsx {
                 String content = Ooxml.esc(val[0]);
                 String[] link = links.get(colName(c) + r);
                 if (link != null && !val[0].isEmpty()) {
-                    String href = linkHref(link, ref.path);
+                    if (sheetRels == null) sheetRels = Ooxml.rels(z, ref.path);
+                    String href = linkHref(link, sheetRels);
                     if (href != null) content = "<a href=\"" + Ooxml.esc(href) + "\">" + content + "</a>";
                 }
                 o.append(content).append("</td>");
@@ -498,6 +511,9 @@ final class Xlsx {
             o.append("</tr>\n");
         }
         o.append("</tbody></table>");
+        // a hidden row has no height: what hangs on it starts where the next row does
+        rowTop[maxRow + 1] = y;
+        for (int r = maxRow; r >= 1; r--) if (rowTop[r] == 0) rowTop[r] = rowTop[r + 1];
         // drawings, placed over the grid
         for (Anchor a : anchors) {
             if (a.r1 + 1 > maxRow || a.c1 + 1 > maxCol) continue;
@@ -560,9 +576,8 @@ final class Xlsx {
         return ("x" + idx + " " + cls).trim();
     }
 
-    String linkHref(String[] link, String sheetPath) {
+    String linkHref(String[] link, Map<String, Ooxml.Rel> r) {
         if (link[0] != null) {
-            Map<String, Ooxml.Rel> r = Ooxml.rels(z, sheetPath);
             Ooxml.Rel rel = r.get(link[0]);
             if (rel != null && rel.external) return rel.target + (link[1] != null ? "#" + link[1] : "");
         }
@@ -628,6 +643,11 @@ final class Xlsx {
                     a.c1 = num(from, "col"); a.r1 = num(from, "row"); a.dx1 = lnum(from, "colOff"); a.dy1 = lnum(from, "rowOff");
                     a.cx = an.c("ext").lnum("cx", 0); a.cy = an.c("ext").lnum("cy", 0);
                     a.c2 = a.c1 + (int) (a.cx / (64 * 9525)) + 1; a.r2 = a.r1 + (int) (a.cy / (20 * 9525)) + 1;
+                } else if (an.n.equals("absoluteAnchor") && an.c("pos") != null && an.c("ext") != null) {      // a chart with a sheet to itself
+                    a.one = true;
+                    a.dx1 = an.c("pos").lnum("x", 0); a.dy1 = an.c("pos").lnum("y", 0);
+                    a.cx = an.c("ext").lnum("cx", 0); a.cy = an.c("ext").lnum("cy", 0);
+                    a.c2 = (int) ((a.dx1 + a.cx) / (64 * 9525)) + 1; a.r2 = (int) ((a.dy1 + a.cy) / (20 * 9525)) + 1;
                 } else continue;
                 X chart = an.find("chart");
                 X blip = an.find("blip");

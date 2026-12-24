@@ -1149,6 +1149,7 @@ final class EpubOptimizer {
                         }
                         return;
                     }
+                    if (labelDepth >= 0 && n.equals("br")) label.append(' ');
                     if (n.equals("ol") || n.equals("ul")) {
                         if (cur != null) lists.push(cur);
                         cur = null;

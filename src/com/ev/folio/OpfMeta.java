@@ -97,7 +97,10 @@ final class OpfMeta {
         Matcher idn = el(md, "identifier");
         while (idn.find()) {
             String isbn = isbnOf("<x" + idn.group(2) + ">", clean(idn.group(4)));
-            if (isbn != null) { m.isbn = isbn; break; }
+            if (isbn == null) continue;
+            boolean ours = String.valueOf(Xh.attr("<x" + idn.group(2) + ">", "id")).startsWith(ISBN_ID);
+            if (m.isbn.isEmpty() || ours) m.isbn = isbn;
+            if (ours) break;
         }
         Matcher p = el(md, "publisher");
         if (p.find()) m.publisher = clean(p.group(4));
@@ -114,6 +117,11 @@ final class OpfMeta {
         Matcher m = Pattern.compile("<" + DC + "metadata\\b.*?</" + DC + "metadata\\s*>", F).matcher(opf);
         return m.find() ? m.group() : opf;
     }
+
+    /** The id of an ISBN Folio added because the book's own one is its unique id, which must stay: it is the one that counts. */
+    static final String ISBN_ID = "folio-isbn";
+    /** Stands where new elements go while the old ones (and what refines them, before or after) are taken out. */
+    private static final char HERE = '\uE07F';
 
     /** Matches <dc:tag attrs>text</dc:tag>; group 1 = qualified name, 2 = attrs, 4 = text. */
     static Matcher el(String s, String tag) {
@@ -197,7 +205,7 @@ final class OpfMeta {
         }
         if (!sameAuthors(old.authors, now.authors)) opf = setAuthors(opf, dc, v3, now.authors);
         if (!now.series.trim().equals(old.series) || now.seriesIndex != old.seriesIndex) opf = setSeries(opf, v3, now.series.trim(), now.seriesIndex, old.series);
-        if (!now.year.trim().equals(old.year) && now.year.trim().matches("\\d{4}")) opf = setYear(opf, dc, now.year.trim());
+        if (!now.year.trim().equals(old.year) && now.year.trim().matches("(\\d{4})?")) opf = setYear(opf, dc, now.year.trim());
         if (!now.isbn.trim().equals(old.isbn)) opf = setIsbn(opf, dc, v3, now.isbn.trim());
         if (!now.publisher.trim().equals(old.publisher)) opf = now.publisher.trim().isEmpty() ? EpubWriter.removeDc(opf, "publisher") : EpubWriter.setDc(opf, dc, "publisher", now.publisher.trim());
         if (!now.language.trim().equals(old.language) && !now.language.trim().isEmpty()) opf = EpubWriter.setDc(opf, dc, "language", now.language.trim());
@@ -214,7 +222,7 @@ final class OpfMeta {
 
     /** Replaces the author creators (other roles such as translators stay) with the given list. */
     static String setAuthors(String opf, String dc, boolean v3, List<String[]> authors) {
-        int at = -1;
+        boolean marked = false;
         // remove existing author creators and what refines them
         while (true) {
             String md = opf;
@@ -228,8 +236,8 @@ final class OpfMeta {
                 // swallow the indentation before the element
                 while (start > 0 && (opf.charAt(start - 1) == ' ' || opf.charAt(start - 1) == '\t')) start--;
                 if (start > 0 && opf.charAt(start - 1) == '\n') start--;
-                if (at < 0) at = start;
-                opf = opf.substring(0, start) + opf.substring(c.end());
+                opf = opf.substring(0, start) + (marked ? "" : HERE) + opf.substring(c.end());
+                marked = true;
                 if (id != null) opf = EpubWriter.removeRefines(opf, id);
                 removed = true;
                 break;
@@ -254,9 +262,8 @@ final class OpfMeta {
                 add.append("\n    ").append(open(opf, dc, "creator", attrs)).append(Xh.esc(name)).append("</").append(dc).append("creator>");
             }
         }
-        if (add.length() == 0) return opf;
-        if (at < 0 || at > opf.length()) return EpubWriter.insertMeta(opf, add.toString().trim());
-        return opf.substring(0, at) + add + opf.substring(at);
+        if (marked) return opf.replace(String.valueOf(HERE), add);
+        return add.length() == 0 ? opf : EpubWriter.insertMeta(opf, add.toString().trim());
     }
 
     static String open(String opf, String dc, String tag, String attrs) {
@@ -302,6 +309,7 @@ final class OpfMeta {
         return EpubWriter.insertMeta(opf, add.toString());
     }
 
+    /** Sets the year; "" takes the date out. */
     static String setYear(String opf, String dc, String year) {
         Matcher d = el(opf, "date");
         int[] pick = null;
@@ -314,6 +322,14 @@ final class OpfMeta {
             if (pick == null || pub) { pick = new int[]{d.start(), d.end()}; pickTag = d.group(1); pickAttrs = d.group(2); }
             if (pub) break;
         }
+        if (year.isEmpty()) {
+            if (pick == null) return opf;
+            int start = pick[0];
+            while (start > 0 && Character.isWhitespace(opf.charAt(start - 1))) start--;
+            String id = Xh.attr("<x" + pickAttrs + ">", "id");
+            opf = opf.substring(0, start) + opf.substring(pick[1]);
+            return id == null ? opf : EpubWriter.removeRefines(opf, id);
+        }
         if (pick != null) return opf.substring(0, pick[0]) + "<" + pickTag + pickAttrs + ">" + year + "</" + pickTag + ">" + opf.substring(pick[1]);
         return EpubWriter.insertMeta(opf, EpubWriter.dcOpen(opf, dc, "date") + year + "</" + dc + "date>");
     }
@@ -322,13 +338,16 @@ final class OpfMeta {
         String uid = null;
         Matcher pk = Pattern.compile("<" + DC + "package\\b[^>]*>", F).matcher(opf);
         if (pk.find()) uid = Xh.attr(pk.group(), "unique-identifier");
+        boolean ours = Pattern.compile("\\bid\\s*=\\s*[\"']" + ISBN_ID, F).matcher(opf).find(), uidFirst = false;
         Matcher idn = el(opf, "identifier");
         while (idn.find()) {
             String open = "<x" + idn.group(2) + ">";
             String text = clean(idn.group(4));
             if (isbnOf(open, text) == null) continue;
             String id = Xh.attr(open, "id");
-            if (id != null && id.equals(uid)) continue;        // never rewrite the book's unique id; add a separate ISBN instead
+            if (ours && (id == null || !id.startsWith(ISBN_ID))) continue;
+            if (id != null && id.equals(uid)) { uidFirst = true; continue; }        // never rewrite the book's unique id; add a separate ISBN instead
+            if (uidFirst) break;                               // the unique id is read first, so the new ISBN is marked as the one that counts
             if (isbn.isEmpty()) {
                 int start = idn.start();
                 while (start > 0 && Character.isWhitespace(opf.charAt(start - 1))) start--;
@@ -340,12 +359,13 @@ final class OpfMeta {
         }
         if (isbn.isEmpty()) return opf;
         boolean opfNs = Pattern.compile("xmlns:opf\\s*=", F).matcher(opf).find();
-        String el = !v3 && opfNs ? open(opf, dc, "identifier", " opf:scheme=\"ISBN\"") + isbn : EpubWriter.dcOpen(opf, dc, "identifier") + "urn:isbn:" + isbn;
+        String mark = uidFirst ? " id=\"" + EpubWriter.uniqueId(opf, ISBN_ID) + "\"" : "";
+        String el = !v3 && opfNs ? open(opf, dc, "identifier", mark + " opf:scheme=\"ISBN\"") + isbn : open(opf, dc, "identifier", mark) + "urn:isbn:" + isbn;
         return EpubWriter.insertMeta(opf, el + "</" + dc + "identifier>");
     }
 
     static String setSubjects(String opf, String dc, List<String> subjects) {
-        int at = -1;
+        boolean marked = false;
         while (true) {
             Matcher s = el(opf, "subject");
             if (!s.find()) break;
@@ -353,8 +373,8 @@ final class OpfMeta {
             int start = s.start();
             while (start > 0 && (opf.charAt(start - 1) == ' ' || opf.charAt(start - 1) == '\t')) start--;
             if (start > 0 && opf.charAt(start - 1) == '\n') start--;
-            if (at < 0) at = start;
-            opf = opf.substring(0, start) + opf.substring(s.end());
+            opf = opf.substring(0, start) + (marked ? "" : HERE) + opf.substring(s.end());
+            marked = true;
             if (id != null) opf = EpubWriter.removeRefines(opf, id);
         }
         StringBuilder add = new StringBuilder();
@@ -362,9 +382,35 @@ final class OpfMeta {
             if (v.trim().isEmpty()) continue;
             add.append("\n    ").append(EpubWriter.dcOpen(opf, dc, "subject")).append(Xh.esc(v.trim())).append("</").append(dc).append("subject>");
         }
-        if (add.length() == 0) return opf;
-        if (at < 0 || at > opf.length()) return EpubWriter.insertMeta(opf, add.toString().trim());
-        return opf.substring(0, at) + add + opf.substring(at);
+        if (marked) return opf.replace(String.valueOf(HERE), add);
+        return add.length() == 0 ? opf : EpubWriter.insertMeta(opf, add.toString().trim());
+    }
+
+    /** What the editor's subjects line means: commas and semicolons separate, but a subject the book has with a comma in it stays whole. */
+    static List<String> splitSubjects(String text, List<String> old) {
+        List<String> out = new ArrayList<>();
+        int i = 0, n = text.length();
+        while (i < n) {
+            char c = text.charAt(i);
+            if (c == ',' || c == ';' || c == '\n' || Character.isWhitespace(c)) { i++; continue; }
+            int end = -1;
+            for (String s : old) {
+                int e = i + s.length();
+                if (e > end && text.startsWith(s, i) && (e == n || ",;\n".indexOf(text.charAt(e)) >= 0)) end = e;
+            }
+            if (end < 0) { end = i; while (end < n && ",;\n".indexOf(text.charAt(end)) < 0) end++; }
+            String v = text.substring(i, end).trim();
+            if (!out.contains(v)) out.add(v);
+            i = end;
+        }
+        return out;
+    }
+
+    /** A sort name to save: "" while the file has none for this author and the name shown is only the one Folio worked out. */
+    static String keepSort(List<String[]> inFile, String name, String sort) {
+        String auto = sortName(name);
+        if (sort.isEmpty() || sort.equals(auto)) for (String[] a : inFile) if (a[0].equals(name) && nz(a[1]).isEmpty()) return "";
+        return sort.isEmpty() ? auto : sort;
     }
 
     // ---------------- names ----------------

@@ -295,18 +295,29 @@
   /** For a PDF read as text: the first letter on the page, which says where on its own pages that is. */
   function tellSeen() {
     if (!F.ready || dragging || !body()) return;
-    if (!KEEP || !KEEP.r) remember();
-    var I = index(), at = KEEP && KEEP.r ? pointIndex(KEEP.r.startContainer, KEEP.r.startOffset) : Math.round(frac() * I.nodes.length);
-    Folio.onSeen(Math.min(at, I.nodes.length), frac());
+    // measured against the text itself, so that a page still sliding in doesn't have to be stopped for it
+    var I = index(), len = I.nodes.length, slid = 0, from = F.paged ? F.page * W() - 1 : Math.min(P.top, 8);
+    if (F.paged) { var t = getComputedStyle(body()).transform; slid = t && t !== 'none' ? new DOMMatrix(t).m41 : 0; }
+    function side(i) { var q = I.nodes[i] && charRect(I.nodes[i], I.offs[i]); return q && (q.width || q.height) ? (F.paged ? q.left - slid : q.top) : null; }
+    var lo = 0, hi = len, at;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1, k = mid;
+      while (k < hi && (at = side(k)) === null) k++;
+      if (k >= hi || at >= from) hi = mid; else lo = k + 1;
+    }
+    while (lo < len && (at = side(lo)) === null) lo++;
+    // a page with only a picture has no letter to come back to
+    var bare = lo >= len || at >= (F.paged ? (F.page + 1) * W() - 1 : window.innerHeight);
+    Folio.onSeen(lo, frac(), bare);
   }
   function report() {
     reportHead();
     var f = frac(), end;
     if (F.paged) end = F.pages <= 1 ? 1 : (F.page + 1) / F.pages;
     else { var m = maxScroll(); end = m <= 0 ? 1 : Math.min(1, (scTop() + viewH()) / fullH()); if (scTop() >= m - 2) end = 1; }
-    if (P.seen) { clearTimeout(seenTimer); seenTimer = setTimeout(tellSeen, 360); }
     if (DECK && !F.paged) { var sl = currentSlide(); Folio.onPos(f, end, sl[0], sl[1]); return; }
     Folio.onPos(f, end, F.paged ? F.page : 0, F.paged ? F.pages : 0);
+    if (P.seen) { clearTimeout(seenTimer); if (F.paged) tellSeen(); else seenTimer = setTimeout(tellSeen, 200); }
   }
 
   // ---- keeping the place when the page is laid out again (text size, margins, theme, a turned phone, late pictures) ----

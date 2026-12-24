@@ -1076,6 +1076,10 @@ final class PdfFlow {
                 for (int i = 0; i < r.items.size(); i++) {
                     Item it = r.items.get(i);
                     if (it instanceof Pic) {
+                        // the same place cut out twice: once shows it all
+                        boolean again = false;
+                        for (int k = out.size() - 1, n = 0; k >= 0 && n < 4 && !again; k--, n++) if (out.get(k).kind == PIC) { Item o = out.get(k).lines.get(0); again = o.page == it.page && it.x0 >= o.x0 - 1 && it.y0 >= o.y0 - 1 && it.x1 <= o.x1 + 1 && it.y1 <= o.y1 + 1; }
+                        if (again) continue;
                         Block q = new Block();
                         q.kind = PIC;
                         q.lines.add(it);
@@ -1467,6 +1471,24 @@ final class PdfFlow {
     private Set<Integer> begun;
     private int linkIds;
 
+    /** The number a link is printed on, or nothing where it is words. */
+    private static String called(PdfLinks.Link k, List<Item> on, float w, float h) {
+        StringBuilder sb = new StringBuilder();
+        for (Item i : on) {
+            if (!(i instanceof Line)) continue;
+            Line l = (Line) i;
+            for (int q = 0; q + 3 < k.boxes.length; q += 4) {
+                if (k.boxes[q + 1] * h > l.y || k.boxes[q + 3] * h < l.y - l.size * 0.7f) continue;
+                for (int c = 0; c < l.text.length(); c++) { float at = (l.xs[c] + l.xs[c + 1]) / 2 / w; if (at > k.boxes[q] && at < k.boxes[q + 2]) sb.append(l.text.charAt(c)); }
+            }
+            if (sb.length() > 12) return "";
+        }
+        String s = sb.toString().replaceAll("[\\[\\]() .,]", "");
+        return s.matches("[0-9]{1,3}") ? s : "";
+    }
+
+    private static boolean numbered(Line l, String n) { return l.text.matches("[\\[(]?" + n + "([^0-9].*)?"); }
+
     private void write(List<Block> blocks) {
         // where links lead
         Map<PdfLinks.Link, Item> to = new IdentityHashMap<>();
@@ -1478,6 +1500,14 @@ final class PdfFlow {
             float y = k.y * h[k.page];
             for (Item i : on.get(k.page)) { float at = i instanceof Line ? ((Line) i).y : i.y1; if (at > y + 2 && (best == null || at < (best instanceof Line ? ((Line) best).y : best.y1) - 1)) best = i; }
             if (best == null) best = on.get(k.page).get(0);
+            // the number of a note leads to the note with that number, also where the file points a little beside it
+            String n = on.containsKey(p) ? called(k, on.get(p), w[p], h[p]) : "";
+            if (n.length() > 0 && !(best instanceof Line && numbered((Line) best, n))) {
+                float near = h[k.page] * 0.2f;
+                Item found = null;
+                for (Item i : on.get(k.page)) if (i instanceof Line && numbered((Line) i, n) && Math.abs(((Line) i).y - y) < near) { near = Math.abs(((Line) i).y - y); found = i; }
+                if (found != null) best = found;
+            }
             if (best.ids == null) { best.ids = new ArrayList<>(); best.ids.add("lk" + linkIds++); }
             to.put(k, best);
         }

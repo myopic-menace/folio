@@ -259,7 +259,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                     int[] at = f.start();
                     f.seenSec = at[0]; f.seenAt = at[1];
                     if (f.bare < 0) pendingOffset = at[1];
-                    openSection(at[0], Math.max(0, f.bare), null);
+                    atTop = true;
+                    Object[] top = f.kept ? null : f.top(f.real.pos);
+                    if (top != null) { pendingOffset = -1; f.seenSec = (Integer) top[0]; openSection(f.seenSec, 0, (String) top[1]); }
+                    else openSection(at[0], Math.max(0, f.bare), null);
                 } });
             } catch (final Throwable e) {
                 if (!(e instanceof FlowBook.No) && !(e instanceof PdfFlow.Stopped)) e.printStackTrace();
@@ -1087,6 +1090,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             else if (sections.size() == 1) extra = "Page " + (page + 1) + " of " + pages + "   ";
             else if (left > 0) extra = left + (left == 1 ? " page" : " pages") + " left   ";
         }
+        else if (flow != null) extra = pdfPage() + "   ";
         String time = timeLeft(sections.size() == 1 && toc.isEmpty());
         if (time != null && Ui.pct(g) < 100) extra = (sections.size() == 1 ? extra : "") + time + " left   ";      // the pages left are in Contents
         if (sections.size() > 1 && !deck && getResources().getConfiguration().fontScale > 1.6f) extra = "";        // the chapter's name needs the room
@@ -1168,7 +1172,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 for (int e : sections.get(idx).entries) heads.put(toc.get(e).frag == null ? "" : toc.get(e).frag);
                 o.put("heads", heads);
             }
-            if (flow != null) o.put("seen", true);
+            if (flow != null) o.put("seen", true).put("first", atTop);
+            atTop = false;
             o.put("tap", st.prefs.getInt("tapmode", 0));
             o.put("turn", st.prefs.getInt("turn", 0));
             o.put("zoom", (double) st.prefs.getFloat("zoom_" + book.id, 1f));
@@ -1263,6 +1268,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         else openSection(idx, f, null);
     }
 
+    /** The place asked for is the first line on the screen, not one to show in the middle of what is around it. */
+    boolean atTop;
+
     /** Where in the section the page was when it told its first letter. */
     float seenFrac = -1;
 
@@ -1273,6 +1281,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         else if (seenFrac >= 0 && flow.seenAt >= 0 && Math.abs(secFrac - seenFrac) > 1e-4f) flow.seenAt = (int) Math.max(0, Math.min(size, flow.seenAt + Math.round((secFrac - seenFrac) * size)));
         else if (seenFrac >= 0) return;
         flow.bare = -1;
+        flow.pic = null;
         flow.seenSec = section; seenFrac = secFrac;
     }
 
@@ -1429,10 +1438,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             } });
         }
         /** The first letter on the page, a moment after it settled. */
-        @JavascriptInterface public void onSeen(final int at, final float f, final boolean bare) {
+        @JavascriptInterface public void onSeen(final int at, final float f, final boolean bare, final String pic) {
             h.post(new Runnable() { public void run() {
                 if (flow == null || turning() || Math.abs(f - secFrac) > 1e-3f) return;
-                flow.seenSec = section; flow.seenAt = at; flow.bare = bare ? f : -1; seenFrac = f;
+                flow.seenSec = section; flow.seenAt = at; flow.bare = bare ? f : -1; flow.pic = pic == null || pic.isEmpty() ? null : FlowBook.read(pic); seenFrac = f;
                 updateFooter();
                 if (barsShown) updateBars();
             } });
@@ -1755,6 +1764,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     /** To a place given as a page of the PDF. */
     void goInText(String pos) {
+        Object[] top = flow.top(pos);
+        if (top != null) { openSection((Integer) top[0], 0, (String) top[1]); return; }
         int[] at = flow.inText(pos);
         if (at[0] == section) js("F.goOffset(" + at[1] + ")");
         else { pendingOffset = at[1]; openSection(at[0], 0, null); }

@@ -21,6 +21,8 @@ final class FlowBook {
     int seenSec = -1, seenAt = -1;
     /** Where only a picture is on the screen, no letter says where that is: how far on in the section it is instead. */
     float bare = -1;
+    /** The picture above the first letter on the screen: its page, and how far down that it stands. Null without one. */
+    float[] pic;
     private final Docs.Handle file;
     private ParcelFileDescriptor pfd;
     private PdfRenderer renderer;
@@ -163,12 +165,12 @@ final class FlowBook {
 
     // ---------------- the place ----------------
     /** The page of the PDF whose words are at the top of the screen, counted from 0. */
-    int page() { return seenAt < 0 ? 0 : (int) flow.onPage(seenSec, seenAt)[0]; }
+    int page() { return pic != null ? Math.min(flow.w.length - 1, (int) pic[0]) : seenAt < 0 ? 0 : (int) flow.onPage(seenSec, seenAt)[0]; }
 
     /** That place as the PDF view writes it: the page, and how far down it. */
     String pos() {
-        float[] p = flow.onPage(seenSec, seenAt);
-        int page = (int) p[0];
+        float[] p = pic != null ? pic : flow.onPage(seenSec, seenAt);
+        int page = Math.min(flow.w.length - 1, (int) p[0]);
         return page + ":" + Math.max(0, (p[1] - 4) / Math.max(1, flow.h[page]));
     }
 
@@ -189,9 +191,13 @@ final class FlowBook {
         return true;
     }
 
+    /** Whether start() knew the exact letter, rather than a place on the PDF's page. */
+    boolean kept;
+
     /** Where to open: section and letter. */
     int[] start() {
         bare = -1;
+        kept = false;
         float[] p = read(real.pos == null ? "" : real.pos);
         try {
             String[] k = st.prefs.getString("flow_at_" + real.id, "").split("\\|");
@@ -199,12 +205,23 @@ final class FlowBook {
             if (k.length >= 2 && was[0] == p[0] && Math.abs(was[1] - p[1]) < 0.02f) {
                 float[] a = read(k[1]);
                 if (a[0] < flow.sections.size() && a[1] <= flow.sections.get((int) a[0]).length) {
+                    kept = true;
                     if (k.length > 2) bare = Float.parseFloat(k[2]);
                     return new int[]{(int) a[0], (int) a[1]};
                 }
             }
         } catch (Exception ignored) {}
         return inText(real.pos);
+    }
+
+    /** Where the text of a page begins, for a place at its very top: a picture there has no letter to go to. Null for any other place. */
+    Object[] top(String pos) {
+        float[] p = read(pos == null ? "" : pos);
+        if (p[1] > 0.02f) return null;
+        int page = Math.max(0, Math.min(flow.w.length - 1, (int) p[0])), sec = flow.inText(page, 0)[0];
+        String name = "pg" + (page + 1);
+        for (int s = sec; s >= Math.max(0, sec - 1); s--) if (flow.sections.get(s).html.contains("id=\"" + name + "\"")) return new Object[]{s, name};
+        return null;
     }
 
     int[] inText(String pos) {

@@ -29,7 +29,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Folio's real screens on a pretend phone: looks, numbers, files from outside, never getting stuck. In a job of its own,
+  # so nothing it downloads is ever near the signing key.
+  phone:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.dry_run && github.sha || 'main' }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Phone checks (looks, numbers, outside the app, getting stuck)
+        run: W="$RUNNER_TEMP/phone" test/phone/run.sh
+      - name: Keep the pictures when something is wrong
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-pictures
+          path: ${{ runner.temp }}/phone/shots
+          if-no-files-found: ignore
+          retention-days: 5
+
   build:
+    needs: phone
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

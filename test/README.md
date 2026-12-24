@@ -1,5 +1,7 @@
 # Folio tests (run on a computer, no Android needed)
 
+**`phone/run.sh`** opens Folio's real screens on a pretend phone (Robolectric) and has to pass before every release: `LooksTest` (every screen, sheet and message at normal size, on a small phone, sideways and with the largest text), `NumbersTest` (pages, percentages, chapters and counts agree everywhere), `OutsideTest` (files from other apps, a full phone, damaged or older libraries, being closed by Android), `StuckTest` (Back, scrolling to the end, settings that hold), `EverydayTest`. Name a class, or a class and a test, to run only those. Pictures of every screen land in `~/.cache/folio-phone/shots`. PDF pages themselves need Android's own drawing code, so the robot (`tools/robot`) covers those.
+
 The EPUB optimizer and editor are pure Java, so they run on the JVM against real files.
 
     S=../src/com/ev/folio; mkdir -p /tmp/ft && javac -nowarn -encoding UTF-8 -d /tmp/ft $S/Xh.java $S/OpfMeta.java $S/EpubPkg.java $S/ZipIo.java $S/Png.java $S/Svg.java $S/EpubWriter.java $S/ImageInfo.java $S/Genre.java $S/XhtmlRepair.java $S/EpubTune.java $S/EpubOptimizer.java OT.java ET.java UT.java XT.java ZT.java

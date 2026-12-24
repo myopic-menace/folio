@@ -29,6 +29,14 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no internet and
 - 3.4.1: a page turn saves only the place (`Store.savePlace`, `place.json`), not the whole library; the next full save takes it over.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 3.4.6 — checks before every release (Dec 24 2026)
+- `test/phone/` runs the real screens under Robolectric: looks (words cut, clipped, overlapping, at the edge, hard to read, small buttons) at four sizes, numbers, files from outside, never getting stuck. `test/phone/run.sh`; the release build runs it in a job without the signing key. A new screen or sheet goes into `LooksTest` and `StuckTest`, a new library field into a copy under `test/phone/old`.
+- `Ui.pct` writes every percentage. 100 is only for the very end.
+- `Ui.Seg` measures its labels: long ones take width from short ones, then all get smaller together. `Sheet.row` shows its second line whole. `LibraryActivity.markLine` is the height of "Finished".
+- The author fields of the editor stand under each other from text size 1.4 up; read them through the row's tag, not by position.
+- `ReaderActivity.keepPos` leaves the book alone while its page is still loading at the saved place: how far down that page ends isn't known yet.
+- `Store.saved` says once that saving fails (full phone). `Store.trouble` is what went wrong while the library was read, said by the library screen. `Backup.maybeAuto` says once a day that its folder can't be written.
+
 ## 3.4.5 — everyday rough edges (Dec 24 2026)
 - One file often holds several chapters. `Section.entries` are the contents entries that point into a file; `openSection` hands their anchors to the page (`heads`), and `reportHead` in folio.js answers with the entry on the page and its last page (`Bridge.onHead`, always just before `onPos`). For "which chapter is this" use `placeTitle()` / `entryNow()`, never `Section.title`, which is only the first entry in the file.
 - Text before the first anchor belongs to the chapter before, unless it is under 200 letters (an ornament, a picture).

@@ -233,7 +233,7 @@ public final class Ui {
             for (TextView t : labels) {
                 Paint p = new Paint(t.getPaint());
                 p.setTextSize(sizePx);
-                float want = p.measureText(t.getText().toString()), room = cell - t.getPaddingLeft() - t.getPaddingRight() - 1;
+                float want = p.measureText(t.getText().toString()), room = cell - t.getPaddingLeft() - t.getPaddingRight() - dp(3);
                 if (want > room) share = Math.min(share, room / want);
             }
             float px = (float) Math.floor(sizePx * Math.max(least, share) * 4) / 4;
@@ -261,6 +261,9 @@ public final class Ui {
         t.setText(s);
         return t;
     }
+
+    /** How far you are, as every screen writes it. 100 is kept for the very end: a book a page short of it is at 99. */
+    public static int pct(float v) { return v >= 1 ? 100 : Math.max(0, Math.min(99, Math.round(v * 100))); }
 
     /** How wide a one-line label wants to be, with its padding. */
     public static int wants(TextView t) {
@@ -426,7 +429,7 @@ public final class Ui {
             invalidate();
             return this;
         }
-        public Ring percent(float v) { return set(v, String.valueOf(Math.round(v * 100)), "%"); }
+        public Ring percent(float v) { return set(v, String.valueOf(pct(v)), "%"); }
         /** The ring beside a standing cover: a thinner line close to the edge. */
         public Ring thin() { thin = true; return this; }
         boolean thin;
@@ -524,6 +527,36 @@ public final class Ui {
             }
             super.addView(child, index, params);
         }
+        /** Large text or a narrow place: long choices take width from short ones, and when that isn't enough all the labels get smaller together. */
+        @Override protected void onMeasure(int w, int h) {
+            float px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14, getResources().getDisplayMetrics()), room = MeasureSpec.getSize(w) - getPaddingLeft() - getPaddingRight(), all = 0, shares = 0;
+            int n = getChildCount();
+            float[] want = new float[n], own = new float[n];
+            for (int i = 0; i < n; i++) {
+                LayoutParams lp = (LayoutParams) getChildAt(i).getLayoutParams();
+                room -= lp.leftMargin + lp.rightMargin;
+                if (!shareOf.containsKey(lp)) shareOf.put(lp, lp.weight);
+                shares += own[i] = shareOf.get(lp);
+                if (!(getChildAt(i) instanceof TextView)) continue;
+                TextView t = (TextView) getChildAt(i);
+                Paint p = new Paint(t.getPaint());
+                p.setTypeface(SEMI);        // the chosen one is the widest
+                p.setTextSize(px);
+                all += want[i] = p.measureText(t.getText().toString()) + dp(8);
+            }
+            boolean fits = true;
+            for (int i = 0; i < n; i++) if (want[i] > room * own[i] / Math.max(0.01f, shares)) fits = false;
+            float size = fits || all <= room ? px : px * Math.max(0.5f, (room - n * dp(8)) / Math.max(1f, all - n * dp(8)));
+            for (int i = 0; i < n; i++) if (getChildAt(i) instanceof TextView) {
+                TextView t = (TextView) getChildAt(i);
+                ((LayoutParams) t.getLayoutParams()).weight = fits ? own[i] : want[i];
+                if (!fits && t.getPaddingLeft() > dp(4)) t.setPadding(dp(3), t.getPaddingTop(), dp(3), t.getPaddingBottom());
+                if (Math.abs(t.getTextSize() - size) > 0.1f) t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
+            }
+            super.onMeasure(w, h);
+        }
+        /** The share of the width each choice was given to begin with. */
+        private final java.util.Map<Object, Float> shareOf = new java.util.IdentityHashMap<>();
         float len() { return Math.min(dp(42), getChildCount() == 0 ? dp(42) : getChildAt(0).getWidth()); }
         float target(View v) { return v.getLeft() + (v.getWidth() - len()) / 2f; }
         /** Chooses a child; the underline travels there unless this is the first placement or motion is off. */

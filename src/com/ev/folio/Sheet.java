@@ -682,7 +682,7 @@ public class Sheet {
         if (sub != null) {
             TextView s = Ui.text(a, sub, 13.5f, Ui.TEXT2, Ui.REG);
             s.setPadding(0, Ui.dp(3), 0, 0);
-            s.setMaxLines(2);
+            s.setMaxLines(5);           // the whole line, also with large text
             s.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(s);
         }

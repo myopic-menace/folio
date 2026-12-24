@@ -142,7 +142,7 @@ public final class Store {
         public boolean isNote() { return "md".equals(fmt); }
         public boolean shown() { return !hidden && !missing; }
         public boolean isNew() { return fresh && opened == 0 && !finished && System.currentTimeMillis() - added < 7L * 86400000L; }
-        public boolean reading() { return opened > 0 && !finished; }
+        public boolean reading() { return !finished && (opened > 0 || progress > 0.001f); }
         public String seriesLabel() {
             if (series == null || series.isEmpty()) return null;
             if (seriesIndex <= 0) return series;
@@ -268,8 +268,12 @@ public final class Store {
     public File booksDir() { File d = new File(ctx.getFilesDir(), "books"); d.mkdirs(); return d; }
     public File coversDir() { File d = new File(ctx.getFilesDir(), "covers"); d.mkdirs(); return d; }
 
+    /** Something went wrong while the library was read: for the library screen to say, once. */
+    String trouble;
+
     synchronized void load() {
         books.clear();
+        boolean damaged = false;
         File bak = new File(file.getPath() + ".bak");
         if (file.exists()) {
             try {
@@ -280,6 +284,7 @@ public final class Store {
                 return;
             } catch (Exception e) {
                 e.printStackTrace();
+                damaged = true;
                 books.clear();
                 // keep the unreadable file for rescue instead of overwriting it with an empty library on the next save
                 file.renameTo(new File(file.getPath() + ".bad-" + System.currentTimeMillis()));
@@ -288,6 +293,7 @@ public final class Store {
         if (bak.exists()) {
             try { parse(readText(bak)); } catch (Exception e) { e.printStackTrace(); books.clear(); }
         }
+        if (damaged) trouble = books.isEmpty() ? "Folio couldn't read its library file. Link your folder again, or restore a backup in Settings." : "Folio's library file was damaged, so its last good copy is in use. Your latest changes may be missing.";
     }
 
     private void parse(String json) throws JSONException {
@@ -334,7 +340,10 @@ public final class Store {
         WRITER.execute(new Runnable() { public void run() {
             String j; long at;
             synchronized (writeLock) { j = pendingJson; at = pendingAt; pendingJson = null; }
-            if (j == null || at < libraryAt || !write(file, j)) return;
+            if (j == null || at < libraryAt) return;
+            boolean ok = write(file, j);
+            saved(ok);
+            if (!ok) return;
             libraryAt = at;
             if (!placeFile.exists()) return;
             // the library now holds this place too, unless a page was turned while it was being put together
@@ -377,7 +386,7 @@ public final class Store {
         try {
             JSONObject o = new JSONObject(json);
             o.put("libTime", file.lastModified()); o.put("libSize", file.length());
-            write(placeFile, o.toString());
+            saved(write(placeFile, o.toString()));
         } catch (JSONException e) { e.printStackTrace(); }
     }
 
@@ -410,6 +419,17 @@ public final class Store {
             }
         }
         return null;
+    }
+
+    private boolean failing;
+    /** A full phone can't take the library any more: that is said the first time, not found out later. The next save has everything again. */
+    private void saved(boolean ok) {
+        if (ok) { failing = false; return; }
+        if (failing) return;
+        failing = true;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() { public void run() {
+            Ui.toast(ctx, "Couldn't save your place. Is the phone's storage full?");
+        } });
     }
 
     private static boolean write(File file, String json) {

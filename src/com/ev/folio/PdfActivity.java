@@ -226,7 +226,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         way.at(page, 3);
         askLinks(page);
         if (Sheet.current != null) pace.stop();
-        else if (pace.at(page, 1, android.os.SystemClock.elapsedRealtime())) st.prefs.edit().putString("pace_" + book.id, pace.keep()).apply();
+        else pace.at(page, 1, android.os.SystemClock.elapsedRealtime());
         int mins = pace.minutes(n - page - pdf.pageOffset());
         String s = (page + 1) + " / " + n;
         pill.setText(s);
@@ -304,7 +304,8 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
 
     @Override protected void onResume() { super.onResume(); if (awake != null) awake.touched(); }
 
-    @Override protected void onPause() { super.onPause(); if (awake != null) awake.pause(); h.removeCallbacks(saveLater); save(); pace.stop(); }
+    @Override protected void onPause() { super.onPause(); if (awake != null) awake.pause(); h.removeCallbacks(saveLater); save(); keepPace(); }
+    void keepPace() { if (pace.seen > 0) st.prefs.edit().putString("pace_" + book.id, pace.keep()).apply(); pace.stop(); }
 
     @Override protected void onDestroy() {
         super.onDestroy();
@@ -676,7 +677,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         hl.raw = s.raw.length() > 1200 ? s.raw.substring(0, 1200) : s.raw;
         hl.rects = PdfWords.even(s.rects);
         hl.fileSize = book.size;
-        hl.color = "y";
+        hl.color = Marks.color(st);
         hl.time = System.currentTimeMillis();
         hl.progress = count == 0 ? 0 : s.page / (float) count;
         // a guess from how far down the page it is, until the exact place is known a moment later

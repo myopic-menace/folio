@@ -615,7 +615,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (cum == null || deck || sheet || Sheet.current != null) { pace.stop(); return; }
         long size = sections.get(section).size;
         double seenNow = (paged() && pages > 0 ? 1.0 / pages : Math.max(0, secEnd - secFrac)) * size;
-        if (pace.at(cum[section] + secFrac * size, seenNow, SystemClock.elapsedRealtime())) st.prefs.edit().putString("pace_" + book.id, pace.keep()).apply();
+        pace.at(cum[section] + secFrac * size, seenNow, SystemClock.elapsedRealtime());
     }
 
     // ---------------- ui ----------------
@@ -876,7 +876,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 if (info == null) return;
                 if (id == M_LOOK) { Marks.lookUp(ReaderActivity.this, info.optString("text")); return; }
                 if (id == M_FIND) { searchSheet(Marks.findable(info.optString("text"))); return; }
-                Store.Highlight hl = addHighlight(info, "y");
+                Store.Highlight hl = addHighlight(info, Marks.color(st));
                 if (id == M_NOTE) highlightSheet(hl, true);
             } });
             return true;
@@ -1187,6 +1187,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (awake != null) awake.pause();
         h.removeCallbacks(saveLater);
         savePos();
+        if (pace.seen > 0) st.prefs.edit().putString("pace_" + book.id, pace.keep()).apply();     // not at every page: that wrote all the settings anew
         pace.stop();
         if (tick != null) { try { unregisterReceiver(tick); } catch (Exception ignored) {} tick = null; }
     }

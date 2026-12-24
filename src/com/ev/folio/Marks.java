@@ -17,6 +17,8 @@ final class Marks {
     interface Row { String where(Store.Highlight hl); void go(Store.Highlight hl); void open(Store.Highlight hl); }
     interface Pill { void step(int dir); void list(); void close(); }
 
+    /** The colour a new highlight gets: the one picked last. */
+    static String color(Store st) { String c = st.prefs.getString("hlcolor", "y"); return java.util.Arrays.asList(HL_KEYS).contains(c) ? c : "y"; }
     static final String[] HL_KEYS = {"y", "g", "b", "p"}, HL_NAMES = {"Yellow", "Green", "Blue", "Pink"};
     static int hlColor(String k) {
         switch (k) { case "g": return 0xFF34E2A0; case "b": return 0xFF5A96FF; case "p": return 0xFFFF6EB4; default: return 0xFFFFCD28; }
@@ -51,6 +53,7 @@ final class Marks {
             d.setTag(k);
             d.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                 hl.color = k;
+                Store.get(a).put("hlcolor", k);        // the next one starts in the colour chosen last
                 st.save();
                 on.changed();
                 bar.setBackground(Ui.glass(2, hlColor(k), 0));

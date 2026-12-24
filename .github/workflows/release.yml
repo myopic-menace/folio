@@ -13,8 +13,22 @@ on:
 permissions:
   contents: write
 
+# One at a time: a second run for the same version waits, sees it is out, and does nothing.
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
 jobs:
+  # The robot taps through every screen of the new APK first. Nothing is published unless it passes.
+  robot:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/robot.yml
+    with:
+      only_new: true
+
   release:
+    needs: robot
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

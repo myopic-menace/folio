@@ -9,3 +9,4 @@ dist/
 *.pass
 pass.txt
 *-pass.txt
+robot-out/

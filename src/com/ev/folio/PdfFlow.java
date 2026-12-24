@@ -33,6 +33,8 @@ final class PdfFlow {
     int withWords, asPicture;
     /** Paragraphs start with a step in, as in a novel, rather than with a space above. */
     boolean indented;
+    /** Paragraphs are set apart by space, so a line that merely ends early ends nothing. */
+    private boolean spaced;
 
     /** There are words enough for it to be worth reading this way. */
     boolean worth() { return withWords > 0 && withWords * 2 >= asPicture; }
@@ -40,7 +42,7 @@ final class PdfFlow {
     // ---------------- the pieces of a page ----------------
     static final byte BOLD = 1, ITALIC = 2, SUP = 4, SUB = 8, MONO = 16;
 
-    private static class Item { int page; float x0, y0, x1, y1; int sec = -1; boolean gone; List<String> ids; }
+    private static class Item { int page; float x0, y0, x1, y1, left, right; int sec = -1; boolean gone; List<String> ids; }
 
     private static final class Pic extends Item { boolean photo, table; float of; }
 
@@ -50,13 +52,15 @@ final class PdfFlow {
         byte[] style;
         float y, size;
         boolean bold, italic, mono, math, aside;
+        /** A line of a contents page: a name, dots or a wide space, and a page number. */
+        boolean entry;
         /** Whether it has more than one part with a wide space between: a row of a table, or an entry of a contents page. */
         int parts = 1;
         float[] starts;
     }
 
     /** Lines under each other that belong together: a column, or what stands between two pictures. */
-    private static final class Region { int page; float left, right; final List<Item> items = new ArrayList<>(); }
+    private static final class Region { /** The lines end under each other but don't begin so. */ boolean rightSet; int page; float left, right; final List<Item> items = new ArrayList<>(); }
 
     /** A row of letters without a wide space in it, or a picture. */
     private static final class Seg {
@@ -82,6 +86,9 @@ final class PdfFlow {
     private final PdfInk ink;
     private final List<List<Region>> pages = new ArrayList<>();
     private float body = 10, lead = 1.2f;
+    /** How far down the short line above a page's notes is; 0 for none. */
+    private float[] above;
+    private boolean cuts;
     private final Map<String, Integer> words = new HashMap<>();
 
     private PdfFlow(PdfInk ink) { this.ink = ink; }
@@ -97,6 +104,7 @@ final class PdfFlow {
         w = new float[n]; h = new float[n];
         pageSec = new int[n]; pageOff = new int[n];
         labels = new String[n];
+        above = new float[n];
         for (int i = 0; i < n; i++) {
             if (p != null && !p.at(0.9f * i / n)) throw new Stopped();
             PdfInk.Page g = ink.page(i);
@@ -117,22 +125,25 @@ final class PdfFlow {
     // ---------------- 1. a page into columns and lines ----------------
     private List<Region> split(PdfInk.Page p, int page) {
         List<PdfInk.Glyph> up = new ArrayList<>();
-        int lost = 0, turned = 0, seen = 0, ghost = 0;
+        int lost = 0, turned = 0, seen = 0, ghost = 0, odd = 0;
         for (PdfInk.Glyph g : p.glyphs) {
             if (g.turn != 0) { turned++; continue; }
             up.add(g);
             if (g.s.indexOf(PdfFont.LOST) >= 0) lost++;
+            if (g.s.length() == 1 && g.s.charAt(0) > 0xa0 && g.s.charAt(0) < 0x100) odd++;
             if (g.ghost) ghost++; else seen++;
         }
         // words laid over a scan by a reading machine aren't seen on the page, but they are its words
         if (ghost > seen * 3) { for (Iterator<PdfInk.Glyph> i = up.iterator(); i.hasNext(); ) if (!i.next().ghost) i.remove(); }
         else if (ghost > 0) for (Iterator<PdfInk.Glyph> i = up.iterator(); i.hasNext(); ) if (i.next().ghost) i.remove();
+        bullets(p, up);
         List<Region> out = new ArrayList<>();
         List<Pic> pics = drawings(p, up, page, ghost > seen * 3);
         float art = 0;
         for (Pic q : pics) art += (q.x1 - q.x0) * (q.y1 - q.y0) / Math.max(1, p.w * p.h);
         boolean cover = art > 0.45f && up.size() < 260 || art > 0.8f && up.size() < 700;
         if (up.isEmpty() && turned == 0 && pics.isEmpty()) return out;
+        if (odd > up.size() * 0.4f) lost = up.size();        // Chinese, say, in a font that only pretends to be Latin
         if (cover || lost > up.size() * 0.12f || turned > up.size() || up.isEmpty()) {
             asPicture++;
             Region r = new Region();
@@ -144,6 +155,11 @@ final class PdfFlow {
             return out;
         }
         withWords++;
+        for (PdfInk.Shape s : p.shapes) if (!s.image && s.h() < 2.5f && s.w() > 40 && s.w() < p.w * 0.45f && s.y0 > p.h * 0.3f && s.y0 > above[page]) {
+            boolean clear = true;
+            for (PdfInk.Glyph g : up) if (g.y > s.y0 - 1 && g.y - g.size * 0.6f < s.y0 && g.x0 < s.x1 && g.x1 > s.x0 || g.y <= s.y0 && s.y0 - g.y < g.size * 0.35f && g.x0 < s.x1 && g.x1 > s.x0) { clear = false; break; }
+            if (clear) above[page] = s.y0;
+        }
         List<Seg> segs = segments(up);
         rules(p, segs, pics, page);
         for (Pic q : pics) {
@@ -167,6 +183,31 @@ final class PdfFlow {
             out.add(r);
         }
         return out;
+    }
+
+    /** The dots of a list are often drawn, not written: they become letters again. */
+    private static void bullets(PdfInk.Page p, List<PdfInk.Glyph> up) {
+        List<PdfInk.Shape> dots = new ArrayList<>();
+        for (PdfInk.Shape s : p.shapes) if (!s.image && s.w() > 1.5f && s.w() < 9 && Math.abs(s.w() - s.h()) < 0.8f && s.parts <= 20) dots.add(s);
+        if (dots.isEmpty() || dots.size() > 200) return;
+        List<PdfInk.Glyph> add = new ArrayList<>();
+        for (PdfInk.Shape s : dots) {
+            PdfInk.Glyph near = null;
+            boolean alone = true;
+            float mid = (s.y0 + s.y1) / 2;
+            for (PdfInk.Glyph g : up) {
+                if (mid > g.y || mid < g.y - g.size * 0.6f) continue;
+                if (g.x1 < s.x0 && g.x1 > s.x0 - g.size * 3) alone = false;
+                if (g.x0 > s.x1 - 0.5f && g.x0 - s.x1 < g.size * 2.6f && s.w() < g.size * 0.62f && s.w() > g.size * 0.14f && (near == null || g.x0 < near.x0)) near = g;
+            }
+            if (near == null || !alone) continue;
+            PdfInk.Glyph b = new PdfInk.Glyph();
+            b.s = s.stroke ? "\u25e6" : "\u2022"; b.x0 = s.x0; b.x1 = s.x1; b.y = near.y; b.size = near.size; b.font = near.font;
+            near.space = true;
+            add.add(b);
+            p.shapes.remove(s);
+        }
+        up.addAll(add);
     }
 
     /** Pictures, and drawings made of lines and curves, as the boxes they fill. */
@@ -351,6 +392,17 @@ final class PdfFlow {
             if (r != null && s.y - r.get(0).y < Math.min(s.size, r.get(0).size) * 0.4f) r.add(s);
             else { r = new ArrayList<>(); r.add(s); out.add(r); }
         }
+        // a few raised letters may be as large as other text here, but not as the line they stand on
+        for (Iterator<List<Seg>> i = out.iterator(); i.hasNext(); ) {
+            List<Seg> r = i.next();
+            boolean all = true;
+            for (Seg s : r) {
+                boolean on = false;
+                if (s.chars() <= 6) for (List<Seg> o : out) for (Seg b : o) on |= o != r && s.size < b.size * 0.86f && b.chars() > 1 && s.y > b.y - b.size * 0.62f && s.y < b.y + b.size * 0.35f && s.x0 < b.x1 + b.size * 0.5f && s.x1 > b.x0 - b.size * 0.5f;
+                all &= on;
+            }
+            if (all) { small.addAll(r); i.remove(); }
+        }
         int big = out.size();
         for (Seg s : small) {
             List<Seg> best = null;
@@ -359,6 +411,7 @@ final class PdfFlow {
                 Seg b = out.get(i).get(0);
                 boolean like = i >= big;
                 float d = s.y - b.y;
+                for (Seg o : out.get(i)) if (!like && s.x0 < o.x1 + o.size * 0.5f && s.x1 > o.x0 - o.size * 0.5f) b = o;
                 if (like ? Math.abs(d) < s.size * 0.4f : d < b.size * 0.35f && d > -b.size * 0.62f && besides(out.get(i), s)) if (Math.abs(d) < near) { near = Math.abs(d); best = out.get(i); }
             }
             if (best == null) { best = new ArrayList<>(); out.add(best); }
@@ -403,6 +456,7 @@ final class PdfFlow {
         float free = Math.max(7, usual(l) * 0.95f);
         List<Seg> part = new ArrayList<>();
         List<float[]> taken = new ArrayList<>();
+        List<List<Seg>> partBands = new ArrayList<>();
         boolean cols = false;
         List<List<Seg>> done = new ArrayList<>();
         List<Boolean> doneCols = new ArrayList<>();
@@ -411,11 +465,26 @@ final class PdfFlow {
             for (Seg s : b) t = with(t, s.x0, s.x1);
             boolean both = gaps(t, free).size() > 0, alone = gaps(with(new ArrayList<float[]>(), b), free).size() > 0;
             if (!part.isEmpty() && !both && (cols || alone)) {
-                done.add(part); doneCols.add(cols);
-                part = new ArrayList<>();
+                List<Seg> next = new ArrayList<>();
                 t = with(new ArrayList<float[]>(), b);
                 both = alone;
+                // lines above that stand in one of the columns belong to it: the other begins lower, with a heading, say
+                boolean loose = !cols || columns(part, free, p) == null;
+                while (loose && partBands.size() > 0) {
+                    List<Seg> up = partBands.get(partBands.size() - 1);
+                    List<float[]> u = t;
+                    for (Seg s : up) u = with(u, s.x0, s.x1);
+                    if (gaps(u, free).size() == 0) break;
+                    t = u;
+                    next.addAll(0, up);
+                    partBands.remove(partBands.size() - 1);
+                }
+                if (!partBands.isEmpty()) { List<Seg> before = new ArrayList<>(); for (List<Seg> x : partBands) before.addAll(x); done.add(before); doneCols.add(cols && !loose); }
+                partBands.clear();
+                if (!next.isEmpty()) partBands.add(next);
+                part = next;
             }
+            partBands.add(b);
             part.addAll(b);
             taken = t;
             cols = both;
@@ -534,6 +603,7 @@ final class PdfFlow {
                 if (LABEL.matcher(first).matches()) n.parts--;
                 if (n.parts == 2 && (last.matches("[0-9]{1,4}|[ivxlc]{1,7}") && n.text.matches(".*[A-Za-z]{3}.*")) || n.text.contains(". . . .") || n.text.contains(".....")) n.parts = 1;
             }
+            if (n.text.contains(" \u2026 ") || cells.size() > 1 && n.text.matches(".*\\p{L}{3}.* ([0-9]{1,4}|[ivxlc]{1,7})") && part(n, cells.get(cells.size() - 1)).matches("[0-9]{1,4}|[ivxlc]{1,7}")) { n.entry = true; n.parts = 1; }
             if (n.mono) n.parts = 1;
             n.starts = new float[cells.size() * 2];
             for (int i = 0; i < cells.size(); i++) { n.starts[2 * i] = cells.get(i)[0]; n.starts[2 * i + 1] = cells.get(i)[1]; }
@@ -656,6 +726,8 @@ final class PdfFlow {
         for (int i = 0; i < g.size(); i++) {
             PdfInk.Glyph c = g.get(i);
             String s = c.s;
+            if (s.length() == 1 && s.charAt(0) >= '\ufb00' && s.charAt(0) <= '\ufb06') s = new String[]{"ff", "fi", "fl", "ffi", "ffl", "st", "st"}[s.charAt(0) - '\ufb00'];
+            if (s.equals("\u00a9") && i + 1 < g.size() && g.get(i + 1).s.matches("[cC]") && g.get(i + 1).x0 < c.x1 - 1) { g.remove(i + 1); gaps = Arrays.copyOf(gaps, gaps.length); System.arraycopy(gaps, i + 2, gaps, i + 1, gaps.length - i - 2); }
             if (s.length() == 1 && ACCENTS.indexOf(s.charAt(0)) >= 0 && g.size() > 1) {
                 // an accent printed over its letter
                 int k = ACCENTS.indexOf(s.charAt(0));
@@ -670,7 +742,7 @@ final class PdfFlow {
                 }
             }
             if (sb.length() + s.length() + 2 >= xs.length) { xs = Arrays.copyOf(xs, xs.length * 2 + s.length()); st = Arrays.copyOf(st, st.length * 2 + s.length()); }
-            boolean space = sb.length() > 0 && (apart ? gaps[i] > enough : c.space && gaps[i] > -0.2f || gaps[i] > enough);
+            boolean space = sb.length() > 0 && (apart ? gaps[i] > enough : c.space && gaps[i] > -0.2f || gaps[i] > enough || gaps[i] > (real == 0 ? 0.09f : 0.13f) && tight(sb, s));
             byte f = 0;
             if (c.font.bold) f |= BOLD;
             if (c.font.italic) f |= ITALIC;
@@ -709,8 +781,36 @@ final class PdfFlow {
         int plain = 0;
         for (String word : n.text.split(" ")) if (word.matches("[(\u201c\"]?[A-Za-z][a-z]{2,}[.,;:)\u201d\"]*")) plain += word.length();
         n.math = letters > 2 && !n.mono && plain < letters * 0.45f && (math > letters * 0.3f && math > 2 || big);
+        dots(n);
         rtl(n);
         return n;
+    }
+
+    private static final Pattern DOTS = Pattern.compile(" ?(?:[._\u00b7\u2024] ?){5,}");
+
+    /** The row of dots that leads to a page number becomes one sign: on a phone it would fill lines of its own. */
+    private static void dots(Line n) {
+        Matcher m = DOTS.matcher(n.text);
+        if (!m.find() || m.start() == 0 || m.end() == n.text.length()) return;
+        int a = m.start(), e = m.end();
+        n.text = n.text.substring(0, a) + " \u2026 " + n.text.substring(e);
+        float[] xs = new float[n.text.length() + 1];
+        byte[] st = new byte[n.text.length()];
+        System.arraycopy(n.xs, 0, xs, 0, a + 1);
+        xs[a + 1] = n.xs[a]; xs[a + 2] = n.xs[e];
+        System.arraycopy(n.xs, e, xs, a + 3, n.xs.length - e);
+        System.arraycopy(n.style, 0, st, 0, a);
+        System.arraycopy(n.style, e, st, a + 3, n.style.length - e);
+        n.xs = xs; n.style = st;
+    }
+
+    /** After a comma or a full stop a narrow gap is a space too: tightly set books have hardly any there. */
+    private static boolean tight(StringBuilder sb, String next) {
+        char a = sb.charAt(sb.length() - 1), b = next.isEmpty() ? ' ' : next.charAt(0);
+        if ((a == ',' || a == ':') && Character.isDigit(b) && sb.length() > 1 && Character.isDigit(sb.charAt(sb.length() - 2))) return false;
+        if (",;:!?".indexOf(a) >= 0) return Character.isLetterOrDigit(b) || b == '\u201c' || b == '\u2018';
+        if (a == '\u201d') return Character.isLetterOrDigit(b);
+        return a == '.' && sb.length() > 2 && Character.isLowerCase(sb.charAt(sb.length() - 2)) && (Character.isUpperCase(b) || b == '\u201c');
     }
 
     /** Hebrew and Arabic stand on the page from right to left: the text is turned round, the numbers in it aren't. */
@@ -759,6 +859,14 @@ final class PdfFlow {
             }
         }
         lead = Math.max(1, Math.min(2.4f, lead));
+        // does this PDF cut words at the end of a line at all?
+        for (List<Region> p : pages) for (Region r : p) for (int i = 1; i < r.items.size(); i++) {
+            if (!(r.items.get(i) instanceof Line) || !(r.items.get(i - 1) instanceof Line)) continue;
+            String a = ((Line) r.items.get(i - 1)).text, b = ((Line) r.items.get(i)).text;
+            if (!a.matches("(?s).*\\p{L}[-\u2010]") || !Character.isLowerCase(b.charAt(0))) continue;
+            String x = a.substring(a.lastIndexOf(' ') + 1, a.length() - 1).toLowerCase(Locale.ROOT), y = b.split("[^\\p{L}]", 2)[0].toLowerCase(Locale.ROOT);
+            if (words.containsKey(x + y) || !words.containsKey(x) && x.length() < 4 && x.matches("[a-z]+")) cuts = true;
+        }
     }
 
     private static final class Edge { Line l; Region r; boolean top; String key; int row; float gap; }
@@ -818,6 +926,7 @@ final class PdfFlow {
             boolean odd = Math.abs(e.l.size - body) > 0.7f || e.l.italic || e.l.bold || e.l.text.equals(e.l.text.toUpperCase(Locale.ROOT)) || e.l.text.matches("^[0-9]{1,4} .*|.* [0-9]{1,4}$");
             if (!out && e.row == 0 && spot >= Math.max(2, near * 0.3f) && odd && e.gap > e.l.size * Math.max(1.5f, lead * 1.15f) && e.l.text.length() < 110) out = true;
             if (!out && e.key.matches("[-\u2013\u2014\u00b7| ]*(page |p\\. ?|seite )?#( ?(of|/|von) ?#)?[-\u2013\u2014\u00b7| ]*") && e.row == 0 && (labels[p] != null && e.l.text.contains(labels[p]) || e.l.text.contains(String.valueOf(p + 1)))) out = true;
+            if (!out && e.row == 0 && labels[p] != null && e.l.text.length() < 90 && (e.l.text.endsWith(" " + labels[p]) || e.l.text.startsWith(labels[p] + " ")) && (odd && !e.l.text.matches("^[0-9]+ .*") || Math.abs(e.l.size - body) > 0.7f || e.gap > e.l.size * lead * 1.5f)) out = true;
             if (out) e.l.gone = true;
         }
         for (List<Region> p : pages) for (Iterator<Region> i = p.iterator(); i.hasNext(); ) {
@@ -827,6 +936,21 @@ final class PdfFlow {
             r.left = 1e9f; r.right = -1e9f;
             for (Item k : r.items) if (k instanceof Line) { r.left = Math.min(r.left, k.x0); r.right = Math.max(r.right, k.x1); }
             if (r.right < r.left) { r.left = r.items.get(0).x0; r.right = r.items.get(0).x1; }
+            // where most lines end is the edge, not where one of them sticks out
+            float edge = r.right;
+            int most = 0, lines = text(r);
+            for (Item a : r.items) { int same = 0; if (a instanceof Line) for (Item b : r.items) if (b instanceof Line && Math.abs(a.x1 - b.x1) < 1.2f) same++; if (same > most) { most = same; edge = a.x1; } }
+            if (lines >= 6 && most > lines * 0.4f) r.right = edge + 0.5f;
+            int ends = most;
+            most = 0;
+            for (Item a : r.items) { int same = 0; if (a instanceof Line) for (Item b : r.items) if (b instanceof Line && Math.abs(a.x0 - b.x0) < 1.2f) same++; if (same > most) { most = same; edge = a.x0; } }
+            r.rightSet = lines >= 6 && ends > lines * 0.6f && most < lines * 0.3f;
+            if (lines >= 6 && most > lines * 0.6f && edge - r.left > 3) {
+                // unless what stands further out are the first lines or signs of a list
+                int out = 0;
+                for (Item a : r.items) if (a instanceof Line && a.x0 < edge - 3) out++;
+                if (out <= 3) r.left = edge;
+            }
         }
         // a short part has no edge of its own: it takes that of a longer one in the same place nearby
         for (int p = 0; p < n; p++) for (Region r : pages.get(p)) {
@@ -884,6 +1008,7 @@ final class PdfFlow {
     // ---------------- 3. lines into paragraphs ----------------
     private List<Block> blocks() {
         steps();
+        for (List<Region> p : pages) for (Region r : p) for (Item i : r.items) { i.left = r.left; i.right = r.right; }
         List<Block> out = new ArrayList<>();
         Block open = null;          // the paragraph that may go on in the next column or on the next page
         for (int p = 0; p < pages.size(); p++) {
@@ -906,7 +1031,8 @@ final class PdfFlow {
                     Line l = (Line) it, next = i + 1 < r.items.size() && r.items.get(i + 1) instanceof Line ? (Line) r.items.get(i + 1) : null;
                     if (start) {
                         start = false;
-                        if (open != null && goesOn(open, l, r, next)) { b = open; b.lines.add(l); b.left = r.left; b.right = r.right; continue; }
+                        Block on = open != null && goesOn(open, l, r, next) ? open : broken(out, open, l, r, next);
+                        if (on != null) { b = on; b.lines.add(l); b.left = r.left; b.right = r.right; continue; }
                     } else if (b != null && !begins(b, l, r, next)) { b.lines.add(l); continue; }
                     b = new Block();
                     b.left = r.left; b.right = r.right; b.size = l.size;
@@ -941,12 +1067,13 @@ final class PdfFlow {
             }
         }
         indented = in > not && in > 2;
+        spaced = not > in * 3 && not > 2;
     }
 
     private static float firstWord(Line l) { int k = l.text.indexOf(' '); return k < 0 ? l.x1 - l.x0 : l.xs[k] - l.xs[0]; }
 
     /** Is there room at the end of this line for the next word? Then it was ended on purpose. */
-    private static boolean endsEarly(Line l, float right, Line next) { return right - l.x1 > firstWord(next) + l.size * 0.45f; }
+    private static boolean endsEarly(Line l, float right, Line next) { return right - l.x1 > Math.max(firstWord(next) + l.size * 0.45f, l.size * 1.6f); }
 
     private static boolean sameLook(Line a, Line b) { return Math.abs(a.size - b.size) < Math.max(0.6f, a.size * 0.06f) && a.mono == b.mono; }
 
@@ -957,15 +1084,32 @@ final class PdfFlow {
         float down = l.y - was.y, usual = l.size * lead;
         if (b.kind == CODE) return down > usual * 2.6f;
         if (Math.abs(l.size - body) > 0.6f) usual = Math.max(usual, l.size * 1.28f);
-        if (down > usual * 1.27f && down > (b.lines.size() > 1 ? (was.y - b.lines.get(b.lines.size() - 2).y1) + l.size : 0) || down < 0) {
+        if (down > usual * 1.27f || down < 0) {
             // wide spacing all through (a manuscript) is no break
             if (b.lines.size() < 2 || down > spacing(b) * 1.2f) return true;
         }
         if (was.bold != l.bold && (was.bold && b.lines.size() <= 3 || l.bold) && endsEarly(was, r.right, l)) return true;
-        boolean centered = centered(was, r) && centered(l, r);
-        if (centered) return false;
+        if (was.entry || l.entry) return true;
+        if (r.rightSet) return false;
+        boolean flush = Math.abs(l.x0 - was.x0) < 1.2f;
+        if (centered(was, r) && centered(l, r) && !flush) return false;
         if (BULLET.matcher(l.text).find() && (b.kind == LIST && l.x0 <= first.x0 + l.size * 1.5f || endsEarly(was, r.right, l)) && !(b.kind == LIST && Math.abs(l.x0 - was.x0) < 1 && b.lines.size() > 1 && l.x0 > first.x0 + 2)) return true;
-        if (endsEarly(was, r.right, l)) return true;
+        // under the first word after a sign or number: the same point of the list
+        if (b.kind == LIST && Math.abs(l.x0 - hang(first)) < l.size * 0.25f && !BULLET.matcher(l.text).find()) return false;
+        if (endsEarly(was, r.right, l)) {
+            // lines broken by hand, or never filled: a sentence that isn't over goes on
+            boolean open = ".!?:\u201d\u2019\"')".indexOf(was.text.charAt(was.text.length() - 1)) < 0;
+            float full = (was.x1 - r.left) / Math.max(1, r.right - r.left);
+            boolean flat = Math.abs(l.x0 - was.x0) < 1.5f;
+            // a part set in from both sides has its own right edge: where two of its lines end
+            boolean own = false;
+            if (flat && was.x0 > r.left + l.size * 0.9f) {
+                own = Math.abs(was.x1 - l.x1) < 1.5f || next != null && Math.abs(was.x1 - next.x1) < 1.5f;
+                for (int i = 0; i < b.lines.size() - 1; i++) own |= Math.abs(b.lines.get(i).x1 - was.x1) < 1.5f;
+            }
+            if (own) return false;
+            if (!(flat && open && Character.isLowerCase(l.text.charAt(0)) && full > 0.45f || flat && spaced && full > (open ? 0.6f : 0.7f))) return true;
+        }
         float step = l.x0 - was.x0, em = l.size;
         if (step > em * 0.7f) {
             // further in: a new paragraph, unless what follows stays there too (a list or a book list with hanging lines)
@@ -976,6 +1120,9 @@ final class PdfFlow {
         if (step < -em * 0.7f) return b.lines.size() > 1 || !(b.stepIn && was.x0 - l.x0 < em * 5) && b.kind != LIST;
         return false;
     }
+
+    /** Where the words begin behind the sign or number of a list. */
+    private static float hang(Line l) { Matcher m = BULLET.matcher(l.text); return m.find() ? l.xs[m.end()] : l.x0; }
 
     private static float spacing(Block b) {
         float s = 0;
@@ -992,16 +1139,28 @@ final class PdfFlow {
     /** Does the paragraph above go on here, at the top of the next column or page? */
     private boolean goesOn(Block b, Line l, Region r, Line next) {
         Line was = b.last();
-        if (was == null || b.kind == NOTE || b.kind == PIC || was.bold != l.bold) return false;
+        if (was == null || b.kind == NOTE || b.kind == PIC || was.bold != l.bold || was.entry || l.entry) return false;
         if (!sameLook(was, l)) return false;
         if (b.kind == CODE) return l.mono && l.page - was.page <= 1;
         if (l.page - was.page > 2 || centered(l, r)) return false;
-        boolean step = l.x0 > r.left + l.size * 0.7f && !(next != null && Math.abs(next.x0 - l.x0) < 1.5f);
+        boolean step = !r.rightSet && l.x0 > r.left + l.size * 0.7f && !(next != null && Math.abs(next.x0 - l.x0) < 1.5f);
         char end = was.text.charAt(was.text.length() - 1), begin = l.text.charAt(0);
         if (end == '-' || end == '\u00ad' || Character.isLowerCase(begin)) return !step || end == '-';
         if (step || endsEarly(was, b.right, l) || BULLET.matcher(l.text).find()) return false;
         if (".!?:\u201d\"\u2019)".indexOf(end) < 0) return true;
         return indented && Math.abs(l.size - body) < 0.6f && Math.abs(b.size - body) < 0.6f;
+    }
+
+    /** The paragraph a few blocks back that stopped in the middle of a sentence, with a picture, a caption or small print set in between. */
+    private Block broken(List<Block> out, Block open, Line l, Region r, Line next) {
+        if (!Character.isLowerCase(l.text.charAt(0)) || Math.abs(l.size - body) > 0.6f) return null;
+        for (int i = out.size() - 1, n = 0; i >= 0 && n < 9; i--, n++) {
+            Block b = out.get(i);
+            if (b == open || b.kind == PIC || b.kind == NOTE) continue;
+            if (b.last() == null || b.last().page < l.page - 2) return null;
+            if (b.kind == P && b.text().length() > 60 && Math.abs(b.size - body) < 0.6f && ".!?:\u201d\"".indexOf(b.last().text.charAt(b.last().text.length() - 1)) < 0 && goesOn(b, l, r, next)) return b;
+        }
+        return null;
     }
 
     /** The small print at the foot of a page that begins with a number or a sign: its notes. */
@@ -1010,6 +1169,13 @@ final class PdfFlow {
         for (Region r : pages.get(page)) {
             int from = r.items.size();
             while (from > 0 && r.items.get(from - 1) instanceof Line && ((Line) r.items.get(from - 1)).size < body * 0.93f && !((Line) r.items.get(from - 1)).mono) from--;
+            if (above[page] > 0) {
+                int k = r.items.size();
+                while (k > 0 && r.items.get(k - 1) instanceof Line && ((Line) r.items.get(k - 1)).y > above[page]) k--;
+                if (k < r.items.size()) from = k;
+            }
+            if (from == r.items.size()) for (int i = 0; i < r.items.size() && from == r.items.size(); i++) if (r.items.get(i) instanceof Line && (((Line) r.items.get(i)).style[0] & SUP) != 0) { String m = mark((Line) r.items.get(i)); if (m != null && called(page, m)) from = i; }
+            for (int i = from; i < r.items.size(); i++) if (!(r.items.get(i) instanceof Line)) from = i + 1;
             if (from == r.items.size() || r.items.get(from).y0 < h[page] * 0.3f) continue;
             // begins where the first number is; what stands before it goes on from the page before
             int first = -1;
@@ -1072,17 +1238,19 @@ final class PdfFlow {
     private void shape(List<Block> l) {
         for (Block b : l) {
             Line f = b.first();
+            if (f != null && b.kind == CODE && b.lines.size() == 1) b.kind = P;
             if (f == null || b.kind == NOTE || b.kind == CODE) continue;
             boolean mid = true;
             float least = 1e9f;
             for (Item i : b.lines) {
-                float a = i.x0 - b.left, c = b.right - i.x1;
+                float a = i.x0 - i.left, c = i.right - i.x1;
+                least = Math.min(least, a);
                 if (i.page != f.page) { mid = false; continue; }
-                least = Math.min(least, i.x0);
                 mid &= a > f.size * 1.2f && c > f.size * 1.2f && Math.abs(a - c) < Math.max(4, f.size * 0.7f);
             }
+            if (b.lines.size() > 1 && Math.abs(b.lines.get(1).x0 - f.x0) < 1.2f || b.lines.size() > 2 && Math.abs(b.lines.get(1).x0 - b.lines.get(2).x0) < 1.2f) mid = false;
             b.center = mid && b.right - b.left > f.size * 12;
-            b.inset = !b.center && b.kind == P && b.lines.size() > 1 && least > b.left + f.size * 0.9f;
+            b.inset = !b.center && !f.entry && ends(b) && b.kind == P && b.lines.size() > 1 && least > f.size * 0.9f;
         }
         // short lines one under the other are lines on purpose: a poem, an address, a title page
         for (int i = 0; i < l.size(); i++) {
@@ -1090,7 +1258,7 @@ final class PdfFlow {
             while (i + 1 < l.size()) {
                 Block b = l.get(i + 1);
                 Line x = a.last(), y = b.first();
-                if (a.kind != P && a.kind != LINES || b.kind != P || x == null || y == null || b.lines.size() > 1 || a.kind == P && a.lines.size() > 1 || !sameLook(x, y) || x.bold != y.bold || x.page != y.page
+                if (a.kind != P && a.kind != LINES || y != null && y.entry || x != null && x.entry || b.kind != P || x == null || y == null || b.lines.size() > 1 || a.kind == P && a.lines.size() > 1 || !sameLook(x, y) || x.bold != y.bold || x.page != y.page
                         || y.y - x.y > Math.max(lead, 1.2f) * x.size * 1.27f || y.y < x.y || a.center != b.center || Math.abs(x.size - body) > body * 0.15f || indented && Math.abs(x.x0 - y.x0) < 1 && y.x0 > a.left + 2 && ".!?\u201d\"".indexOf(x.text.charAt(x.text.length() - 1)) >= 0) break;
                 a.kind = LINES;
                 a.lines.addAll(b.lines);
@@ -1099,12 +1267,15 @@ final class PdfFlow {
         }
     }
 
+    /** Not set against the right edge with a loose left one. */
+    private static boolean ends(Block b) { float a = 1e9f, c = -1e9f; for (Item i : b.lines) { a = Math.min(a, i.x0); c = Math.max(c, i.x0); } return c - a < b.size * 5; }
+
     // ---------------- 4. headings and contents ----------------
     private void headings(List<Block> l) {
         for (int i = 0; i < l.size(); i++) {
             Block b = l.get(i);
             Line f = b.first();
-            if (f == null || b.kind == NOTE || b.kind == CODE) continue;
+            if (f == null || b.kind == NOTE || b.kind == CODE || f.entry) continue;
             String t = b.text();
             int len = t.length();
             float big = f.size / body;
@@ -1122,12 +1293,14 @@ final class PdfFlow {
             boolean before = next != null && next.first() != null && !next.first().bold && next.kind != LIST || next != null && next.kind == HEAD;
             boolean room = b.center || next != null && next.first() != null && next.first().page == b.last().page && next.first().y - b.last().y > body * lead * 1.2f;
             boolean named = b.lines.size() == 1 && TextHead.HEAD.matcher(t).matches() && len < 80;
-            if (all && !ends && before || (caps || named) && !ends && room && next != null && (next.kind != LINES || named) || slant && b.center && room && !ends && len < 70 && before && next.kind == P && next.lines.size() > 2) { b.kind = HEAD; b.level = 4; }
+            boolean number = b.kind != LIST && b.lines.size() == 1 && t.matches("[0-9A-Z]{1,2}(\\.[0-9]{1,2}){1,3}\\.? \\p{Lu}.{2,80}");
+            if (number && !ends && next != null && next.kind != LINES || all && !ends && before || (caps || named) && !ends && room && next != null && (next.kind != LINES || named) || slant && b.center && room && !ends && len < 70 && before && next.kind == P && next.lines.size() > 2) { b.kind = HEAD; b.level = 4; }
         }
         // a heading over two lines may have come as two
         for (int i = 0; i + 1 < l.size(); i++) {
             Block a = l.get(i), b = l.get(i + 1);
-            if (a.kind != HEAD || b.kind != HEAD || a.level != b.level || a.center != b.center || !a.center || !sameLook(a.last(), b.first()) || a.last().page != b.first().page || b.first().y - a.last().y > a.size * 1.5f) continue;
+            if (a.kind != HEAD || b.kind != HEAD || a.level != b.level || !(a.center && b.center || Math.abs(a.last().x0 + a.last().x1 - b.first().x0 - b.first().x1) < a.size * 1.5f || Math.abs(a.last().x0 - b.first().x0) < 2 && a.right - a.last().x1 < a.size * 6) || !sameLook(a.last(), b.first()) || a.last().page != b.first().page || b.first().y - a.last().y > a.size * 1.5f) continue;
+            a.center &= b.center || Math.abs(a.last().x0 - b.first().x0) > 2;
             a.lines.addAll(b.lines);
             l.remove(i + 1);
             i--;
@@ -1253,9 +1426,11 @@ final class PdfFlow {
         }
         for (Object[] e : entries) {
             Item i = (Item) e[2];
+            if (i == null) continue;                 // it led out of this PDF
             Toc t = new Toc();
-            t.title = (String) e[0]; t.depth = (Integer) e[1]; t.sec = i == null ? -1 : i.sec; t.frag = "";
-            if (i != null) { t.frag = "h" + toc.size(); if (i.ids == null) i.ids = new ArrayList<>(); i.ids.add(t.frag); }
+            t.title = (String) e[0]; t.depth = (Integer) e[1]; t.sec = i.sec; t.frag = "h" + toc.size();
+            if (i.ids == null) i.ids = new ArrayList<>();
+            i.ids.add(t.frag);
             toc.add(t);
         }
         begun = new HashSet<>();
@@ -1313,6 +1488,7 @@ final class PdfFlow {
         else if (b.kind == CODE) o.tag("<pre>");
         else if (b.kind == NOTE) o.tag("<p class=\"fl-note\"" + (b.note.isEmpty() ? "" : " id=\"" + id(b) + "\"") + ">");
         else if (b.kind == LIST) o.tag("<p class=\"fl-li" + (f.x0 > b.left + f.size * 1.6f ? " fl-in" : "") + "\">");
+        else if (f.entry) o.tag("<p class=\"fl-toc" + (f.x0 > b.left + f.size * 0.7f ? " fl-in" : "") + "\">");
         else o.tag("<p" + (b.center ? " class=\"fl-mid\"" : b.inset ? " class=\"fl-in\"" : b.kind == LINES ? " class=\"fl-lines\"" : f.size < body * 0.9f ? " class=\"fl-small\"" : "") + ">");
         for (int i = 0; i < b.lines.size(); i++) {
             Line l = (Line) b.lines.get(i), next = i + 1 < b.lines.size() ? (Line) b.lines.get(i + 1) : null;
@@ -1322,12 +1498,13 @@ final class PdfFlow {
             if (next != null && b.kind != CODE && b.kind != LINES && n > 1) {
                 char c = next.text.charAt(0);
                 if (end == '\u00ad') { join = true; n--; }
-                else if ((end == '-' || end == '\u2010') && Character.isLetter(l.text.charAt(n - 2)) && Character.isLetter(c)) { join = true; if (Character.isLowerCase(c) && !hyphenStays(l.text, next.text)) n--; }
+                else if ((end == '-' || end == '\u2010') && Character.isLetterOrDigit(l.text.charAt(n - 2)) && Character.isLetterOrDigit(c)) { join = true; if (!Character.isLetter(c) || !Character.isLetter(l.text.charAt(n - 2))) { /* 1914-1918 keeps it */ } else if (Character.isLowerCase(c) ? !hyphenStays(l.text, next.text) : together(l.text, next.text)) n--; }
                 else join = cjk(end) && cjk(c) || end == '\u2014' && c != ' ' || c == '\u2014';
             }
             if (b.kind == CODE) {
-                float one = (l.x1 - l.x0) / Math.max(1, l.text.length());
-                for (int k = Math.min(60, Math.round((l.x0 - b.left) / Math.max(1, one))); k > 0; k--) o.letter(' ');
+                float one = letter(l), from = 1e9f;
+                for (Item x : b.lines) if (x.page == l.page) from = Math.min(from, x.x0);
+                for (int k = Math.min(60, Math.round((l.x0 - from) / one)); k > 0; k--) o.letter(' ');
             }
             line(o, l, n, b, to, noteIds);
             if (next == null) break;
@@ -1349,11 +1526,19 @@ final class PdfFlow {
         while (e < b.length() && (Character.isLetter(b.charAt(e)) || b.charAt(e) == '\u2019' || b.charAt(e) == '-' && e + 1 < b.length())) e++;
         String x = a.substring(k, a.length() - 1).toLowerCase(Locale.ROOT), y = b.substring(0, e).toLowerCase(Locale.ROOT);
         int whole = words.containsKey(x + y) ? words.get(x + y) : 0, cut = words.containsKey(x + "-" + y) ? words.get(x + "-" + y) : 0;
-        if (cut > whole) return true;
+        if (cut > whole || !cuts && whole == 0) return true;
+        if (a.charAt(a.length() - 1) == '\u2010') return false;           // only ever set by a program that cuts words
         if (whole > 0) return false;
+        if (y.indexOf('-') > 0) return words.containsKey(x);
         if (x.indexOf('-') >= 0) return false;
         // never seen elsewhere: two words that each stand alone in this PDF, neither of them a mere ending
-        return x.length() > 3 && y.length() > 3 && words.containsKey(x) && words.containsKey(y) && words.get(x) + words.get(y) > 5;
+        return x.length() > 3 && y.length() > 3 && !y.matches("able|ably|less|ness|ship|work|works|time|times|hood|like|ward|wards|wise|side|self|selves|fully|over|ever|thing|body|where|what|land|ment|most|ings|ally") && words.containsKey(x) && words.containsKey(y) && words.get(x) + words.get(y) > 4;
+    }
+
+    /** "Trace-" and "Monkey": elsewhere it is written TraceMonkey. */
+    private boolean together(String a, String b) {
+        String x = a.substring(a.lastIndexOf(' ') + 1, a.length() - 1).toLowerCase(Locale.ROOT), y = b.split("[^\\p{L}]", 2)[0].toLowerCase(Locale.ROOT);
+        return words.containsKey(x + y) && !words.containsKey(x + "-" + y);
     }
 
     private void line(Out o, Line l, int n, Block b, Map<PdfLinks.Link, Item> to, Set<String> noteIds) {
@@ -1375,7 +1560,7 @@ final class PdfFlow {
             }
         }
         if (b.kind != NOTE && b.kind != CODE) for (int[] c : calls(l)) {
-            if (c[1] > n || href[c[0]] != null) continue;
+            if (c[1] > n || href[c[0]] != null && !href[c[0]].startsWith("https://folio.local/")) continue;
             Block x = new Block();
             x.note = l.text.substring(c[0], c[1]);
             x.lines.add(l);
@@ -1398,9 +1583,20 @@ final class PdfFlow {
                 if ((s & SUB) != 0) o.tag("<sub>");
                 st = s;
             }
-            if (i < n) o.letter(l.text.charAt(i));
+            if (i == n) break;
+            o.letter(l.text.charAt(i));
+            // the empty places inside a line of code
+            if (b.kind == CODE && l.text.charAt(i) == ' ') for (int k = Math.min(60, Math.round((l.xs[i + 1] - l.xs[i]) / letter(l)) - 1); k > 0; k--) o.letter(' ');
         }
         o.s.pieces.add(p);
+    }
+
+    /** How wide a letter is in a line where all are equally wide. */
+    private static float letter(Line l) {
+        float[] d = new float[l.text.length()];
+        for (int i = 0; i < d.length; i++) d[i] = l.xs[i + 1] - l.xs[i];
+        Arrays.sort(d);
+        return Math.max(1, d[d.length / 2]);
     }
 
     private static void close(Out o, byte s) {

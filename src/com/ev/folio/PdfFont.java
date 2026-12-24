@@ -90,6 +90,8 @@ final class PdfFont {
                 else if (o instanceof PdfOutline.Name && c >= 0 && c < 256) { letters[c] = named(((PdfOutline.Name) o).v, c); c++; }
             }
         }
+        // TeX's own letters keep fi and its kind here, whatever the file forgets to say
+        if (low.matches("(cm|sf|lm)(r|b|bx|ti|sl|ss|csc|bxti|bxsl|ssbx|ssi|dunh|rm|ro|ri)\\w*\\d+")) for (int c = 11; c < 16; c++) if (letters[c] == null || letters[c].indexOf(LOST) >= 0) letters[c] = new String[]{"ff", "fi", "fl", "ffi", "ffl"}[c - 11];
         if (to != null) for (int c = 0; c < 256; c++) { String s = clean(to.text(c), wings, dings); if (s != null) letters[c] = s; }
         // how wide they are
         Object w = ink.get(d, "Widths");
@@ -120,6 +122,8 @@ final class PdfFont {
             for (int c = 'a'; c <= 'z'; c++) same &= widths[c] == widths['i'];
             mono = same && widths['i'] > 0 && widths['W'] == widths['i'];
         }
+        // some files say so of every font
+        if (mono && widths['i'] > 0 && widths['m'] > widths['i'] * 1.1) mono = false;
     }
 
     /** A letter by its name, or by its number where the name is only that (a65, as TeX's old fonts of dots have it). */
@@ -168,8 +172,11 @@ final class PdfFont {
         }
         usual = ink.num(kid, "DW", 1000);
         Object w = ink.get(kid, "W");
-        if (!(w instanceof List)) return;
-        List<?> l = (List<?>) w;
+        if (w instanceof List) widths((List<?>) w, ink);
+        if (new HashSet<>(cidWidths.values()).size() > 4) mono = false;
+    }
+
+    private void widths(List<?> l, PdfInk ink) throws IOException {
         for (int i = 0; i + 1 < l.size(); ) {
             Object a = ink.doc.resolve(l.get(i)), b = ink.doc.resolve(l.get(i + 1));
             if (!(a instanceof Number)) return;
@@ -205,7 +212,9 @@ final class PdfFont {
             if (s == null && unicode) s = String.valueOf((char) c);
             Double w = cidWidths.get(cid);
             double wd = (w != null ? w : usual) / 1000;
-            out.glyph(s != null ? s : wd == 0 ? "" : String.valueOf(LOST), wd, n == 1 && c == 32);
+            // a narrow one that a careful file leaves out of its list is a kind of space
+            boolean blank = s == null && to != null && wd < 0.35;
+            out.glyph(s != null ? s : wd == 0 ? "" : blank ? " " : String.valueOf(LOST), wd, blank || n == 1 && c == 32);
         }
     }
 
@@ -243,7 +252,8 @@ final class PdfFont {
         if (n.equals(".notdef")) return null;
         int dot = n.indexOf('.');
         if (dot > 0) n = n.substring(0, dot);
-        if (n.length() == 1) return n;
+        if (n.length() == 1 || n.equals("ff") || n.equals("fi") || n.equals("fl") || n.equals("ffi") || n.equals("ffl")) return n;
+        if (n.equals("circlecopyrt")) return "\u00a9";
         Integer u = GLYPHS.get(n);
         if (u != null) return String.valueOf((char) (int) u);
         if (n.indexOf('_') > 0) {

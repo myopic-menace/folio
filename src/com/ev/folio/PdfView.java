@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor;
 import android.util.LruCache;
 import android.view.*;
 import android.widget.OverScroller;
+import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -136,24 +137,22 @@ public class PdfView extends View {
             pfd = Docs.pfd(getContext(), book);
             renderer = new PdfRenderer(pfd);
             final int n = renderer.getPageCount();
-            final float[] w = new float[n], h = new float[n];
-            RuntimeException bad = null;
-            int good = -1;
-            for (int i = 0; i < n; i++) {
-                if (closed) return;
-                try (PdfRenderer.Page p = renderer.openPage(i)) {
-                    w[i] = Math.max(1, p.getWidth()); h[i] = Math.max(1, p.getHeight());
-                    if (good < 0) good = i;
-                } catch (RuntimeException e) { bad = e; }       // one damaged page stays blank, the others can be read
-            }
-            if (good < 0 && bad != null) throw bad;
-            for (int i = 0; i < n; i++) if (w[i] == 0) { int like = i > 0 ? i - 1 : good; w[i] = w[like]; h[i] = h[like]; }
+            realW = new float[n]; realH = new float[n];
+            final boolean kept = readSizes();
+            // reading every page of a thick book takes seconds: the first pages and those at the saved place now, the others behind it
+            int at = Math.max(0, pendingPage);
+            for (int i = 0; !kept && i < n; i++) if (n <= 40 || i < 3 || Math.abs(i - at) < 5) { if (closed) return; size(i); }
+            int good = good();
+            for (int i = 0; good < 0 && i < n; i++) { if (closed) return; size(i); good = good(); }
+            if (good < 0 && badPage != null) throw badPage;
+            final float[][] all = filled();
             main.post(new Runnable() { public void run() {
                 if (closed) return;
-                pw = w; ph = h; count = n;
+                pw = all[0]; ph = all[1]; count = n;
                 relayout();
                 listener.onReady(n);
                 if (cropOn) setCrop(true);
+                if (!kept) background(new Runnable() { public void run() { sizeRest(0); } });
             } });
         } catch (final Throwable e) {
             e.printStackTrace();
@@ -161,6 +160,77 @@ public class PdfView extends View {
             final boolean locked = e instanceof SecurityException && pfd != null;
             main.post(new Runnable() { public void run() { if (!closed) listener.onError(locked); } });
         }
+    }
+
+    // ---------------- how large each page is ----------------
+    /** Read from the pages themselves, only touched by the worker: 0 not looked at yet, -1 a damaged page. */
+    float[] realW, realH;
+    private RuntimeException badPage;
+
+    /** Looks at one page. One damaged page stays blank, the others can be read. */
+    private void size(int i) {
+        if (realW[i] != 0) return;
+        try (PdfRenderer.Page p = renderer.openPage(i)) { realW[i] = Math.max(1, p.getWidth()); realH[i] = Math.max(1, p.getHeight()); }
+        catch (RuntimeException e) { badPage = e; realW[i] = -1; }
+    }
+
+    private int good() { for (int i = 0; i < realW.length; i++) if (realW[i] > 0) return i; return -1; }
+
+    /** Every page has a size: one that isn't known has that of the page before. */
+    private float[][] filled() {
+        float[] w = realW.clone(), h = realH.clone();
+        int good = good();
+        for (int i = 0; i < w.length; i++) if (w[i] <= 0) { int like = i > 0 ? i - 1 : good; w[i] = w[like]; h[i] = h[like]; }
+        return new float[][]{w, h};
+    }
+
+    /** The other pages, a few at a time so that pages to be drawn come first. */
+    private void sizeRest(int from) {
+        long until = android.os.SystemClock.uptimeMillis() + 30;
+        int i = from;
+        for (; i < realW.length && !closed && android.os.SystemClock.uptimeMillis() <= until; i++) size(i);
+        if (closed) return;
+        if (i < realW.length) { final int next = i; background(new Runnable() { public void run() { sizeRest(next); } }); return; }
+        useSizes();
+        writeSizes();
+    }
+
+    private void useSizes() {
+        final float[][] all = filled();
+        main.post(new Runnable() { public void run() {
+            if (closed || pw == null || Arrays.equals(pw, all[0]) && Arrays.equals(ph, all[1])) return;
+            pw = all[0]; ph = all[1];
+            relayout();
+        } });
+    }
+
+    /** Kept between openings, for as long as the file is the same one. */
+    static File sizesFile(Context c, String id) { return new File(c.getCacheDir(), "pdfsizes/" + id); }
+    private long stamp() {
+        try { android.system.StructStat s = android.system.Os.fstat(pfd.getFileDescriptor()); if (s.st_size > 0) return s.st_size * 31 + s.st_mtime; } catch (Exception ignored) {}
+        return book.size;
+    }
+
+    private boolean readSizes() {
+        File f = sizesFile(getContext(), book.id);
+        if (!f.exists()) return false;
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(f)))) {
+            if (in.readLong() != stamp() || in.readInt() != realW.length) return false;
+            float[] w = new float[realW.length], h = new float[w.length];
+            for (int i = 0; i < w.length; i++) { w[i] = in.readFloat(); h[i] = in.readFloat(); if (!(w[i] >= 1 && h[i] >= 1)) return false; }
+            realW = w; realH = h;
+            return true;
+        } catch (IOException e) { return false; }
+    }
+
+    private void writeSizes() {
+        File f = sizesFile(getContext(), book.id);
+        f.getParentFile().mkdirs();
+        float[][] all = filled();
+        try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(f)))) {
+            out.writeLong(stamp()); out.writeInt(all[0].length);
+            for (int i = 0; i < all[0].length; i++) { out.writeFloat(all[0][i]); out.writeFloat(all[1][i]); }
+        } catch (IOException e) { f.delete(); }
     }
 
     /** Before the first layout: the zoom and the sideways place it had when it was closed. */
@@ -729,7 +799,12 @@ public class PdfView extends View {
                 if (closed) return;
                 if (Math.abs(page - curPage) > 3 && !near(page)) return;
                 final float l = cl, t = ct, r = cr, b = cb;
-                float pwc = pw[page] * (r - l), phc = ph[page] * (b - t);
+                if (realW[page] == 0) {
+                    size(page);
+                    if (realW[page] > 0 && (realW[page] != pw[page] || realH[page] != ph[page])) useSizes();
+                }
+                float wide = realW[page] > 0 ? realW[page] : pw[page], tall = realW[page] > 0 ? realH[page] : ph[page];
+                float pwc = wide * (r - l), phc = tall * (b - t);
                 int h = Math.round(width * phc / pwc);
                 if ((long) width * h > 9_000_000L) {
                     float s = (float) Math.sqrt(9_000_000.0 / ((long) width * h));
@@ -744,7 +819,7 @@ public class PdfView extends View {
                     float sc = w / pwc;
                     m = new Matrix();
                     m.setScale(sc, sc);
-                    m.postTranslate(-l * pw[page] * sc, -t * ph[page] * sc);
+                    m.postTranslate(-l * wide * sc, -t * tall * sc);
                 }
                 // closed whatever happens: a page left open keeps every other page from opening
                 try (PdfRenderer.Page p = renderer.openPage(page)) { p.render(bm, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); }

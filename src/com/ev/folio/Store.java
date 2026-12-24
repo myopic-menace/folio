@@ -493,6 +493,7 @@ public final class Store {
     /** What Folio keeps about a book outside the index: Undo copies of its file, folded headings, zoom. */
     void dropExtras(Book b) {
         BookEdit.forget(ctx, b);
+        PdfView.sizesFile(ctx, b.id).delete();
         prefs.edit().remove("folds_" + b.id).remove("zoom_" + b.id).remove("pace_" + b.id).remove("pview_" + b.id).apply();
     }
 

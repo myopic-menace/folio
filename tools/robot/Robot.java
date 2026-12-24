@@ -28,11 +28,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.Random;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -112,7 +114,7 @@ public class Robot extends Instrumentation {
         out = getContext().getExternalFilesDir(null);
         size();
         listen();
-        errorFiles(true);
+        errorFiles(true); checkExits(true);
     }
 
     private Pattern pattern(String name, String or) { String s = cfg.optString(name, ""); return s.isEmpty() ? or == null ? null : Pattern.compile(or) : Pattern.compile(s, Pattern.CASE_INSENSITIVE); }
@@ -183,6 +185,18 @@ public class Robot extends Instrumentation {
                 Matcher m = CONSOLE.matcher(s);
                 if (m.find() && ours()) error(m.group(1));
             }
+        }
+    }
+    private static final Pattern EXIT = Pattern.compile("timestamp=(\\S+ \\S+) pid=.*?reason=(\\d+).*?description=(.*?)(?: state=|\\n)", Pattern.DOTALL);
+    private final Set<String> exits = new HashSet<>();
+
+    /** Android's own list of why the app stopped, so that no crash goes by unseen. */
+    private void checkExits(boolean quiet) {
+        Matcher m = EXIT.matcher(shell("dumpsys activity exit-info " + app));
+        while (m.find()) if (exits.add(m.group(1)) && !quiet) {
+            boolean known = false; for (JSONObject o : problems.values()) known |= o.optString("where").equals(where) && o.optString("kind").matches("crash|freeze");
+            if (known) continue;
+            if (m.group(2).matches("4|5")) problem("crash", "Android says: " + m.group(3)); else if (m.group(2).equals("6")) problem("freeze", "Android says: " + m.group(3));
         }
     }
     private boolean ours() { return app.equals(front); }
@@ -310,7 +324,7 @@ public class Robot extends Instrumentation {
         did((hold ? "hold " : "tap ") + (t.label.isEmpty() ? t.cls + (t.id.isEmpty() ? "" : " " + t.id) + " at " + r.centerX() + "," + r.centerY() : "\"" + cut(t.label, 60) + "\""));
         // On the emulator a page that scrolls inside itself can take a touch as if it had not scrolled. Asking the button itself is sure.
         if (t.web && t.scrolled && !hold && !t.editable && t.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { taps++; pause(50); return; }
-        press(r.centerX(), r.centerY(), hold ? 750 : 50);
+        press(r.centerX(), r.centerY(), hold ? 1800 : 50);
     }
 
     /** Finds something by what it says, scrolling to it when it is further down. */
@@ -383,7 +397,7 @@ public class Robot extends Instrumentation {
         where = "opening the app"; start(true);
         long end = SystemClock.uptimeMillis() + 45000; boolean ok = false; List<Thing> l = null;
         while (!ok && SystemClock.uptimeMillis() < end) { l = settle(); if (!ours()) { system(l); continue; } ok = has(l, home) || has(l, first); }
-        pause(4000); check(settle()); errorFiles(false); picture("opened"); words("opened");
+        pause(4000); check(settle()); errorFiles(false); checkExits(false); picture("opened"); words("opened");
         if (!ok) problem("missing", "The app did not get to its first screen");
         else visited.put("First screen");
     }
@@ -422,7 +436,7 @@ public class Robot extends Instrumentation {
             }
         }
         explore(s.optInt("explore", cfg.optInt("explore", 25)), stop);
-        leave(); errorFiles(false);
+        leave(); errorFiles(false); checkExits(false);
         say(where + ": done, " + taps + " taps so far, " + problems.size() + " problems");
     }
 
@@ -450,9 +464,9 @@ public class Robot extends Instrumentation {
             else if (verb.equals("wait")) pause(Long.parseLong(v));
             else if (verb.equals("type")) { did(s); AccessibilityNodeInfo f = ua.findFocus(AccessibilityNodeInfo.FOCUS_INPUT); if (f == null) for (Thing t : look()) if (t.editable && t.seen) { f = t.node; break; } if (f != null) set(f, v); }
             else if (verb.equals("at")) { did(s); String[] p = v.split(","); press(W * Float.parseFloat(p[0]) / 100, H * Float.parseFloat(p[1]) / 100, 50); }
-            else if (verb.equals("holdat")) { did(s); String[] p = v.split(","); press(W * Float.parseFloat(p[0]) / 100, H * Float.parseFloat(p[1]) / 100, 750); }
+            else if (verb.equals("holdat")) { did(s); String[] p = v.split(","); press(W * Float.parseFloat(p[0]) / 100, H * Float.parseFloat(p[1]) / 100, 1800); }
             else if (verb.equals("play")) play(Integer.parseInt(v));
-            else if (verb.equals("shell")) { String r = shell(v + " 2>&1").trim(); did(s + (r.isEmpty() ? "" : " (" + cut(r, 200) + ")")); }
+            else if (verb.equals("shell")) { String r = shell(v + " 2>&1").trim(); did(s + (r.isEmpty() ? "" : " (" + cut(r, 900) + ")")); }
             else tap(find(verb.equals("tap") ? v : s, true), false);
             check(settle());
         }
@@ -532,7 +546,7 @@ public class Robot extends Instrumentation {
                 shell(s[2]); pause(1500); size(); if (!ours()) start(false); atHome("Afterwards"); if (!here) picture(where); visited.put(where);
             } catch (Missing e) { problem("missing", e.getMessage()); }
             finally { shell(s[2]); }
-            errorFiles(false);
+            errorFiles(false); checkExits(false);
         }
     }
 

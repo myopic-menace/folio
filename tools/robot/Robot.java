@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -47,7 +48,8 @@ public class Robot extends Instrumentation {
         Rect box = new Rect();
         String label = "", cls = "", id = "";
         boolean tappable, editable, scrollable, holdable, seen, leaf, inside;
-        int depth, end; // things between this one and `end` are inside it
+        Thing parent;
+        int depth, order, end; // things between this one and `end` are inside it
         String key() { return (label.isEmpty() ? id + "@" + box.centerX() / 60 + "," + box.centerY() / 60 : label.replaceAll("\\d+", "#")) + "|" + cls; }
         String kind() { return cls + "|" + id + "|" + box.width() / 24 + "|" + box.height() / 24; }
     }
@@ -148,10 +150,11 @@ public class Robot extends Instrumentation {
     private void problem(String kind, String text) {
         String key = kind + "|" + text.replaceAll("\\d+", "#").split("\n")[0];
         if (problems.containsKey(key)) return;
-        say("PROBLEM (" + kind + ") in " + where + ": " + text);
+        if (kind.equals("missing") || kind.equals("stuck")) text += "\nOn the screen: " + shown();
+        say("PROBLEM (" + kind + ") in " + where + ": " + text.replace('\n', ' '));
         try {
             JSONObject o = new JSONObject(); o.put("kind", kind); o.put("where", where); o.put("text", text);
-            o.put("picture", picture("problem-" + (problems.size() + 1)));
+            o.put("picture", picture("problem-" + where));
             JSONArray a = new JSONArray(); for (String s : trail.subList(Math.max(0, trail.size() - 14), trail.size())) a.put(s);
             o.put("steps", a); problems.put(key, o);
         } catch (Exception ignored) { }
@@ -227,7 +230,8 @@ public class Robot extends Instrumentation {
 
     private void walk(AccessibilityNodeInfo n, List<Thing> l, int depth, boolean inside) {
         if (n == null || l.size() > 4000 || depth > 80) return;
-        Thing t = new Thing(); t.node = n; t.depth = depth; t.inside = inside;
+        Thing t = new Thing(); t.node = n; t.depth = depth; t.inside = inside; t.order = n.getDrawingOrder();
+        for (int i = l.size() - 1; i >= 0 && t.parent == null && depth > 0; i--) if (l.get(i).depth == depth - 1) t.parent = l.get(i);
         n.getBoundsInScreen(t.box);
         t.cls = String.valueOf(n.getClassName()).replaceFirst(".*\\.", "");
         t.id = n.getViewIdResourceName() == null ? "" : n.getViewIdResourceName().replaceFirst(".*[:/]", "");
@@ -288,8 +292,15 @@ public class Robot extends Instrumentation {
     /** True when something else, like a bar at the bottom, lies over the middle of this. */
     private boolean covered(List<Thing> l, int at) {
         Thing t = l.get(at); int x = middle(t).centerX(), y = middle(t).centerY(); if (y < top || y > bottom) return true;
-        for (int i = t.end; i < l.size(); i++) { Thing o = l.get(i); if (o.tappable && o.seen && o.box.contains(x, y) && !t.label.contains(o.label)) return true; }
+        for (int i = 0; i < l.size(); i++) { Thing o = l.get(i); if ((i < at || i >= t.end) && o.tappable && o.seen && o.box.contains(x, y) && !t.label.contains(o.label) && above(o, t, i > at)) return true; }
         return false;
+    }
+    /** Whether o is drawn over t. Things are listed in reading order, so what counts is the drawing order where their parents part. A web page has none. */
+    private static boolean above(Thing o, Thing t, boolean later) {
+        while (o.depth > t.depth) { if (o.parent == t) return false; o = o.parent; }
+        while (t.depth > o.depth) { if (t.parent == o) return false; t = t.parent; }
+        while (o.parent != t.parent) { o = o.parent; t = t.parent; }
+        return o.order == t.order ? later : o.order > t.order;
     }
     private Rect middle(Thing t) { Rect r = new Rect(t.box); if (!r.intersect(0, 0, W, H)) return t.box; return r; }
 
@@ -305,10 +316,10 @@ public class Robot extends Instrumentation {
         Matcher m = Pattern.compile("^(.*)#(\\d+)$").matcher(w); if (m.matches()) { w = m.group(1); nth = Integer.parseInt(m.group(2)); }
         Pattern p = Pattern.compile(re ? w : Pattern.quote(w), Pattern.CASE_INSENSITIVE);
         String before = "";
-        long end = SystemClock.uptimeMillis() + (must ? 30000 : 1500); int scrolls = 0, shown = 0;
+        long end = SystemClock.uptimeMillis() + (must ? 30000 : 1500); int scrolls = 0, shown = 0, away = 0, moved = 0;
         while (true) {
             List<Thing> l = settle(); check(l);
-            if (!ours() && system(l)) continue;
+            if (!ours()) { if (system(l)) continue; if (must && SystemClock.uptimeMillis() > end - 20000 && away++ < 2) { start(false); continue; } }
             int best = -1, score = 0, off = -1;
             for (int pass = 4; pass > 0 && best < 0; pass--) { int n = 0; for (int i = 0; i < l.size(); i++) {
                 Thing t = l.get(i); if (t.label.isEmpty()) continue;
@@ -319,11 +330,16 @@ public class Robot extends Instrumentation {
                 if (!t.seen || covered(l, i)) { if (off < 0) off = i; continue; }
                 if (++n == nth) { best = i; score = s; break; }
             } }
-            if (best >= 0) return l.get(best);
+            if (best >= 0) { // a page can say where a thing was before it scrolled
+                Thing t = l.get(best); Rect r = new Rect(); pause(scrolls + shown > 0 ? 500 : 60);
+                if (t.node.refresh()) { t.node.getBoundsInScreen(r); if (r.equals(t.box)) return t; } else if (SystemClock.uptimeMillis() > end) return t;
+                if (++moved > 5) return t;
+                continue;
+            }
             if (SystemClock.uptimeMillis() > end) break;
             if (off >= 0 && shown++ < 4) {
                 Thing t = l.get(off); if (shown % 2 == 1) t.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId()); else swipe(t.box.centerY() < H / 2 ? "down" : "up");
-                continue;
+                pause(600); continue;
             }
             if (!must && scrolls == 0) break;
             String now = sign(l);
@@ -374,29 +390,35 @@ public class Robot extends Instrumentation {
         shell("am force-stop " + app); snapshot(true);
         // Several phones can share the tour: each takes every so many-th screen.
         JSONArray every = cfg.getJSONArray("tour"), all = new JSONArray(); for (int i = part - 1; i < every.length(); i += parts) all.put(every.get(i));
-        int left = all.length();
-        for (int i = 0; i < all.length(); i++, left--) {
-            JSONObject s = all.getJSONObject(i); where = s.getString("name"); trail.clear();
-            long share = Math.max(15000, (endAt - SystemClock.uptimeMillis()) / left);
-            long stop = SystemClock.uptimeMillis() + share;
-            for (int go = 1; ; go++) {
-                snapshot(false); start(true);
-                try {
-                    atHome("On opening"); steps(s.optJSONArray("steps"));
-                    if (s.has("see")) see(s.getString("see"));
-                    List<Thing> l = settle(); check(l); blank(l); visited.put(where);
-                    picture(where); words(where);
-                    break;
-                } catch (Missing e) {
-                    if (go < 2 && ours()) { say("Trying " + where + " again: " + e.getMessage()); continue; }
-                    words(where + "-missing"); problem("missing", e.getMessage() + ". If the app calls it something else now, change tour.json."); break;
-                }
-            }
-            explore(s.optInt("explore", cfg.optInt("explore", 25)), stop);
-            leave(); errorFiles(false);
-            say(where + ": done, " + taps + " taps so far, " + problems.size() + " problems");
+        for (int i = 0; i < all.length(); i++) screen(all.getJSONObject(i), Math.max(15000, (endAt - SystemClock.uptimeMillis()) / (all.length() - i)));
+        // A crash is a crash, but a slow phone can look like a missing screen. Those screens get another go, and what happens again counts.
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject s = all.getJSONObject(i); boolean again = false;
+            for (Iterator<JSONObject> it = problems.values().iterator(); it.hasNext(); ) { JSONObject o = it.next(); if (o.getString("where").equals(s.getString("name")) && o.getString("kind").matches("missing|freeze|stuck|blank")) { it.remove(); again = true; } }
+            if (again) { say("Once more, to be sure: " + s.getString("name")); screen(s, 60000); }
         }
         if (part == 1) shake();
+    }
+
+    private void screen(JSONObject s, long share) throws Exception {
+        where = s.getString("name"); trail.clear();
+        long stop = SystemClock.uptimeMillis() + share;
+        for (int go = 1; ; go++) {
+            snapshot(false); start(true);
+            try {
+                atHome("On opening"); steps(s.optJSONArray("steps"));
+                if (s.has("see")) see(s.getString("see"));
+                List<Thing> l = settle(); check(l); blank(l); visited.put(where);
+                picture(where); words(where);
+                break;
+            } catch (Missing e) {
+                if (go < 2 && ours()) { say("Trying " + where + " again: " + e.getMessage()); continue; }
+                words(where + "-missing"); problem("missing", e.getMessage() + ". If the app calls it something else now, change tour.json."); break;
+            }
+        }
+        explore(s.optInt("explore", cfg.optInt("explore", 25)), stop);
+        leave(); errorFiles(false);
+        say(where + ": done, " + taps + " taps so far, " + problems.size() + " problems");
     }
 
     private void atHome(String when) throws Missing {
@@ -501,8 +523,8 @@ public class Robot extends Instrumentation {
         for (String[] s : all) {
             where = s[0]; trail.clear(); snapshot(false); start(true);
             try {
-                atHome("On opening"); did(s[0]); shell(s[1]); pause(2500); size(); List<Thing> l = settle(); check(l); if (ours()) blank(l); picture(where);
-                shell(s[2]); pause(1500); size(); if (!ours()) start(false); atHome("Afterwards"); visited.put(where);
+                atHome("On opening"); did(s[0]); shell(s[1]); pause(2500); size(); List<Thing> l = settle(); check(l); boolean here = ours(); if (here) { blank(l); picture(where); }
+                shell(s[2]); pause(1500); size(); if (!ours()) start(false); atHome("Afterwards"); if (!here) picture(where); visited.put(where);
             } catch (Missing e) { problem("missing", e.getMessage()); }
             finally { shell(s[2]); }
             errorFiles(false);
@@ -529,6 +551,12 @@ public class Robot extends Instrumentation {
             Bitmap b = ua.takeScreenshot(); if (b == null) return "";
             b = b.copy(Bitmap.Config.ARGB_8888, false); Bitmap.createScaledBitmap(b, b.getWidth() / 2, b.getHeight() / 2, true).compress(Bitmap.CompressFormat.JPEG, 70, o); return f;
         } catch (Exception e) { return ""; }
+    }
+
+    private String shown() {
+        StringBuilder b = new StringBuilder();
+        for (Thing t : look()) if (t.seen && !t.inside && !t.label.isEmpty() && b.length() < 700) b.append(b.length() > 0 ? " | " : "").append(cut(t.label.replace('\n', ' '), 50));
+        return (ours() ? "" : "(" + front + ") ") + b;
     }
 
     /** What the robot can read and tap on this screen, for whoever writes tour.json. */

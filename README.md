@@ -1,6 +1,6 @@
 # Folio
 
-Ev's e-reader (package `com.ev.folio`, no permissions, fully offline): EPUB, PDF, TXT, Markdown, Word, Excel and PowerPoint; linked folders read in place, shelves and series, highlights, search, footnotes, an EPUB Optimizer (junk pages, contents repair, image shrinking, metadata clean-up) and a full in-file metadata editor.
+Ev's e-reader (package `com.ev.folio`, fully offline; its only permissions let it finish work after you leave it): EPUB, PDF, TXT, Markdown, Word, Excel and PowerPoint; linked folders read in place, shelves and series, highlights, search, footnotes, an EPUB Optimizer (junk pages, contents repair, image shrinking, metadata clean-up) and a full in-file metadata editor.
 
 **Latest release:** see the repository's Releases page. This is its complete source.
 

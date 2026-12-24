@@ -1,5 +1,10 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ev.folio" android:versionCode="45" android:versionName="3.4.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ev.folio" android:versionCode="46" android:versionName="3.4.4">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/>
+    <!-- Adding, optimizing and backing up books goes on when another app is opened or the screen goes off. Android asks
+         you nothing for these three, and Folio still can't reach the internet. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
@@ -33,12 +38,57 @@
                 <data android:mimeType="application/vnd.ms-word.document.macroEnabled.12"/>
                 <data android:mimeType="application/vnd.ms-excel.sheet.macroEnabled.12"/>
                 <data android:mimeType="application/vnd.ms-powerpoint.presentation.macroEnabled.12"/>
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.template"/>
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.template"/>
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.template"/>
+                <data android:mimeType="application/vnd.ms-word.template.macroEnabled.12"/>
+                <data android:mimeType="application/vnd.ms-excel.template.macroEnabled.12"/>
+                <data android:mimeType="application/vnd.ms-powerpoint.slideshow.macroEnabled.12"/>
+                <data android:mimeType="application/vnd.ms-powerpoint.template.macroEnabled.12"/>
+                <data android:mimeType="application/epub"/>
+                <data android:mimeType="application/x-epub+zip"/>
+                <data android:mimeType="application/x-pdf"/>
+                <data android:mimeType="text/x-web-markdown"/>
+            </intent-filter>
+            <!-- apps that don't know what kind of file it is: then its name decides -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:host="*"/>
+                <data android:mimeType="application/octet-stream"/>
+                <data android:mimeType="application/zip"/>
+                <data android:mimeType="application/x-zip-compressed"/>
+                <data android:mimeType="text/*"/>
+                <data android:pathSuffix=".epub"/>
+                <data android:pathSuffix=".pdf"/>
+                <data android:pathSuffix=".md"/>
+                <data android:pathSuffix=".markdown"/>
+                <data android:pathSuffix=".mdown"/>
+                <data android:pathSuffix=".mkd"/>
+                <data android:pathSuffix=".txt"/>
+                <data android:pathSuffix=".text"/>
+                <data android:pathSuffix=".docx"/>
+                <data android:pathSuffix=".docm"/>
+                <data android:pathSuffix=".dotx"/>
+                <data android:pathSuffix=".dotm"/>
+                <data android:pathSuffix=".xlsx"/>
+                <data android:pathSuffix=".xlsm"/>
+                <data android:pathSuffix=".xltx"/>
+                <data android:pathSuffix=".xltm"/>
+                <data android:pathSuffix=".pptx"/>
+                <data android:pathSuffix=".pptm"/>
+                <data android:pathSuffix=".ppsx"/>
+                <data android:pathSuffix=".ppsm"/>
+                <data android:pathSuffix=".potx"/>
+                <data android:pathSuffix=".potm"/>
             </intent-filter>
         </activity>
         <activity android:name="com.ev.folio.ReaderActivity" android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"/>
         <activity android:name="com.ev.folio.PdfActivity" android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"/>
+        <service android:name="com.ev.folio.Steady" android:exported="false" android:foregroundServiceType="dataSync"/>
         <activity android:name="com.ev.folio.CrashActivity" android:exported="false" android:process=":crash"/>
     </application>
 </manifest>

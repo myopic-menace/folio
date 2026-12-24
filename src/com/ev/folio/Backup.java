@@ -243,8 +243,8 @@ public final class Backup {
         final String dir = st.prefs.getString("backup_dir", null);
         if (dir == null) return;
         if (System.currentTimeMillis() - st.prefs.getLong("last_backup", 0) < 20L * 3600 * 1000) return;
-        new Thread(new Runnable() { public void run() {
+        Steady.run(c, "Backing up", new Runnable() { public void run() {
             try { writeToFolder(c, Uri.parse(dir)); } catch (Exception e) { e.printStackTrace(); }
-        } }, "folio-backup").start();
+        } });
     }
 }

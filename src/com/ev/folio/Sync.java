@@ -63,7 +63,7 @@ public final class Sync {
         if (Store.get(c).folders().isEmpty() && !needsMigration(Store.get(c))) return false;
         if (!force && System.currentTimeMillis() - lastRun < 20000) return false;
         if (!running.compareAndSet(false, true)) { if (force) again = true; return false; }
-        new Thread(new Runnable() {
+        Steady.run(c, "Checking your folders", new Runnable() {
             public void run() {
                 Result r = new Result();
                 try {
@@ -74,7 +74,7 @@ public final class Sync {
                 final Result fr = r;
                 MAIN.post(new Runnable() { public void run() { Listener l = listener; if (l != null) l.onDone(fr); } });
             }
-        }, "folio-sync").start();
+        });
         return true;
     }
 
@@ -91,10 +91,11 @@ public final class Sync {
             try {
                 Uri tree = Uri.parse(f.uri);
                 int before = all.size();
-                walk(c, tree, DocumentsContract.getTreeDocumentId(tree), f.uri, null, all, 0);
+                boolean whole = walk(c, tree, DocumentsContract.getTreeDocumentId(tree), f.uri, null, all, 0);
                 // books found in a folder's very first scan aren't "new" — only later arrivals get the badge
                 for (int i = before; i < all.size(); i++) all.get(i).fresh = f.scanned;
-                scanned.add(f.uri);
+                // a folder inside it gave no answer: what was found is added, but nothing counts as gone
+                if (whole) scanned.add(f.uri); else r.unread.add(f.name);
             } catch (Exception e) {
                 e.printStackTrace();
                 r.unread.add(f.name);
@@ -167,6 +168,8 @@ public final class Sync {
                     r.merged++; r.changed = true;
                     continue;
                 }
+                // read only in part: a known file at a new address has probably moved, which the next full look will tell
+                if (!scanned.contains(e.folder) && known(st, e)) continue;
                 fresh.add(e);
             }
             // Renamed: the same file under a new name keeps its place, bookmarks and highlights.
@@ -285,8 +288,14 @@ public final class Sync {
         return false;
     }
 
-    static void walk(Context c, Uri tree, String docId, String folder, String sub, List<Entry> out, int depth) {
-        if (depth > 16) return;
+    private static boolean known(Store st, Entry e) {
+        for (Store.Book x : st.books) if (x.linked() && x.sameFile(e.name, e.size)) return true;
+        return false;
+    }
+
+    /** False when a folder inside this one couldn't be read. Throws when this one can't. */
+    static boolean walk(Context c, Uri tree, String docId, String folder, String sub, List<Entry> out, int depth) {
+        if (depth > 16) return true;
         Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
         List<String> dirs = new ArrayList<>(), dirNames = new ArrayList<>();
         try (Cursor cur = c.getContentResolver().query(kids, COLS, null, null, null)) {
@@ -307,7 +316,17 @@ public final class Sync {
                 out.add(e);
             }
         }
-        for (int i = 0; i < dirs.size(); i++) walk(c, tree, dirs.get(i), folder, sub == null ? dirNames.get(i) : sub, out, depth + 1);
+        boolean whole = true;
+        for (int i = 0; i < dirs.size(); i++) {
+            int had = out.size();
+            try { whole &= walk(c, tree, dirs.get(i), folder, sub == null ? dirNames.get(i) : sub, out, depth + 1); }
+            catch (RuntimeException e) {
+                e.printStackTrace();
+                while (out.size() > had) out.remove(out.size() - 1);    // half a list is no list
+                whole = false;
+            }
+        }
+        return whole;
     }
 
     /** Display name of a picked folder. */

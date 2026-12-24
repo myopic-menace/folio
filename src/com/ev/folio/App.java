@@ -9,6 +9,7 @@ import java.io.*;
 public class App extends Application {
     @Override public void onCreate() {
         super.onCreate();
+        Steady.watch(this);
         try { Store.get(this).applyCoverFit(); } catch (Throwable ignored) {}
         final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {

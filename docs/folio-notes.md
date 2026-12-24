@@ -29,6 +29,14 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no internet and
 - 3.4.1: a page turn saves only the place (`Store.savePlace`, `place.json`), not the whole library; the next full save takes it over.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 3.4.7 — badly made books (Dec 24 2026)
+- `test/page/run.sh` checks the reader page in Chromium before every release (same job as the phone checks): 75 bad layouts in pages and scrolling, with and without a doctype, notes, page counts, chapter names, places. `test/page/books.js <old assets> <epubs>` compares whole books before and after: ordinary ones must not differ at all.
+- folio.js `tame()` runs in `measure()`: `astray()` finds words that are off the page, cut off by a box or on top of others, `plainer()` resets only them and what is around them, in up to four passes. It is skipped while the layout is the same as after the last run (`laid()`). Only for books (`html.folio-book`); notes, Office files and text files are Folio's own HTML.
+- Count pages with `full()`: without a doctype `body.scrollWidth` shrinks with every page turned. Measure widths with `broad()`: `offsetWidth` counts every page an element runs over.
+- `noting()` before a jump to a note: `keepPos` leaves the book's place alone until Back, or until you read on from there.
+- `linkNear` gives note numbers 15 px of room and other links 5; the browser's own click after it is swallowed (`ownClick`).
+- Text files: `TextHead.titled` and `capitals`. Nothing may be added between lines of a text file: highlights count its letters. Where a long file is cut into parts must not change either.
+
 ## 3.4.6 — checks before every release (Dec 24 2026)
 - `test/phone/` runs the real screens under Robolectric: looks (words cut, clipped, overlapping, at the edge, hard to read, small buttons) at four sizes, numbers, files from outside, never getting stuck. `test/phone/run.sh`; the release build runs it in a job without the signing key. A new screen or sheet goes into `LooksTest` and `StuckTest`, a new library field into a copy under `test/phone/old`.
 - `Ui.pct` writes every percentage. 100 is only for the very end.

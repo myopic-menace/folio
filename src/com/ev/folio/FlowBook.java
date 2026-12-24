@@ -19,6 +19,8 @@ final class FlowBook {
     final PdfFlow flow;
     /** The first letter on the screen, as the page tells it: -1 until it has. */
     int seenSec = -1, seenAt = -1;
+    /** Where only a picture is on the screen, no letter says where that is: how far on in the section it is instead. */
+    float bare = -1;
     private final Docs.Handle file;
     private ParcelFileDescriptor pfd;
     private PdfRenderer renderer;
@@ -183,19 +185,23 @@ final class FlowBook {
         shown.progress = real.progress = progress;
         real.opened = System.currentTimeMillis();
         // the exact letter too: a line on the page is less exact, and would slip back a little at every opening
-        st.prefs.edit().putString("flow_at_" + real.id, real.pos + "|" + seenSec + ":" + seenAt).apply();
+        st.prefs.edit().putString("flow_at_" + real.id, real.pos + "|" + seenSec + ":" + seenAt + (bare >= 0 ? "|" + bare : "")).apply();
         return true;
     }
 
     /** Where to open: section and letter. */
     int[] start() {
+        bare = -1;
         float[] p = read(real.pos == null ? "" : real.pos);
         try {
             String[] k = st.prefs.getString("flow_at_" + real.id, "").split("\\|");
             float[] was = read(k[0]);
-            if (k.length == 2 && was[0] == p[0] && Math.abs(was[1] - p[1]) < 0.02f) {
+            if (k.length >= 2 && was[0] == p[0] && Math.abs(was[1] - p[1]) < 0.02f) {
                 float[] a = read(k[1]);
-                if (a[0] < flow.sections.size() && a[1] <= flow.sections.get((int) a[0]).length) return new int[]{(int) a[0], (int) a[1]};
+                if (a[0] < flow.sections.size() && a[1] <= flow.sections.get((int) a[0]).length) {
+                    if (k.length > 2) bare = Float.parseFloat(k[2]);
+                    return new int[]{(int) a[0], (int) a[1]};
+                }
             }
         } catch (Exception ignored) {}
         return inText(real.pos);

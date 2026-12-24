@@ -257,8 +257,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                     opened();
                     int[] at = f.start();
                     f.seenSec = at[0]; f.seenAt = at[1];
-                    pendingOffset = at[1];
-                    openSection(at[0], 0, null);
+                    if (f.bare < 0) pendingOffset = at[1];
+                    openSection(at[0], Math.max(0, f.bare), null);
                 } });
             } catch (final Throwable e) {
                 if (!(e instanceof FlowBook.No) && !(e instanceof PdfFlow.Stopped)) e.printStackTrace();
@@ -1263,6 +1263,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (flow.seenSec != section) flow.seenAt = Math.round(secFrac * size);
         else if (seenFrac >= 0 && flow.seenAt >= 0 && Math.abs(secFrac - seenFrac) > 1e-4f) flow.seenAt = (int) Math.max(0, Math.min(size, flow.seenAt + Math.round((secFrac - seenFrac) * size)));
         else if (seenFrac >= 0) return;
+        flow.bare = -1;
         flow.seenSec = section; seenFrac = secFrac;
     }
 
@@ -1418,10 +1419,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             } });
         }
         /** The first letter on the page, a moment after it settled. */
-        @JavascriptInterface public void onSeen(final int at, final float f) {
+        @JavascriptInterface public void onSeen(final int at, final float f, final boolean bare) {
             h.post(new Runnable() { public void run() {
                 if (flow == null || turning() || Math.abs(f - secFrac) > 1e-3f) return;
-                flow.seenSec = section; flow.seenAt = at; seenFrac = f;
+                flow.seenSec = section; flow.seenAt = at; flow.bare = bare ? f : -1; seenFrac = f;
                 updateFooter();
                 if (barsShown) updateBars();
             } });

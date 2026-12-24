@@ -135,7 +135,7 @@ public class PdfView extends View {
         if (closed) return;
         try {
             pfd = Docs.pfd(getContext(), book);
-            renderer = new PdfRenderer(pfd);
+            renderer = PdfPass.open(getContext(), book, pfd);
             final int n = renderer.getPageCount();
             realW = new float[n]; realH = new float[n];
             final boolean kept = readSizes();

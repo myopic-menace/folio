@@ -62,7 +62,7 @@ public final class PdfText {
             if (failed || closed) return null;
             try {
                 ParcelFileDescriptor pfd = Docs.pfd(ctx, book);
-                try { doc = new PdfRenderer(pfd); } catch (Exception e) { pfd.close(); throw e; }
+                try { doc = PdfPass.open(ctx, book, pfd); } catch (Exception e) { pfd.close(); throw e; }
             } catch (Exception e) { failed = true; throw e; }
         }
         if (open != null && open.getIndex() == i) return open;

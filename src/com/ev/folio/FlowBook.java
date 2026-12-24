@@ -23,6 +23,8 @@ final class FlowBook {
     float bare = -1;
     /** The picture above the first letter on the screen: its page, and how far down that it stands. Null without one. */
     float[] pic;
+    /** The numbers printed on the pages. */
+    final PdfNumbers numbers;
     private final Docs.Handle file;
     private ParcelFileDescriptor pfd;
     private PdfRenderer renderer;
@@ -47,7 +49,7 @@ final class FlowBook {
             if (kept.isFile()) try (DataInputStream in = new DataInputStream(new BufferedInputStream(new InflaterInputStream(new FileInputStream(kept)), 1 << 16))) { f = PdfFlow.read(in); kept.setLastModified(System.currentTimeMillis()); }
             catch (Exception e) { e.printStackTrace(); }
             if (f == null) {
-                PdfInk ink = new PdfInk(hd.file);
+                PdfInk ink = new PdfInk(hd.file, PdfPass.of(c, b));
                 try {
                     if (ink.file.locked) throw new No("This PDF is locked, so its words can't be taken out");
                     f = PdfFlow.make(ink, p);
@@ -78,6 +80,7 @@ final class FlowBook {
 
     private FlowBook(Store st, Store.Book b, PdfFlow f, Docs.Handle hd) {
         this.st = st; real = b; flow = f; file = hd;
+        numbers = new PdfNumbers(f.labels, f.w.length);
         shown.id = b.id + "_t";
         shown.title = b.title; shown.author = b.author; shown.fmt = "pdf"; shown.uri = b.uri; shown.file = b.file;
         shown.progress = b.progress; shown.finished = b.finished; shown.opened = b.opened; shown.size = b.size;
@@ -164,11 +167,28 @@ final class FlowBook {
     private static String cut(String s) { return s.length() > 1200 ? s.substring(0, 1200) + "…" : s; }
 
     // ---------------- the place ----------------
+    /**
+     * The place on the pages the reader was brought to. A screen of text often begins a little before it; as long as they
+     * stay on that screen this is where they are, or every change between text and pages would slip back a bit.
+     */
+    private String came;
+    private int cameSec = -1, cameAt = -1;
+    /** Set before going to a place: the screen that shows next is the one for it. */
+    String asked;
+
+    void seen(int sec, int at) {
+        seenSec = sec; seenAt = at;
+        if (asked != null) { came = asked; cameSec = sec; cameAt = at; asked = null; }
+    }
+
+    private boolean there() { return came != null && cameSec == seenSec && cameAt == seenAt; }
+
     /** The page of the PDF whose words are at the top of the screen, counted from 0. */
-    int page() { return pic != null ? Math.min(flow.w.length - 1, (int) pic[0]) : seenAt < 0 ? 0 : (int) flow.onPage(seenSec, seenAt)[0]; }
+    int page() { return there() ? Math.max(0, Math.min(flow.w.length - 1, (int) read(came)[0])) : pic != null ? Math.min(flow.w.length - 1, (int) pic[0]) : seenAt < 0 ? 0 : (int) flow.onPage(seenSec, seenAt)[0]; }
 
     /** That place as the PDF view writes it: the page, and how far down it. */
     String pos() {
+        if (there()) return came;
         float[] p = pic != null ? pic : flow.onPage(seenSec, seenAt);
         int page = Math.min(flow.w.length - 1, (int) p[0]);
         return page + ":" + Math.max(0, (p[1] - 4) / Math.max(1, flow.h[page]));
@@ -183,7 +203,7 @@ final class FlowBook {
         if (seenAt < 0) return false;
         real.pos = pos();
         float[] p = read(real.pos);
-        real.where = "Page " + ((int) p[0] + 1) + " of " + flow.w.length;
+        real.where = numbers.place((int) p[0]);
         shown.progress = real.progress = progress;
         real.opened = System.currentTimeMillis();
         // the exact letter too: a line on the page is less exact, and would slip back a little at every opening
@@ -198,6 +218,7 @@ final class FlowBook {
     int[] start() {
         bare = -1;
         kept = false;
+        asked = real.pos;
         float[] p = read(real.pos == null ? "" : real.pos);
         try {
             String[] k = st.prefs.getString("flow_at_" + real.id, "").split("\\|");
@@ -249,7 +270,7 @@ final class FlowBook {
         float x0 = Float.parseFloat(a[0]), y0 = Float.parseFloat(a[1]), x1 = Float.parseFloat(a[2]), y1 = Float.parseFloat(a[3]);
         synchronized (this) {
             if (closed) throw new IOException("closed");
-            if (renderer == null) { pfd = ParcelFileDescriptor.open(file.file, ParcelFileDescriptor.MODE_READ_ONLY); renderer = new PdfRenderer(pfd); }
+            if (renderer == null) { pfd = ParcelFileDescriptor.open(file.file, ParcelFileDescriptor.MODE_READ_ONLY); renderer = PdfPass.open(pfd, st.prefs.getString("pass_" + real.id, null)); }
             PdfRenderer.Page g = renderer.openPage(page);
             try {
                 // the page's size in whole points may be a little off from the one the places were counted in

@@ -65,7 +65,8 @@ public final class Importer {
         } catch (Throwable e) {
             e.printStackTrace();
             if ("epub".equals(fmt) || "pdf".equals(fmt) || Office.is(fmt)) {
-                boolean mended = false;
+                // a PDF with a password asks for it when it is opened
+                boolean mended = "pdf".equals(fmt) && e instanceof SecurityException && PdfPass.canAsk();
                 if ("epub".equals(fmt)) {
                     // Optimize can put back together some books that don't open as they are
                     try {
@@ -76,7 +77,7 @@ public final class Importer {
                     BookEdit.forget(c, b);
                     String not = notThat(dst, fmt);
                     dst.delete();
-                    r.error = "pdf".equals(fmt) && e instanceof SecurityException ? "“" + name + "” needs a password, which Folio can't ask for"
+                    r.error = "pdf".equals(fmt) && e instanceof SecurityException ? "“" + name + "” needs a password, which this version of Android can't take"
                             : not != null ? "“" + name + "” " + not
                             : "“" + name + "” looks damaged, so it wasn't added";
                     return r;
@@ -132,11 +133,11 @@ public final class Importer {
             }
             case "pdf": {
                 try (Docs.Handle h = Docs.file(c, b)) {
-                    String t = pdfTitle(h.file);
+                    String t = pdfTitle(h.file, PdfPass.of(c, b));
                     if (t != null && !b.edited) b.title = t;
                 } catch (Exception ignored) {}
                 try (ParcelFileDescriptor pfd = Docs.pfd(c, b);
-                     PdfRenderer pr = new PdfRenderer(pfd)) {
+                     PdfRenderer pr = PdfPass.open(c, b, pfd)) {
                     if (pr.getPageCount() == 0) throw new IOException("empty pdf");
                     if (b.customCover && b.cover != null) break;
                     PdfRenderer.Page p = pr.openPage(0);
@@ -214,8 +215,8 @@ public final class Importer {
     }
 
     /** Best-effort /Title from the PDF info dictionary (plain-string form only). */
-    static String pdfTitle(File f) {
-        String t = PdfOutline.title(f);
+    static String pdfTitle(File f, String password) {
+        String t = PdfOutline.title(f, password);
         if (t == null || t.length() < 2 || t.length() > 200 || t.indexOf('\uFFFD') >= 0) return null;
         if (t.toLowerCase(Locale.ROOT).matches("(untitled.*|microsoft word.*|microsoft powerpoint.*|powerpoint presentation|.*\\.(docx?|pptx?|pdf|indd|tex|dvi))")) return null;
         return t;

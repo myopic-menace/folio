@@ -852,6 +852,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         barPct.setSingleLine(true);
         barPct.setPadding(Ui.dp(10), 0, 0, 0);
         info.addView(barPct);
+        if (asText) GoPage.button(barPct, new Runnable() { public void run() { if (flow != null) GoPage.sheet(ReaderActivity.this, root, web, flow.numbers, toPage); } });
         info.setPadding(Ui.dp(6), 0, Ui.dp(6), 0);
         dock.addView(info);
         slider = new Slider();
@@ -1110,7 +1111,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     static final int R_MARKED = 0x7f0f0002;
 
     /** The page of the PDF these words are printed on. */
-    String pdfPage() { if (!turning()) guessSeen(); return "Page " + (flow.page() + 1) + " of " + flow.flow.w.length; }
+    String pdfPage() { if (!turning()) guessSeen(); return flow.numbers.place(flow.page()); }
 
     float globalProgress() {
         if (section == sections.size() - 1 && secEnd >= 0.999f) return 1f;
@@ -1443,7 +1444,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         @JavascriptInterface public void onSeen(final int at, final float f, final boolean bare, final String pic) {
             h.post(new Runnable() { public void run() {
                 if (flow == null || turning() || Math.abs(f - secFrac) > 1e-3f) return;
-                flow.seenSec = section; flow.seenAt = at; flow.bare = bare ? f : -1; flow.pic = pic == null || pic.isEmpty() ? null : FlowBook.read(pic); seenFrac = f;
+                flow.seen(section, at); flow.bare = bare ? f : -1; flow.pic = pic == null || pic.isEmpty() ? null : FlowBook.read(pic); seenFrac = f;
                 updateFooter();
                 if (barsShown) updateBars();
             } });
@@ -1533,7 +1534,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             b.progress = globalProgress();
             if (flow != null) {
                 if (!keepPos()) return;
-                b.pos = flow.real.pos; b.progress = flow.real.progress; b.label = "Page " + (flow.page() + 1);
+                b.pos = flow.real.pos; b.progress = flow.real.progress; b.label = flow.numbers.name(flow.page());
             }
             b.time = System.currentTimeMillis();
             book.bookmarks.add(b);
@@ -1661,7 +1662,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         LinearLayout col = new LinearLayout(ReaderActivity.this);
                         col.setOrientation(LinearLayout.VERTICAL);
                         col.setPadding(Ui.dp(16), 0, 0, 0);
-                        TextView t = Ui.text(ReaderActivity.this, b.label, 15.5f, Ui.TEXT, Ui.REG);
+                        TextView t = Ui.text(ReaderActivity.this, flow != null ? flow.numbers.name((int) FlowBook.read(b.pos)[0]) : b.label, 15.5f, Ui.TEXT, Ui.REG);
                         t.setSingleLine(true);
                         t.setEllipsize(TextUtils.TruncateAt.END);
                         col.addView(t);
@@ -1764,8 +1765,15 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         }
     }
 
+    final GoPage.To toPage = new GoPage.To() { public void page(int p) {
+        Sheet.dismissCurrent();
+        jumped();
+        goInText(p + ":0");
+    } };
+
     /** To a place given as a page of the PDF. */
     void goInText(String pos) {
+        flow.asked = pos;
         Object[] top = flow.top(pos);
         if (top != null) { openSection((Integer) top[0], 0, (String) top[1]); return; }
         int[] at = flow.inText(pos);
@@ -2169,6 +2177,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(Ui.dp(24), Ui.dp(10), Ui.dp(24), Ui.dp(6));
         c.addView(status);
+        final TextView go = GoPage.row(this);
+        c.addView(go);
         final ListView lv = new ListView(this);
         lv.setDivider(null);
         lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
@@ -2202,7 +2212,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         et.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence x, int a, int b, int d) {}
             public void onTextChanged(CharSequence x, int a, int b, int d) {}
-            public void afterTextChanged(android.text.Editable e) { h.removeCallbacks(run[0]); h.postDelayed(run[0], 350); }
+            public void afterTextChanged(android.text.Editable e) { if (flow != null) GoPage.fill(go, flow.numbers, e.toString(), toPage); h.removeCallbacks(run[0]); h.postDelayed(run[0], 350); }
         });
         et.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int a, KeyEvent e) { h.removeCallbacks(run[0]); run[0].run(); hideKeyboard(et); return true; }

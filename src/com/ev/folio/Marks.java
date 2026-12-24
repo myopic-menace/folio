@@ -161,6 +161,14 @@ final class Marks {
         }
     }
 
+    /** Puts the cursor in a field and brings the keyboard up, once the sheet it is in has come. */
+    static void keyboard(final Activity a, final EditText et) {
+        et.requestFocus();
+        et.postDelayed(new Runnable() { public void run() {
+            ((android.view.inputmethod.InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
+        } }, 280);
+    }
+
     static void hideKeyboard(Activity a, View v) {
         ((android.view.inputmethod.InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(), 0);
     }

@@ -121,6 +121,8 @@ final class PdfFlow {
         if (p != null && !p.at(0.95f)) throw new Stopped();
         write(blocks);
         pages.clear();
+        PdfNumbers k = PdfNumbers.of(ink);
+        labels = k.printed != null ? k.printed : new String[n];
     }
 
     // ---------------- 1. a page into columns and lines ----------------
@@ -1036,7 +1038,7 @@ final class PdfFlow {
         // the pages before may have small Roman numbers
         votes.clear(); by = 0;
         for (int p = 0; p < first; p++) for (Edge e : edges.get(p)) for (int v : ends(e.l.text, true)) { int c = 1 + (votes.containsKey(v - p) ? votes.get(v - p) : 0); votes.put(v - p, c); if (c > by) { by = c; best = v - p; } }
-        if (by >= 2) for (int p = Math.max(0, 1 - best); p < first; p++) labels[p] = roman(p + best);
+        if (by >= 2) for (int p = Math.max(0, 1 - best); p < first; p++) labels[p] = PdfNumbers.roman(p + best);
         else for (int p = first - 1; p >= 0; p--) { int v = Integer.parseInt(labels[first]) - (first - p); if (v > 0) labels[p] = String.valueOf(v); }
     }
 
@@ -1054,14 +1056,6 @@ final class PdfFlow {
         int v = 0, was = 0;
         for (int i = s.length() - 1; i >= 0; i--) { int k = "ivxlc".indexOf(Character.toLowerCase(s.charAt(i))); if (k < 0) return 0; int x = new int[]{1, 5, 10, 50, 100}[k]; if (x < was) v -= x; else { v += x; was = x; } }
         return v;
-    }
-
-    static String roman(int n) {
-        StringBuilder sb = new StringBuilder();
-        int[] v = {100, 90, 50, 40, 10, 9, 5, 4, 1};
-        String[] s = {"c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"};
-        for (int i = 0; i < v.length; i++) while (n >= v[i]) { sb.append(s[i]); n -= v[i]; }
-        return sb.toString();
     }
 
     // ---------------- 3. lines into paragraphs ----------------

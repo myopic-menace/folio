@@ -699,9 +699,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         @Override public boolean onActionItemClicked(final ActionMode mode, MenuItem item) {
             final int id = item.getItemId();
             if (id != M_HL && id != M_NOTE && id != M_LOOK) return base.onActionItemClicked(mode, item);
-            web.evaluateJavascript("F.selInfo()", new ValueCallback<String>() { public void onReceiveValue(String v) {
+            web.evaluateJavascript("window.F&&F.selInfo()", new ValueCallback<String>() { public void onReceiveValue(String v) {
                 mode.finish();
-                web.evaluateJavascript("F.clearSel()", null);
+                js("F.clearSel()");
                 JSONObject info = parseJsJson(v);
                 if (info == null) return;
                 if (id == M_LOOK) { Marks.lookUp(ReaderActivity.this, info.optString("text")); return; }
@@ -846,7 +846,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void openSection(int idx, float frac, String anchor) {
         if (idx < 0 || idx >= sections.size()) return;
         if (idx == section && web.getUrl() != null && anchor != null) {
-            web.evaluateJavascript("F.goAnchor(" + JSONObject.quote(anchor) + ")||F.goFrac(0)", null);
+            js("F.goAnchor(" + JSONObject.quote(anchor) + ")||F.goFrac(0)");
             return;
         }
         section = idx;
@@ -891,14 +891,17 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     void prev() { if (!turning() && section > 0) openSection(section - 1, 1f, null); }
 
+    /** Runs something in the page. While a chapter is only just loading there is no F yet: the page then starts from paramsJson. */
+    void js(String code) { web.evaluateJavascript("window.F&&(" + code + ")", null); }
+
     void pushCss() {
-        String js = "F.setCss(" + JSONObject.quote(css()) + "," + paged() + "," + topPad() + "," + bottomPad() + ")";
-        web.evaluateJavascript(js, null);
+        // for the page that is loading first, so whichever of the two it sees is up to date
         try {
             JSONObject o = new JSONObject(paramsJson);
-            o.put("css", css()); o.put("paged", paged()); o.put("top", topPad());
+            o.put("css", css()); o.put("paged", paged()); o.put("top", topPad()); o.put("bottom", bottomPad());
             paramsJson = o.toString();
         } catch (Exception ignored) {}
+        js("F.setCss(" + JSONObject.quote(css()) + "," + paged() + "," + topPad() + "," + bottomPad() + ")");
     }
 
     /** Returns from a link that was followed. Going on for a good few pages from its target lets go of it (counted as in cum). */
@@ -911,7 +914,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             String[] a = pos.split(":");
             int idx = Integer.parseInt(a[0]);
             float f = Float.parseFloat(a[1]);
-            if (idx == section) web.evaluateJavascript("F.goFrac(" + f + ")", null);
+            if (idx == section) js("F.goFrac(" + f + ")");
             else openSection(idx, f, null);
         } });
         way.leave(section + ":" + secFrac, "where you were");
@@ -924,7 +927,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         while (idx < sections.size() - 1 && cum[idx + 1] <= target) idx++;
         float f = (target - cum[idx]) / (float) Math.max(1, sections.get(idx).size);
         f = Math.max(0, Math.min(0.999f, f));
-        if (idx == section) web.evaluateJavascript("F.goFrac(" + f + ")", null);
+        if (idx == section) js("F.goFrac(" + f + ")");
         else openSection(idx, f, null);
     }
 
@@ -1024,7 +1027,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int t = turnKey(e.getKeyCode(), e);
         if (t != 0 && !sheet && !barsShown && Sheet.current == null && imageOverlay == null && web != null) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN) web.evaluateJavascript(t > 0 ? "F.next()" : "F.prev()", null);
+            if (e.getAction() == KeyEvent.ACTION_DOWN) js(t > 0 ? "F.next()" : "F.prev()");
             return true;
         }
         return super.dispatchKeyEvent(e);
@@ -1032,7 +1035,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
         if (st.volumeKeys() && Sheet.current == null && imageOverlay == null && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
-            web.evaluateJavascript(code == KeyEvent.KEYCODE_VOLUME_DOWN ? "F.next()" : "F.prev()", null);
+            js(code == KeyEvent.KEYCODE_VOLUME_DOWN ? "F.next()" : "F.prev()");
             return true;
         }
         return super.onKeyDown(code, e);
@@ -1182,7 +1185,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 final boolean collapse = t == fold;
                 t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
                     Sheet.dismissCurrent();
-                    web.evaluateJavascript("F.foldAll(" + collapse + ")", null);
+                    js("F.foldAll(" + collapse + ")");
                 } });
                 tabs.addView(t);
             }
@@ -1361,7 +1364,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     }
 
     void goTo(int sec, float f) {
-        if (sec == section) web.evaluateJavascript("F.goFrac(" + f + ")", null);
+        if (sec == section) js("F.goFrac(" + f + ")");
         else openSection(sec, f, null);
     }
 
@@ -1634,7 +1637,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     }
 
     // ---------------- page options ----------------
-    void pushOpts() { web.evaluateJavascript("F.setOpts(" + st.prefs.getInt("tapmode", 0) + "," + st.prefs.getInt("turn", 0) + ")", null); }
+    void pushOpts() { js("F.setOpts(" + st.prefs.getInt("tapmode", 0) + "," + st.prefs.getInt("turn", 0) + ")"); }
 
     // ---------------- highlights ----------------
     static JSONObject hlJson(Store.Highlight h) {
@@ -1658,7 +1661,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             public int compare(Store.Highlight a, Store.Highlight b) { return a.sec != b.sec ? Integer.compare(a.sec, b.sec) : Integer.compare(a.start, b.start); }
         });
         st.save();
-        web.evaluateJavascript("F.addHl(" + hlJson(h) + ")", null);
+        js("F.addHl(" + hlJson(h) + ")");
         web.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
         return h;
     }
@@ -1666,8 +1669,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     /** Colour, note, copy, share, delete for one highlight. */
     void highlightSheet(final Store.Highlight hl, boolean focusNote) {
         Marks.sheet(this, root, book, hl, focusNote, new Marks.Changed() {
-            public void changed() { web.evaluateJavascript("F.updateHl(" + hlJson(hl) + ")", null); }
-            public void removed() { web.evaluateJavascript("F.removeHl(" + JSONObject.quote(hl.id) + ")", null); }
+            public void changed() { js("F.updateHl(" + hlJson(hl) + ")"); }
+            public void removed() { js("F.removeHl(" + JSONObject.quote(hl.id) + ")"); }
         });
     }
 
@@ -1687,7 +1690,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     }
 
     void goToHighlight(Store.Highlight hl) {
-        if (hl.sec == section) web.evaluateJavascript("F.goHl(" + JSONObject.quote(hl.id) + "," + hl.start + ")", null);
+        if (hl.sec == section) js("F.goHl(" + JSONObject.quote(hl.id) + "," + hl.start + ")");
         else { pendingOffset = hl.start; pendingHl = hl.id; openSection(hl.sec, 0, null); }
     }
 
@@ -1813,7 +1816,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         TextIndex.Hit hit = hits.get(k);
         try {
             if (hit.section == section && web.getUrl() != null) {
-                web.evaluateJavascript("F.find(" + hit.start + "," + hit.len + "," + JSONObject.quote(TextIndex.lower(hit.match)) + ")", null);
+                js("F.find(" + hit.start + "," + hit.len + "," + JSONObject.quote(TextIndex.lower(hit.match)) + ")");
             } else {
                 JSONObject f = new JSONObject();
                 f.put("start", hit.start); f.put("len", hit.len); f.put("q", TextIndex.lower(hit.match));
@@ -1866,7 +1869,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     }
 
     void closeHitPill() {
-        web.evaluateJavascript("F.clearFind()", null);
+        js("F.clearFind()");
         if (hitPill == null) return;
         final View p = hitPill;
         hitPill = null;

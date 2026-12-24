@@ -528,6 +528,13 @@
     }
   };
   F.setCss = function (css, paged, top, bottom) {
+    if (!F.ready) {         // still loading: start() lays the page out and goes to the place, nothing is to be kept yet
+      P.top = top; P.bottom = bottom;
+      style.textContent = css;
+      F.paged = !!paged;
+      modeClass();
+      return;
+    }
     if (!KEEP) remember();
     var keep = KEEP || { f: frac() };
     P.top = top; P.bottom = bottom;

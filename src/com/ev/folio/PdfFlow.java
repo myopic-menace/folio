@@ -111,6 +111,7 @@ final class PdfFlow {
             w[i] = g.w; h[i] = g.h;
             pages.add(split(g, i));
         }
+        typed();
         measure();
         margins();
         List<Block> blocks = blocks();
@@ -136,6 +137,7 @@ final class PdfFlow {
         // words laid over a scan by a reading machine aren't seen on the page, but they are its words
         if (ghost > seen * 3) { for (Iterator<PdfInk.Glyph> i = up.iterator(); i.hasNext(); ) if (!i.next().ghost) i.remove(); }
         else if (ghost > 0) for (Iterator<PdfInk.Glyph> i = up.iterator(); i.hasNext(); ) if (i.next().ghost) i.remove();
+        twice(up);
         bullets(p, up);
         List<Region> out = new ArrayList<>();
         List<Pic> pics = drawings(p, up, page, ghost > seen * 3);
@@ -183,6 +185,26 @@ final class PdfFlow {
             out.add(r);
         }
         return out;
+    }
+
+    /** A title with a shadow is printed twice, a little apart: once is enough. */
+    private static void twice(List<PdfInk.Glyph> up) {
+        Map<String, List<PdfInk.Glyph>> seen = new HashMap<>();
+        for (int i = 0; i < up.size(); ) {
+            int e = i + 1;
+            StringBuilder sb = new StringBuilder(up.get(i).s);
+            while (e < up.size() && Math.abs(up.get(e).y - up.get(i).y) < 0.5f && up.get(e).size == up.get(i).size && up.get(e).x0 >= up.get(e - 1).x0) sb.append(up.get(e++).s);
+            if (e - i >= 3) {
+                PdfInk.Glyph a = up.get(i);
+                List<PdfInk.Glyph> l = seen.get(sb.toString());
+                boolean again = false;
+                if (l != null) for (PdfInk.Glyph b : l) again |= Math.abs(b.x0 - a.x0) < a.size * 0.6f && Math.abs(b.y - a.y) < a.size * 0.6f && Math.abs(b.size - a.size) < a.size * 0.1f;
+                if (again) { up.subList(i, e).clear(); continue; }
+                if (l == null) seen.put(sb.toString(), l = new ArrayList<>());
+                l.add(a);
+            }
+            i = e;
+        }
     }
 
     /** The dots of a list are often drawn, not written: they become letters again. */
@@ -869,6 +891,30 @@ final class PdfFlow {
         }
     }
 
+    /** Letters of equal width are program code, or a typewriter's plain words: those read as any other text. */
+    private void typed() {
+        List<List<Line>> prose = new ArrayList<>();
+        int code = 0, all = 0, equal = 0;
+        for (List<Region> p : pages) for (Region r : p) {
+            List<Line> run = new ArrayList<>();
+            for (int i = 0; i <= r.items.size(); i++) {
+                Line l = i < r.items.size() && r.items.get(i) instanceof Line ? (Line) r.items.get(i) : null;
+                if (l != null) { all += l.text.length(); if (l.mono) equal += l.text.length(); }
+                if (l != null && l.mono) { run.add(l); continue; }
+                if (run.isEmpty()) continue;
+                int signs = 0, len = 0;
+                for (Line x : run) for (char c : x.text.toCharArray()) { len++; if ("{}[]();=<>_|\\$#+&%".indexOf(c) >= 0) signs++; }
+                if (signs < len * 0.03f + 1) prose.add(run); else code++;
+                run = new ArrayList<>();
+            }
+        }
+        boolean every = equal > all * 0.6f && prose.size() > code;
+        for (List<Line> l : prose) for (Line x : l) { x.mono = false; for (int i = 0; i < x.style.length; i++) x.style[i] &= ~MONO; }
+        if (every || prose.size() > 2 && prose.size() > code) for (List<Region> p : pages) for (Region r : p) for (Item i : r.items) if (i instanceof Line && !((Line) i).mono) { byte[] st = ((Line) i).style; for (int k = 0; k < st.length; k++) st[k] &= ~MONO; }
+        // the pages of a contents list, told apart only now
+        for (List<Line> l : prose) for (Line x : l) if (x.starts != null && x.starts.length == 4 && x.text.matches(".*\\p{L}{3}.* ([0-9]{1,4}|[ivxlc]{1,7})")) x.entry = true;
+    }
+
     private static final class Edge { Line l; Region r; boolean top; String key; int row; float gap; }
 
     private static String key(String s) {
@@ -1477,7 +1523,7 @@ final class PdfFlow {
             float wide = q.of > 0.9f ? 1 : Math.max(q.of, 0.12f);
             o.tag("<p class=\"fl-pic\">");
             anchors(o, q);
-            o.tag(String.format(Locale.ROOT, "<img src=\"https://folio.local/__pdf/%d/%.1f_%.1f_%.1f_%.1f.png\" alt=\"%s\" width=\"%d\" height=\"%d\" style=\"width:%d%%\"%s></p>\n", q.page, q.x0, q.y0, q.x1, q.y1,
+            o.tag(String.format(Locale.ROOT, "<img src=\"https://folio.local/__pdf/%d/%.1f_%.1f_%.1f_%.1f%s\" alt=\"%s\" width=\"%d\" height=\"%d\" style=\"width:%d%%\"%s></p>\n", q.page, q.x0, q.y0, q.x1, q.y1, q.photo ? ".jpg" : ".png",
                     q.table ? "Table" : "Picture", Math.round((q.x1 - q.x0) * 2), Math.round((q.y1 - q.y0) * 2), Math.round(wide * 100), q.photo ? "" : " class=\"folio-ink\""));
             o.letter('\n');
             o.sb.setLength(o.sb.length() - 1);
@@ -1556,6 +1602,8 @@ final class PdfFlow {
             for (int q = 0; q + 3 < k.boxes.length; q += 4) {
                 float mid = (l.y - l.size * 0.3f) / this.h[l.page];
                 if (mid < k.boxes[q + 1] || mid > k.boxes[q + 3]) continue;
+                // all of a cover can be a link: as text it would open at every tap
+                if ((k.boxes[q + 3] - k.boxes[q + 1]) * this.h[l.page] > l.size * 5 && (k.boxes[q + 2] - k.boxes[q]) > 0.5f) continue;
                 for (int i = 0; i < n; i++) { float x = (l.xs[i] + l.xs[i + 1]) / 2 / w[l.page]; if (x > k.boxes[q] && x < k.boxes[q + 2]) href[i] = h; }
             }
         }
@@ -1605,5 +1653,142 @@ final class PdfFlow {
         if ((s & MONO) != 0) o.tag("</code>");
         if ((s & ITALIC) != 0) o.tag("</i>");
         if ((s & BOLD) != 0) o.tag("</b>");
+    }
+
+    // ---------------- 6. from the text to the page and back ----------------
+    /** Where a place in the text stands on the pages: the page, and how far down in points. */
+    float[] onPage(int sec, int off) {
+        if (sections.isEmpty()) return new float[]{0, 0};
+        sec = Math.max(0, Math.min(sections.size() - 1, sec));
+        Piece best = null;
+        for (Piece p : sections.get(sec).pieces) if (p.off + p.len() > off) { best = p; break; }
+        int page = 0;
+        for (int i = 0; i < pageSec.length; i++) if (pageSec[i] < sec || pageSec[i] == sec && pageOff[i] <= off) page = i;
+        // a page that is all picture has no lines, and the next line is on a later one
+        if (best == null || best.page > page) return new float[]{page, 0};
+        return new float[]{best.page, Math.max(0, best.y0)};
+    }
+
+    /** The place in the text for a place on the pages: the section and the letter. */
+    int[] inText(int page, float y) {
+        if (pageSec.length == 0) return new int[]{0, 0};
+        page = Math.max(0, Math.min(pageSec.length - 1, page));
+        if (y > 1) for (int s = Math.max(0, pageSec[page] - 1); s < sections.size() && s <= pageSec[page] + 1; s++)
+            for (Piece p : sections.get(s).pieces) if (p.page == page && p.y1 > y + 1 && (s > pageSec[page] || p.off >= pageOff[page])) return new int[]{s, p.off};
+        return new int[]{pageSec[page], pageOff[page]};
+    }
+
+    /** A marked passage on one page: the boxes of its lines, and its words with the page's own line ends. */
+    static final class Mark { int page; float[] rects; String raw; }
+
+    /** Where the letters from a to b of a section are printed, page by page. */
+    List<Mark> marks(int sec, int a, int b, String text) {
+        List<Mark> out = new ArrayList<>();
+        if (sec < 0 || sec >= sections.size()) return out;
+        Mark m = null;
+        StringBuilder raw = new StringBuilder();
+        int end = 0;
+        for (Piece p : sections.get(sec).pieces) {
+            int from = Math.max(a, p.off) - p.off, to = Math.min(b, p.off + p.len()) - p.off;
+            if (from >= to) continue;
+            while (from < to && text.charAt(p.off + from) == ' ') from++;
+            while (to > from && text.charAt(p.off + to - 1) == ' ') to--;
+            if (from >= to) continue;
+            float x0 = 1e9f, x1 = -1e9f;
+            for (int i = from; i < to; i++) { x0 = Math.min(x0, Math.min(p.xs[i], p.xs[i + 1])); x1 = Math.max(x1, Math.max(p.xs[i], p.xs[i + 1])); }
+            if (m == null || m.page != p.page) {
+                if (m != null) { m.raw = raw.toString(); raw.setLength(0); }
+                m = new Mark();
+                m.page = p.page; m.rects = new float[0];
+                out.add(m);
+            } else raw.append(end == p.off && Character.isLetter(text.charAt(p.off)) && Character.isLetter(text.charAt(end - 1)) ? "-\r\n" : "\r\n");
+            m.rects = Arrays.copyOf(m.rects, m.rects.length + 4);
+            int k = m.rects.length - 4;
+            m.rects[k] = x0; m.rects[k + 1] = p.y0; m.rects[k + 2] = x1; m.rects[k + 3] = p.y1;
+            raw.append(text, p.off + from, p.off + to);
+            end = p.off + p.len();
+        }
+        if (m != null) m.raw = raw.toString();
+        return out;
+    }
+
+    /** The passage under some boxes on a page: section, from, to. Null when nothing there became text. */
+    int[] under(int page, float[] boxes) {
+        int[] r = null;
+        for (int s = 0; s < sections.size(); s++) {
+            for (Piece p : sections.get(s).pieces) {
+                if (p.page != page) continue;
+                float mid = (p.y0 + p.y1) / 2;
+                for (int i = 0; i + 3 < boxes.length; i += 4) {
+                    float tall = boxes[i + 3] - boxes[i + 1], m2 = (boxes[i + 1] + boxes[i + 3]) / 2;
+                    if (!(mid > boxes[i + 1] && mid < boxes[i + 3] && (m2 > p.y0 && m2 < p.y1 || tall > (p.y1 - p.y0) * 2))) continue;
+                    for (int c = 0; c < p.len(); c++) {
+                        float x = (p.xs[c] + p.xs[c + 1]) / 2;
+                        if (x < boxes[i] || x > boxes[i + 2]) continue;
+                        if (r == null) r = new int[]{s, p.off + c, p.off + c + 1};
+                        else { r[1] = Math.min(r[1], p.off + c); r[2] = Math.max(r[2], p.off + c + 1); }
+                    }
+                }
+            }
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    // ---------------- 7. kept, so that it is made only once ----------------
+    void write(DataOutputStream o) throws IOException {
+        o.writeInt(0x464c4f00 + VERSION);
+        o.writeInt(w.length);
+        for (int i = 0; i < w.length; i++) { o.writeFloat(w[i]); o.writeFloat(h[i]); o.writeInt(pageSec[i]); o.writeInt(pageOff[i]); text(o, labels[i]); }
+        o.writeInt(withWords); o.writeInt(asPicture); o.writeBoolean(indented);
+        o.writeInt(sections.size());
+        for (Section s : sections) {
+            text(o, s.html); o.writeInt(s.length); o.writeInt(s.pieces.size());
+            for (Piece p : s.pieces) { o.writeInt(p.off); o.writeInt(p.page); o.writeFloat(p.y0); o.writeFloat(p.y1); o.writeInt(p.xs.length); for (float x : p.xs) o.writeShort(Math.round(Math.max(-3000, Math.min(3000, x)) * 10)); }
+        }
+        o.writeInt(toc.size());
+        for (Toc t : toc) { text(o, t.title); text(o, t.frag); o.writeInt(t.depth); o.writeInt(t.sec); }
+        o.writeInt(VERSION);
+    }
+
+    static PdfFlow read(DataInputStream in) throws IOException {
+        if (in.readInt() != 0x464c4f00 + VERSION) throw new IOException("another version");
+        PdfFlow f = new PdfFlow(null);
+        int n = many(in);
+        f.w = new float[n]; f.h = new float[n]; f.pageSec = new int[n]; f.pageOff = new int[n]; f.labels = new String[n];
+        for (int i = 0; i < n; i++) { f.w[i] = in.readFloat(); f.h[i] = in.readFloat(); f.pageSec[i] = in.readInt(); f.pageOff[i] = in.readInt(); f.labels[i] = text(in); }
+        f.withWords = in.readInt(); f.asPicture = in.readInt(); f.indented = in.readBoolean();
+        for (int i = many(in); i > 0; i--) {
+            Section s = new Section();
+            s.html = text(in); s.length = in.readInt();
+            for (int k = many(in); k > 0; k--) {
+                Piece p = new Piece();
+                p.off = in.readInt(); p.page = in.readInt(); p.y0 = in.readFloat(); p.y1 = in.readFloat();
+                p.xs = new float[many(in)];
+                for (int x = 0; x < p.xs.length; x++) p.xs[x] = in.readShort() / 10f;
+                s.pieces.add(p);
+            }
+            f.sections.add(s);
+        }
+        for (int i = many(in); i > 0; i--) { Toc t = new Toc(); t.title = text(in); t.frag = text(in); t.depth = in.readInt(); t.sec = in.readInt(); f.toc.add(t); }
+        if (in.readInt() != VERSION) throw new IOException("cut off");
+        return f;
+    }
+
+    private static int many(DataInputStream in) throws IOException { int n = in.readInt(); if (n < 0 || n > 5000000) throw new IOException("damaged"); return n; }
+
+    private static void text(DataOutputStream o, String s) throws IOException {
+        if (s == null) { o.writeInt(-1); return; }
+        byte[] b = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        o.writeInt(b.length); o.write(b);
+    }
+
+    private static String text(DataInputStream in) throws IOException {
+        int n = in.readInt();
+        if (n < 0) return null;
+        if (n > 50000000) throw new IOException("damaged");
+        byte[] b = new byte[n];
+        in.readFully(b);
+        return new String(b, java.nio.charset.StandardCharsets.UTF_8);
     }
 }

@@ -96,6 +96,25 @@ body.folio-doc { {DOCFONT} }
 .folio-doc .wikilink { color: {LINK} !important; border-bottom: 1px dashed {LINK} !important; }
 .folio-doc img { border-radius: 10px; }
 .folio-txt p { margin: 0 0 0.8em; text-indent: 0; }
+/* a PDF read as text */
+.folio-flow p { overflow-wrap: break-word; }
+.folio-flow.fl-novel p { margin: 0; text-indent: 1.4em; }
+.folio-flow.fl-novel h1 + p, .folio-flow.fl-novel h2 + p, .folio-flow.fl-novel h3 + p, .folio-flow.fl-novel h4 + p { text-indent: 0; }
+.folio-flow p.fl-mid, .folio-flow h1.fl-mid, .folio-flow h2.fl-mid, .folio-flow h3.fl-mid, .folio-flow h4.fl-mid { text-align: center !important; }
+.folio-flow p.fl-mid, .folio-flow p.fl-in, .folio-flow p.fl-lines, .folio-flow p.fl-small, .folio-flow p.fl-toc { margin: 0.9em 0; text-indent: 0; }
+.folio-flow p.fl-in { margin-left: 1.4em; margin-right: 0.7em; }
+.folio-flow p.fl-lines { text-align: left !important; }
+.folio-flow p.fl-small { font-size: 0.86em; }
+.folio-flow p.fl-li { margin: 0.35em 0; padding-left: 1.3em; text-indent: -1.3em; text-align: left !important; }
+.folio-flow p.fl-li.fl-in { margin-left: 1.2em; }
+.folio-flow p.fl-toc { margin: 0.3em 0; text-align: left !important; }
+.folio-flow p.fl-toc.fl-in { margin-left: 1.2em; }
+.folio-flow p.fl-pic { margin: 1.2em 0; text-align: center !important; text-indent: 0; }
+.folio-flow p.fl-note { margin: 0.5em 0; font-size: 0.86em; text-indent: 0; }
+.folio-flow pre { font-size: 0.8em; padding: 0.7em 0.9em; border-radius: 10px; margin: 0 0 1em; background: {CODEBG} !important; }
+.folio-flow hr.fl-end { border: 0; border-top: 1px solid {RULE} !important; margin: 2em 30% 1.2em 0; }
+.folio-flow img { height: auto !important; border-radius: 0; }
+.folio-flow img.folio-ink { min-width: 40%; }
 .folio-txt h2 { text-align: center; font-size: 1.2em; margin: 2em 0 1.2em; letter-spacing: 0.04em; }
 p:has(> img), p:has(> svg), div:has(> img:only-child) { text-indent: 0 !important; text-align: center !important; }
 .folio-doc li.task > ul, .folio-doc li.task > ol { margin-left: 1.6em; }

@@ -291,11 +291,20 @@
     Folio.onHead(at, end);
   }
 
+  var seenTimer = 0;
+  /** For a PDF read as text: the first letter on the page, which says where on its own pages that is. */
+  function tellSeen() {
+    if (!F.ready || dragging || !body()) return;
+    if (!KEEP || !KEEP.r) remember();
+    var I = index(), at = KEEP && KEEP.r ? pointIndex(KEEP.r.startContainer, KEEP.r.startOffset) : Math.round(frac() * I.nodes.length);
+    Folio.onSeen(Math.min(at, I.nodes.length), frac());
+  }
   function report() {
     reportHead();
     var f = frac(), end;
     if (F.paged) end = F.pages <= 1 ? 1 : (F.page + 1) / F.pages;
     else { var m = maxScroll(); end = m <= 0 ? 1 : Math.min(1, (scTop() + viewH()) / fullH()); if (scTop() >= m - 2) end = 1; }
+    if (P.seen) { clearTimeout(seenTimer); seenTimer = setTimeout(tellSeen, 360); }
     if (DECK && !F.paged) { var sl = currentSlide(); Folio.onPos(f, end, sl[0], sl[1]); return; }
     Folio.onPos(f, end, F.paged ? F.page : 0, F.paged ? F.pages : 0);
   }

@@ -1,7 +1,6 @@
 {
   "app": "com.ev.folio",
   "home": "^(Recent|Continue reading|All)$",
-  "okErrors": "F is not defined",
   "minutes": 18,
   "explore": 24,
   "tour": [

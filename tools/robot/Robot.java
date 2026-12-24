@@ -47,7 +47,7 @@ public class Robot extends Instrumentation {
         AccessibilityNodeInfo node;
         Rect box = new Rect();
         String label = "", cls = "", id = "";
-        boolean tappable, editable, scrollable, holdable, seen, leaf, inside;
+        boolean web, scrolled, tappable, editable, scrollable, holdable, seen, leaf, inside;
         Thing parent;
         int depth, order, end; // things between this one and `end` are inside it
         String key() { return (label.isEmpty() ? id + "@" + box.centerX() / 60 + "," + box.centerY() / 60 : label.replaceAll("\\d+", "#")) + "|" + cls; }
@@ -234,6 +234,7 @@ public class Robot extends Instrumentation {
         for (int i = l.size() - 1; i >= 0 && t.parent == null && depth > 0; i--) if (l.get(i).depth == depth - 1) t.parent = l.get(i);
         n.getBoundsInScreen(t.box);
         t.cls = String.valueOf(n.getClassName()).replaceFirst(".*\\.", "");
+        t.web = t.cls.equals("WebView") || t.parent != null && t.parent.web;
         t.id = n.getViewIdResourceName() == null ? "" : n.getViewIdResourceName().replaceFirst(".*[:/]", "");
         t.editable = n.isEditable(); t.scrollable = n.isScrollable(); t.holdable = n.isLongClickable();
         CharSequence s = n.getText(); if (s == null || s.length() == 0) s = n.getContentDescription();
@@ -307,6 +308,8 @@ public class Robot extends Instrumentation {
     private void tap(Thing t, boolean hold) {
         Rect r = middle(t);
         did((hold ? "hold " : "tap ") + (t.label.isEmpty() ? t.cls + (t.id.isEmpty() ? "" : " " + t.id) + " at " + r.centerX() + "," + r.centerY() : "\"" + cut(t.label, 60) + "\""));
+        // On the emulator a page that scrolls inside itself can take a touch as if it had not scrolled. Asking the button itself is sure.
+        if (t.web && t.scrolled && !hold && !t.editable && t.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { taps++; pause(50); return; }
         press(r.centerX(), r.centerY(), hold ? 750 : 50);
     }
 
@@ -331,7 +334,7 @@ public class Robot extends Instrumentation {
                 if (++n == nth) { best = i; score = s; break; }
             } }
             if (best >= 0) { // a page can say where a thing was before it scrolled
-                Thing t = l.get(best); Rect r = new Rect(); pause(scrolls + shown > 0 ? 500 : 60);
+                Thing t = l.get(best); Rect r = new Rect(); t.scrolled = scrolls + shown > 0; pause(scrolls + shown > 0 ? 500 : 60);
                 if (t.node.refresh()) { t.node.getBoundsInScreen(r); if (r.equals(t.box)) return t; } else if (SystemClock.uptimeMillis() > end) return t;
                 if (++moved > 5) return t;
                 continue;
@@ -449,7 +452,7 @@ public class Robot extends Instrumentation {
             else if (verb.equals("at")) { did(s); String[] p = v.split(","); press(W * Float.parseFloat(p[0]) / 100, H * Float.parseFloat(p[1]) / 100, 50); }
             else if (verb.equals("holdat")) { did(s); String[] p = v.split(","); press(W * Float.parseFloat(p[0]) / 100, H * Float.parseFloat(p[1]) / 100, 750); }
             else if (verb.equals("play")) play(Integer.parseInt(v));
-            else if (verb.equals("shell")) { did(s); shell(v); }
+            else if (verb.equals("shell")) { String r = shell(v + " 2>&1").trim(); did(s + (r.isEmpty() ? "" : " (" + cut(r, 200) + ")")); }
             else tap(find(verb.equals("tap") ? v : s, true), false);
             check(settle());
         }

@@ -30,7 +30,7 @@ public final class Importer {
         String fmt = formatOf(name, cr.getType(uri));
         if (fmt == null) {
             String legacy = Office.legacy(name.toLowerCase(Locale.ROOT));
-            r.error = legacy != null ? legacy : "Folio reads EPUB, PDF, Markdown, text and Office files";
+            r.error = legacy != null ? legacy : "“" + name + "” isn't a kind Folio reads: EPUB, PDF, Markdown, text and Office files";
             return r;
         }
         Store st = Store.get(c);

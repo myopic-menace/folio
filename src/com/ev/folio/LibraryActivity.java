@@ -2206,7 +2206,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         TextView t = Ui.heading(this, b.title, 19);
         t.setMaxLines(2);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        col.addView(t);
+        col.addView(Ui.wholeWords(t));
         String series = b.seriesLabel();
         String by = b.author != null && !b.author.isEmpty() ? b.author : b.kindLabel();
         TextView m = Ui.text(this, by, 14, Ui.TEXT2, Ui.REG);

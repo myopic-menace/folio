@@ -27,20 +27,18 @@ public final class PdfOutline {
     final Map<Integer, Object[]> objStreams = new HashMap<>();
     Map<String, Object> trailer;
 
-    PdfOutline(RandomAccessFile f) throws IOException { this.f = f; this.len = f.length(); }
+    /** The key of a locked file; null when it isn't locked. */
+    private PdfLock lock;
+    /** Locked, and the password isn't the right one: nothing in it can be read. */
+    boolean shut;
+    private final String password;
 
-    public static List<Item> read(File file) {
-        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
-            return new PdfOutline(raf).outline();
-        } catch (Throwable t) {
-            return new ArrayList<>();
-        }
-    }
+    PdfOutline(RandomAccessFile f, String password) throws IOException { this.f = f; this.len = f.length(); this.password = password == null ? "" : password; }
 
-    /** The title in the document's properties, or null when there is none or the file is locked. */
-    public static String title(File file) {
+    /** The title in the document's properties, or null when there is none or the password is wrong. */
+    public static String title(File file, String password) {
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
-            return new PdfOutline(raf).infoTitle();
+            return new PdfOutline(raf, password).infoTitle();
         } catch (Throwable t) {
             return null;
         }
@@ -48,7 +46,8 @@ public final class PdfOutline {
 
     String infoTitle() throws IOException {
         readXref();
-        if (trailer == null || trailer.containsKey("Encrypt")) return null;
+        unlock();
+        if (trailer == null || shut) return null;
         root();
         Map<String, Object> info = dict(resolve(trailer.get("Info")));
         Object t = info == null ? null : resolve(info.get("Title"));
@@ -64,7 +63,8 @@ public final class PdfOutline {
     void prepare() throws IOException {
         if (root != null) return;
         readXref();
-        if (trailer == null || trailer.containsKey("Encrypt")) return;
+        unlock();
+        if (trailer == null || shut) return;
         root = root();
         if (root == null) return;
         int[] n = {0};
@@ -82,6 +82,24 @@ public final class PdfOutline {
         Map<String, Object> outlines = root == null ? null : dict(resolve(root.get("Outlines")));
         if (outlines != null) walk(outlines.get("First"), 0, out, new HashSet<Integer>());
         return out;
+    }
+
+    private void unlock() throws IOException {
+        if (trailer == null || lock != null || trailer.get("Encrypt") == null) return;
+        Map<String, Object> d = dict(resolve(trailer.get("Encrypt")));
+        lock = d == null ? null : PdfLock.open(this, d, PdfLock.id(this, trailer.get("ID")), password);
+        shut = lock == null;
+        cache.clear(); objStreams.clear();      // what was read before had no key
+    }
+
+    /** The words in an object of a locked file, made readable. */
+    @SuppressWarnings("unchecked")
+    private Object open(Object o, int num, int gen, int deep) {
+        if (deep > 60) return o;
+        if (o instanceof Str) return new Str(lock.string(((Str) o).b, num, gen));
+        if (o instanceof List) { List<Object> l = (List<Object>) o; for (int i = 0; i < l.size(); i++) l.set(i, open(l.get(i), num, gen, deep + 1)); }
+        if (o instanceof Map) for (Map.Entry<String, Object> e : ((Map<String, Object>) o).entrySet()) e.setValue(open(e.getValue(), num, gen, deep + 1));
+        return o;
     }
 
     /** The document's root. When the table leads somewhere else (letters before %PDF, a table that wasn't kept up), the objects are looked for one by one. */
@@ -350,12 +368,14 @@ public final class PdfOutline {
 
     private Object parseObject(Lex lx, long off, int num) throws IOException {
         byte[] b = lx.b;
-        Object n = lx.nextRaw();                // "n g"
-        lx.nextRaw();
+        Object n = lx.nextRaw(), g = lx.nextRaw();      // "n g"
         if (num >= 0 && !(n instanceof Long && (Long) n == num)) return null;
         Object kw = lx.nextRaw();               // obj
         if (!(kw instanceof Keyword) || !"obj".equals(((Keyword) kw).v)) return null;
         Object o = lx.next();
+        boolean keyed = lock != null && n instanceof Long && g instanceof Long;
+        int own = keyed ? (int) (long) (Long) n : 0, gen = keyed ? (int) (long) (Long) g : 0;
+        if (keyed) o = open(o, own, gen, 0);
         lx.skipWs();
         if (o instanceof Map && lx.peekWord("stream")) {
             lx.p += 6;
@@ -372,6 +392,7 @@ public final class PdfOutline {
                 length = e < 0 ? b.length - lx.p : e;
             }
             byte[] raw = read(dataStart, length);
+            if (keyed && !"XRef".equals(str(d.get("Type")))) raw = lock.stream(raw, own, gen);
             return new Stream(d, raw);
         }
         return o;

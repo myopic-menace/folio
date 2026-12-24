@@ -41,7 +41,8 @@ final class PdfInk implements Closeable {
     /** What a thing in the file is, for the pictures: they are large, and only their place matters here. */
     private final Map<Integer, String> kinds = new HashMap<>();
 
-    PdfInk(File f) throws IOException { file = new PdfLinks(f); doc = file.doc; }
+    PdfInk(File f, String password) throws IOException { this(new PdfLinks(f, password)); }
+    PdfInk(PdfLinks f) { file = f; doc = f.doc; }
 
     int pages() { return file.refs.size(); }
 

@@ -22,19 +22,20 @@ public final class PdfLinks implements Closeable {
 
     final RandomAccessFile file;
     final PdfOutline doc;
-    /** The file's text is locked (a password for printing or copying): only Android can read it. */
+    /** The file is locked and the password isn't known, or the lock is of an unknown kind: only Android can read it. */
     public final boolean locked;
     final List<PdfOutline.Ref> refs = new ArrayList<>();
     final Map<Integer, List<Link>> done = new HashMap<>();
 
-    public PdfLinks(File f) throws IOException {
+    /** The password may be null: most locked files only forbid printing or copying, and open without one. */
+    public PdfLinks(File f, String password) throws IOException {
         file = new RandomAccessFile(f, "r");
         try {
-            doc = new PdfOutline(file);
+            doc = new PdfOutline(file, password);
             doc.prepare();
             // packed objects are kept unpacked from here on, so their packed form can go
             for (Iterator<Object> i = doc.cache.values().iterator(); i.hasNext(); ) if (i.next() instanceof PdfOutline.Stream) i.remove();
-            locked = doc.trailer != null && doc.trailer.containsKey("Encrypt");
+            locked = doc.shut;
             PdfOutline.Ref[] at = new PdfOutline.Ref[doc.pageCount];
             for (Map.Entry<Integer, Integer> e : doc.pages.entrySet()) at[e.getValue()] = new PdfOutline.Ref(e.getKey(), 0);
             refs.addAll(Arrays.asList(at));

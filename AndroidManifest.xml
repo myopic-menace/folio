@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ev.folio" android:versionCode="46" android:versionName="3.4.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ev.folio" android:versionCode="47" android:versionName="3.4.5">
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/>
     <!-- Adding, optimizing and backing up books goes on when another app is opened or the screen goes off. Android asks
          you nothing for these three, and Folio still can't reach the internet. -->

@@ -53,7 +53,6 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         ReaderActivity.applyRotation(this, st);
         way = new WayBack(this, st, new WayBack.To() { public void back(String pos) {
             String[] a = pos.split(":");
-            pdf.zoomStop();
             pdf.goToPage(Integer.parseInt(a[0]), Float.parseFloat(a[1]));
         } });
         loadOutline();
@@ -322,7 +321,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int t = ReaderActivity.turnKey(e.getKeyCode(), e);
         if (t != 0 && !barsShown && Sheet.current == null && count > 0) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN) { onUserInteraction(); turn(t); }
+            if (e.getAction() == KeyEvent.ACTION_DOWN && !ReaderActivity.held(e)) { onUserInteraction(); turn(t); }
             return true;
         }
         return super.dispatchKeyEvent(e);
@@ -330,7 +329,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
         if (st.volumeKeys() && Sheet.current == null && count > 0 && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
-            turn(code == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1);
+            if (!ReaderActivity.held(e)) turn(code == KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1);
             return true;
         }
         return super.onKeyDown(code, e);
@@ -536,12 +535,26 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             LinearLayout inner = new LinearLayout(this);
             inner.setOrientation(LinearLayout.VERTICAL);
             for (final Store.Bookmark b : new ArrayList<>(book.bookmarks)) {
-                inner.addView(Sheet.row(this, Ic.BOOKMARK_ON, b.label, Ui.TEXT, new View.OnClickListener() {
+                LinearLayout line = new LinearLayout(this);
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                line.setPadding(0, 0, Ui.dp(10), 0);
+                line.addView(Sheet.row(this, Ic.BOOKMARK_ON, b.label, Ui.TEXT, new View.OnClickListener() {
                     public void onClick(View v) {
                         Sheet.dismissCurrent();
                         try { pdf.goToPage(Integer.parseInt(b.pos.split(":")[0]), 0); } catch (Exception ignored) {}
                     }
-                }));
+                }), new LinearLayout.LayoutParams(0, -2, 1f));
+                View del = Ui.barButton(this, Ic.CLOSE, Ui.TEXT3);
+                del.setContentDescription("Remove bookmark");
+                del.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                    book.bookmarks.remove(b);
+                    st.save();
+                    updateBookmarkIcon();
+                    Sheet.nextInPlace = true;
+                    tocSheet(1);
+                } });
+                line.addView(del);
+                inner.addView(line);
             }
             sv.addView(inner);
             c.addView(sv);

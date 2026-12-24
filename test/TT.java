@@ -52,6 +52,11 @@ public class TT { static int bad = 0;
     eq("Chapter 4 One end. Second start after a break and ital", TextIndex.quote(t, 0, t.length(), br), "quoted with spaces");
     eq("end. Second", TextIndex.quote(t, 13, 23, br), "part of it");
     eq("Second start", TextIndex.quote(t, 17, 29, br), "a part that begins and ends at a break");
+    // 3.4.5: where the chapters start in a file that holds several
+    String several = "<html id='top'><head><title>x</title></head><body>\n<p>Before it &amp; all.</p><!-- <h2 id=\"c1\"> --><h2 class=\"a\" id=\"c1\">One</h2><p>text a > b</p>\n<a name='c2'></a><h2>Two</h2><p>so\u00adft  spaces</p><h2 id=\"c&#51;\">Three</h2></body></html>";
+    String mt = TextIndex.ofHtml(several);
+    int[] an = TextIndex.anchors(several, Arrays.asList("", "c1", "c2", "c3", "none", "c2", null));
+    eq("[0, " + mt.indexOf("One") + ", " + mt.indexOf("Two") + ", " + mt.indexOf("Three") + ", -1, " + mt.indexOf("Two") + ", 0]", Arrays.toString(an), "where contents entries start in the text");
     TextIndex.Hit h = first(html, "second start");
     // 3.2.3: search doesn't mind which quote mark, dash or accent, and the text is read the way the page reads it
     String it = "<p>\u201cI don\u2019t,\u201d said Zo\u00eb \u2014 at the caf&eacute;; na&iuml;ve &Eacute;mile &#146;tis</p>";

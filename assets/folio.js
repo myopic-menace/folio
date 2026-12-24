@@ -58,6 +58,7 @@
   function measure() {
     var b = body();
     if (!b) return;
+    HP = null;
     if (F.paged) PW = b.getBoundingClientRect().width || 0; else PW = 0;
     fitTables();
     fitBookTables();
@@ -80,7 +81,56 @@
   function scTo(y) { if (SB) SB.scrollTop = y; else window.scrollTo(window.scrollX, y); }
   function scBy(dy) { (SB || window).scrollBy({ top: dy, behavior: P.turn === 2 ? 'auto' : 'smooth' }); }
 
+  // ---- which entry of the contents the page belongs to: one file often holds several chapters ----
+  // P.heads has the anchor of each entry that points into this file, in the order of the contents ('' for its start).
+  var HEADS = null, HP = null;        // HP: where each of them is when paged, as [page, starts at its top]
+  function initHeads() {
+    var list = P.heads || [], i;
+    HEADS = [];
+    for (i = 0; i < list.length; i++) HEADS.push(list[i] ? findAnchor(list[i]) : body());
+    // pages before the first entry still belong to the chapter before, unless they only hold a picture or an ornament
+    var r = document.createRange(), first = null;
+    for (i = 0; i < HEADS.length; i++) {
+      if (HEADS[i] === body()) return;
+      if (HEADS[i] && (!first || HEADS[i].compareDocumentPosition(first) & 4)) first = HEADS[i];
+    }
+    if (!first) { HEADS = null; return; }
+    r.setStart(body(), 0); r.setEndBefore(first);
+    if (r.toString().replace(/\s+/g, '').length < 200) HEADS[HEADS.indexOf(first)] = body();
+  }
+  function headPages() {
+    if (HP) return HP;
+    var left = body().getBoundingClientRect().left;      // moves with the pages, also while they slide
+    return HP = HEADS.map(function (el) {
+      if (el === body()) return [0, true];
+      if (!el || !el.getClientRects().length) return null;
+      var r = el.getBoundingClientRect();
+      return [Math.floor((r.left - left + 2) / W()), r.top < P.top + 40];
+    });
+  }
+  /** The entry the reader is in (-1: before the first), and the last page of it (-1 when scrolling). */
+  function reportHead() {
+    if (!HEADS || !HEADS.length || SB || DECK || !Folio.onHead) return;
+    var i, at = -1, best = -Infinity, end = -1;
+    if (F.paged) {
+      var hp = headPages();
+      for (i = 0; i < hp.length; i++) if (hp[i] && hp[i][0] <= F.page && hp[i][0] >= best) { best = hp[i][0]; at = i; }
+      end = F.pages - 1;
+      for (i = 0; i < hp.length; i++) if (hp[i] && hp[i][0] > F.page) end = Math.min(end, hp[i][1] ? hp[i][0] - 1 : hp[i][0]);
+    } else {
+      var line = scTop() >= maxScroll() - 2 ? window.innerHeight : Math.max(P.top + 8, window.innerHeight * 0.2);
+      for (i = 0; i < HEADS.length; i++) {
+        var el = HEADS[i];
+        if (!el || (el !== body() && !el.getClientRects().length)) continue;
+        var y = el === body() ? -1e9 : el.getBoundingClientRect().top;
+        if (y <= line && y >= best) { best = y; at = i; }
+      }
+    }
+    Folio.onHead(at, end);
+  }
+
   function report() {
+    reportHead();
     var f = frac(), end;
     if (F.paged) end = F.pages <= 1 ? 1 : (F.page + 1) / F.pages;
     else { var m = maxScroll(); end = m <= 0 ? 1 : Math.min(1, (scTop() + viewH()) / fullH()); if (scTop() >= m - 2) end = 1; }
@@ -627,6 +677,7 @@
     freeze();
     applyFolds(P.folds);
     if (P.hls && P.hls.length) addHls(P.hls);
+    initHeads();
     measure();
     // pictures still loading will change the layout: until the reader moves, the page belongs at the place asked for
     var early = document.readyState !== 'complete', placed = false;

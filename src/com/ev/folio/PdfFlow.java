@@ -739,6 +739,17 @@ final class PdfFlow {
         float enough = real > 0 ? 0.24f : 0.15f;
         boolean apart = all.size() >= 4 && far > all.size() * 0.75f;
         if (apart) { Collections.sort(all); enough = all.get(all.size() / 2) * 1.5f + 0.08f; }
+        float narrow = real == 0 ? 0.09f : 0.13f;
+        if (real > 1 && !apart) {
+            // a space left out between two of the pieces a line is written in: the gap there is as wide as the line's other spaces
+            List<Float> wide = new ArrayList<>(), close = new ArrayList<>();
+            for (int i = 1; i < g.size(); i++) (g.get(i).space ? wide : close).add(gaps[i]);
+            Collections.sort(wide); Collections.sort(close);
+            if (close.size() > wide.size() && Math.abs(close.get(close.size() / 2)) < 0.03f && close.get(close.size() * 9 / 10) < 0.05f) {
+                enough = Math.max(0.13f, Math.min(enough, wide.get(wide.size() / 2) * 0.8f));
+                narrow = 0.1f;
+            }
+        }
         StringBuilder sb = new StringBuilder();
         float[] xs = new float[g.size() * 4 + 8];
         byte[] st = new byte[g.size() * 4 + 8];
@@ -764,7 +775,7 @@ final class PdfFlow {
                 }
             }
             if (sb.length() + s.length() + 2 >= xs.length) { xs = Arrays.copyOf(xs, xs.length * 2 + s.length()); st = Arrays.copyOf(st, st.length * 2 + s.length()); }
-            boolean space = sb.length() > 0 && (apart ? gaps[i] > enough : c.space && gaps[i] > -0.2f || gaps[i] > enough || gaps[i] > (real == 0 ? 0.09f : 0.13f) && tight(sb, s));
+            boolean space = sb.length() > 0 && (apart ? gaps[i] > enough : c.space && gaps[i] > -0.2f || gaps[i] > enough || gaps[i] > narrow && tight(sb, s));
             byte f = 0;
             if (c.font.bold) f |= BOLD;
             if (c.font.italic) f |= ITALIC;
@@ -1188,7 +1199,7 @@ final class PdfFlow {
         if (was == null || b.kind == NOTE || b.kind == PIC || was.bold != l.bold || was.entry || l.entry) return false;
         if (!sameLook(was, l)) return false;
         if (b.kind == CODE) return l.mono && l.page - was.page <= 1;
-        if (l.page - was.page > 2 || centered(l, r)) return false;
+        if (l.page - was.page > 2 || centered(l, r) && !(Character.isLowerCase(l.text.charAt(0)) && next != null && Math.abs(next.x0 - l.x0) < 1.5f)) return false;
         boolean step = !r.rightSet && l.x0 > r.left + l.size * 0.7f && !(next != null && Math.abs(next.x0 - l.x0) < 1.5f);
         char end = was.text.charAt(was.text.length() - 1), begin = l.text.charAt(0);
         if (end == '-' || end == '\u00ad' || Character.isLowerCase(begin)) return !step || end == '-';

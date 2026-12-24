@@ -1683,7 +1683,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         if (openedAt != 0 && now - openedAt < 1500000000L) return;
         openedAt = now;
         if (b.fresh) { b.fresh = false; st.save(); }
-        Intent i = new Intent(this, b.fmt.equals("pdf") ? PdfActivity.class : ReaderActivity.class);
+        Intent i = new Intent(this, b.fmt.equals("pdf") && !FlowBook.on(st, b) ? PdfActivity.class : ReaderActivity.class);
         i.putExtra("id", b.id);
         if (from != null && from.getWidth() > 0) {
             startActivity(i, ActivityOptions.makeScaleUpAnimation(from, 0, 0, from.getWidth(), from.getHeight()).toBundle());

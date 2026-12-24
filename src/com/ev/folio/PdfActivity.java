@@ -87,10 +87,11 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         title.setGravity(Gravity.CENTER);
         title.setPadding(Ui.dp(18), 0, Ui.dp(18), 0);
         title.setBackground(Ui.readerBar());
-        title.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
+        title.setMaxWidth(Ui.titleBetween(this));
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-2, Ui.dp(44));
         tl.leftMargin = Ui.dp(12);
         topBar.addView(title, tl);
+        topBar.addView(Ui.roundTool(this, Ic.TEXT, "Read as text", new View.OnClickListener() { public void onClick(View v) { asText(); } }));
         root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         // bottom: one glass dock with the page, the slider and the tools
@@ -193,7 +194,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
 
     @Override public void onConfigurationChanged(android.content.res.Configuration cf) {
         super.onConfigurationChanged(cf);
-        if (barTitle != null) barTitle.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
+        if (barTitle != null) barTitle.setMaxWidth(Ui.titleBetween(this));
         if (root != null) root.requestApplyInsets();
     }
 
@@ -202,6 +203,28 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         if (pdf != null && pdf.sel != null) { pdf.clearSelection(); return; }
         if (way != null && way.back()) return;
         super.onBackPressed();
+    }
+
+    /** The same place in the same PDF, as text in the book reader. It opens that way from then on. */
+    void asText() {
+        if (count == 0) return;
+        save();
+        FlowBook.set(st, book, true);
+        st.put("flow_told", 9);
+        startActivity(new android.content.Intent(this, ReaderActivity.class).putExtra("id", book.id));
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        finish();
+    }
+
+    /** Twice, on pages too wide for their print to be read easily: there is another way to read this. */
+    void tellAsText() {
+        final int told = st.prefs.getInt("flow_told", 0);
+        if (told >= 2 || !st.prefs.contains("tap_told") && told == 0 && st.books.size() < 2) return;
+        h.postDelayed(new Runnable() { public void run() {
+            if (isFinishing() || isDestroyed() || barsShown || pdf.zoom > 1.02f || Sheet.current != null) return;
+            st.put("flow_told", told + 1);
+            Ui.toast(PdfActivity.this, "Small print? Tap the page, then Aa at the top, to read it as text");
+        } }, 1600);
     }
 
     void hideSystemBars() {
@@ -218,6 +241,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         st.save();
         count = n;
         findMoved();
+        tellAsText();
         seek.setMax(Math.max(0, n - 1));
         onPage(pdf.currentPage(), n);
     }

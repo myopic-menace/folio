@@ -325,8 +325,12 @@ public final class Store {
     private long saves, pendingAt, pendingPlaceAt, libraryAt, placeAt;
     private String pendingPlace, placeOf;
 
+    /** What is still to be carried into a book before it is saved: a PDF being read as text has its marks as places in the text. */
+    Runnable before;
+
     /** Saves the library: the snapshot is taken now, the file is written in the background (newest snapshot wins). */
     public void save() {
+        if (before != null && android.os.Looper.getMainLooper().isCurrentThread()) before.run();
         long at;
         synchronized (writeLock) { at = ++saves; }
         final String json = serialize();
@@ -493,7 +497,8 @@ public final class Store {
     /** What Folio keeps about a book outside the index: Undo copies of its file, folded headings, zoom. */
     void dropExtras(Book b) {
         BookEdit.forget(ctx, b);
-        prefs.edit().remove("folds_" + b.id).remove("zoom_" + b.id).remove("pace_" + b.id).remove("pview_" + b.id).apply();
+        prefs.edit().remove("folds_" + b.id).remove("zoom_" + b.id).remove("pace_" + b.id).remove("pview_" + b.id)
+                .remove("flow_on_" + b.id).remove("flow_at_" + b.id).remove("folds_" + b.id + "_t").remove("zoom_" + b.id + "_t").remove("pace_" + b.id + "_t").apply();
     }
 
     public synchronized void unhideAll() {

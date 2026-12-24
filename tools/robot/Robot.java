@@ -337,8 +337,10 @@ public class Robot extends Instrumentation {
                 continue;
             }
             if (SystemClock.uptimeMillis() > end) break;
-            if (off >= 0 && shown++ < 4) {
-                Thing t = l.get(off); if (shown % 2 == 1) t.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId()); else swipe(t.box.centerY() < H / 2 ? "down" : "up");
+            if (off >= 0 && shown++ < 8) {
+                Thing t = l.get(off); boolean down = t.box.centerY() > H / 2;
+                // The way a person gets there. A thing off to the side, or one a swipe can't reach, is asked to show itself.
+                if (shown > 5 || t.box.right <= 0 || t.box.left >= W) t.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId()); else swipe(down ? "up" : "down");
                 pause(600); continue;
             }
             if (!must && scrolls == 0) break;

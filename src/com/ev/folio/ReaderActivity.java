@@ -92,7 +92,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     boolean barsShown;
     int cutTop, cutLeft, cutRight, sysTop, sysBottom;
     final Handler h = new Handler(Looper.getMainLooper());
-    final Runnable saveLater = new Runnable() { public void run() { if (keepPos()) st.savePlace(book); } };
+    /** Not once the book is being left: that saved the place already, and it may be open again by now. */
+    final Runnable saveLater = new Runnable() { public void run() { if (!isFinishing() && !isDestroyed() && keepPos()) st.savePlace(book); } };
     // search
     String lastQuery = "";
     final List<TextIndex.Hit> hits = new ArrayList<>();
@@ -317,7 +318,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 + "<script src=\"" + BASE + "__folio.js\"></script></head><body class=\"" + cls + "\">" + s.html + "</body></html>";
     }
 
-    static final Pattern SELF_CLOSE = Pattern.compile("<(a|div|span|p|title|script|iframe|td|th|i|b|u|s|em|strong|h[1-6]|section|article|li|ul|ol|style|textarea|video|audio|object|canvas|table|tr|tbody|thead|sup|sub|small|label|aside|nav|header|footer|figure|figcaption|blockquote|pre|code|dt|dd|dl|cite|q|abbr)(\\s[^<>]*?)?\\s*/>", Pattern.CASE_INSENSITIVE);
+    static final Pattern SELF_CLOSE = Pattern.compile("<(a|div|span|p|title|script|iframe|td|th|i|b|u|s|em|strong|h[1-6]|section|article|li|ul|ol|style|textarea|video|audio|object|canvas|table|tr|tbody|thead|sup|sub|small|label|aside|nav|header|footer|figure|figcaption|blockquote|pre|code|dt|dd|dl|cite|q|abbr|font|center|big|tt|strike|del|ins|mark|kbd|samp|var|dfn|acronym|address|main|caption|time|bdo|bdi|ruby|rb|rt|rtc|rp|form|fieldset|legend|button|select|details|summary|noscript|tfoot|colgroup|map)(\\s[^<>]*?)?\\s*/>", Pattern.CASE_INSENSITIVE);
     /** XHTML may write a line break as a pair, which a browser would take for two. */
     static final Pattern BR_PAIR = Pattern.compile("<br(\\s[^<>]*)?>\\s*</br\\s*>", Pattern.CASE_INSENSITIVE);
     static final Pattern HEAD_END = Pattern.compile("</head\\s*>", Pattern.CASE_INSENSITIVE);
@@ -492,6 +493,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                     if (p.startsWith("/")) p = p.substring(1);
                     int idx = -1;
                     for (int i = 0; i < sections.size(); i++) if (sections.get(i).path.equals(p)) idx = i;
+                    for (int i = 0; idx < 0 && i < sections.size(); i++) if (sections.get(i).path.equalsIgnoreCase(p)) idx = i;
                     if (idx >= 0) { if (r.hasGesture()) leave(); openSection(idx, 0, u.getFragment()); }
                     return true;
                 }
@@ -998,6 +1000,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     @Override protected void onDestroy() {
         if (opener == openers) OPEN_ID = null;
         super.onDestroy();
+        h.removeCallbacks(saveLater);
         if (web != null) { web.removeJavascriptInterface("Folio"); web.destroy(); }
         if (epub != null) epub.close();
         if (epubFile != null) epubFile.close();
@@ -1194,6 +1197,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             final List<Epub.Toc> items = toc;
             int cur = -1;
             for (int i = 0; i < items.size(); i++) if (items.get(i).spine == section) { cur = i; if (!isDoc || md || sheet) break; }
+            final boolean exact = cur >= 0;
+            // a part of the book with no entry of its own belongs to the last entry before it
+            if (!exact && !isDoc && !sheet)
+                for (int i = 0; i < items.size(); i++) { int s = items.get(i).spine; if (s >= 0 && s < section && (cur < 0 || s >= items.get(cur).spine)) cur = i; }
             if (md || deck) cur = -1;
             final int current = cur;
             if (items.isEmpty()) {
@@ -1208,7 +1215,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         TocRow row = cv instanceof TocRow ? (TocRow) cv : new TocRow();
                         int state = current < 0 ? 0 : p < current ? 1 : p == current ? 2 : 0;
                         String right = "";
-                        if (p == current && paged() && pages > 0 && !isDoc) {
+                        if (p == current && exact && paged() && pages > 0 && !isDoc) {
                             int left = Math.max(0, pages - page - 1);
                             right = left == 0 ? "Last page" : left + (left == 1 ? " page left" : " pages left");
                         } else if (!md && !deck && t.spine >= 0 && t.spine < sections.size()) right = Math.round(100f * cum[t.spine] / total) + "%";
@@ -1775,6 +1782,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         final int seq = ++searchSeq;
         if (query.length() < 2 && !(query.length() == 1 && Character.isIdeographic(query.charAt(0)))) {     // one Chinese character is a word
             hits.clear(); hitIdx = -1; lastQuery = query;
+            closeHitPill();
             status.setText(query.isEmpty() ? SEARCH_HINT : "Type at least 2 letters");
             ad.notifyDataSetChanged();
             return;
@@ -1792,6 +1800,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             h.post(new Runnable() { public void run() {
                 if (seq != searchSeq) return;
                 hits.clear(); hits.addAll(found); hitIdx = -1; lastQuery = query;
+                closeHitPill();     // it counted the old results
                 status.setText(statusText());
                 ad.notifyDataSetChanged();
             } });
@@ -1885,7 +1894,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 while (Math.max(o.outWidth, o.outHeight) / sample > 4096) sample *= 2;
                 o = new BitmapFactory.Options();
                 o.inSampleSize = sample;
-                bm = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                bm = BookEdit.upright(BitmapFactory.decodeByteArray(data, 0, data.length, o), ImageInfo.orientation(data));
             } catch (Throwable ignored) {}      // also too large for memory
             final Bitmap fb = bm;
             if (fb == null) {

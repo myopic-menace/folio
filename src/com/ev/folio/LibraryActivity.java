@@ -746,6 +746,15 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     // ---------------- series shelves ----------------
     /** A series' subtitle: your own text if you set one, else the shared author, else "Various authors". */
     String shelfSub(List<Store.Book> g) {
+        if (st.hideFinished()) {
+            // the finished ones aren't on the shelf, but they are part of the series
+            String name = g.get(0).series.toLowerCase(Locale.ROOT), key = activeKey();
+            List<Store.Book> all = new ArrayList<>();
+            synchronized (st) {
+                for (Store.Book b : st.books) if (b.series != null && !pendingRemove.contains(b) && b.shown() && matches(b, key) && b.series.toLowerCase(Locale.ROOT).equals(name)) all.add(b);
+            }
+            if (!all.isEmpty()) g = all;
+        }
         int done = 0;
         for (Store.Book b : g) if (b.finished) done++;
         String who = st.seriesSub(g.get(0).series);
@@ -1419,6 +1428,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         selTop.setGravity(Gravity.CENTER_VERTICAL);
         selTop.setBackground(Ui.floating(Ui.R_CARD));
         selTop.setElevation(Ui.dp(14));
+        Ui.solid(selTop);
         selTop.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), Ui.dp(4));
         View x = Ui.barButton(this, Ic.CLOSE, Ui.TEXT);
         x.setContentDescription("Stop selecting");
@@ -1453,6 +1463,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         selBottom.setGravity(Gravity.CENTER_VERTICAL);
         selBottom.setBackground(Ui.floating(Ui.R_CARD));
         selBottom.setElevation(Ui.dp(14));
+        Ui.solid(selBottom);
         selBottom.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
         root.addView(selBottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         placeSelectionBar();
@@ -1583,6 +1594,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         bar.setBackground(sg);
         Ui.focusEdge(et, sg);
         bar.setElevation(Ui.dp(16));
+        Ui.solid(bar);
         ImageView mag = new ImageView(this);
         mag.setImageDrawable(new Ic(Ic.SEARCH, Ui.TEXT2));
         bar.addView(mag, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
@@ -2399,18 +2411,18 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 LinearLayout row = (LinearLayout) authors.getChildAt(i);
                 String n = ((EditText) row.getChildAt(0)).getText().toString().trim();
                 String s = ((EditText) row.getChildAt(1)).getText().toString().trim();
-                if (!n.isEmpty()) now.authors.add(new String[]{n, s.isEmpty() ? OpfMeta.sortName(n) : s});
+                if (!n.isEmpty()) now.authors.add(new String[]{n, OpfMeta.keepSort(inFile.authors, n, s)});
             }
             now.series = se.getText().toString().trim();
             now.seriesIndex = now.series.isEmpty() ? 0 : OpfMeta.num(nu.getText().toString().replace(',', '.'));
             String y = yr.getText().toString().trim();
-            now.year = y.matches("\\d{4}") ? y : y.isEmpty() ? "" : old.year;
+            now.year = y.matches("\\d{1,4}") ? ("0000" + y).substring(y.length()) : y.isEmpty() ? "" : old.year;      // "975" is written 0975
             now.language = la.getText().toString().trim();
             now.publisher = pu.getText().toString().trim();
             now.isbn = is.getText().toString().replaceAll("[\\s-]", "").toUpperCase(Locale.ROOT);
             now.description = de.getText().toString().trim();
             now.subjects.clear();
-            for (String s : su.getText().toString().split("[,;\\n]")) if (!s.trim().isEmpty() && !now.subjects.contains(s.trim())) now.subjects.add(s.trim());
+            now.subjects.addAll(OpfMeta.splitSubjects(su.getText().toString(), old.subjects));
             if ("auto".equals(genre[0])) {
                 b.genreUser = false;
             } else {
@@ -2544,14 +2556,20 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         showUndoBar(msg, new Runnable() { public void run() { undoFileChange(b); } });
     }
 
+    /** After an earlier file came back: a book Optimize had changed isn't optimized again by itself. One it never saw still can be. */
+    static void putBack(Store.Book b, String report) {
+        if (b.opt <= 0 && b.optReport == null) return;
+        b.optReport = report;
+        b.opt = EpubOptimizer.VERSION;
+    }
+
     void undoFileChange(final Store.Book b) {
         showBusy("Putting the earlier file back…");
         new Thread(new Runnable() { public void run() {
             final String err = BookEdit.undo(LibraryActivity.this, b);
             if (err == null) {
                 b.edited = false; b.customCover = false;
-                b.optReport = "Undone: the earlier file is back";
-                b.opt = EpubOptimizer.VERSION;       // don't optimize it again by itself
+                putBack(b, "Undone: the earlier file is back");
                 try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
             }
             st.save();
@@ -2569,8 +2587,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             final String err = BookEdit.restoreOriginal(LibraryActivity.this, b);
             if (err == null) {
                 b.edited = false; b.customCover = false;
-                b.optReport = "Restored to the original file";
-                b.opt = EpubOptimizer.VERSION;
+                putBack(b, "Restored to the original file");
                 try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
             }
             st.save();
@@ -2778,7 +2795,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             String rep = b.optReport;
             if (b.attention != null) kind[i] = 2;
             else if (rep != null && rep.startsWith("Kept the original")) kind[i] = 3;
-            else if (changed != null ? changed.contains(b.id) : rep != null && !rep.startsWith("Already") && !rep.startsWith("Undone")) kind[i] = 1;
+            else if (changed != null ? changed.contains(b.id) : rep != null && !rep.startsWith("Already") && !rep.startsWith("Undone") && !rep.startsWith("Restored")) kind[i] = 1;
             else kind[i] = 0;
             if (kind[i] == 1) nChanged++; else if (kind[i] == 2) nAttn++; else if (kind[i] == 3) nKept++; else nFine++;
         }
@@ -2924,8 +2941,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 if (BookEdit.undo(LibraryActivity.this, b) != null) continue;
                 ok++;
                 b.edited = false; b.customCover = false;
-                b.optReport = "Undone: the earlier file is back";
-                b.opt = EpubOptimizer.VERSION;
+                putBack(b, "Undone: the earlier file is back");
                 try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
             }
             st.save();
@@ -3311,6 +3327,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     }
 
     void linkFolder(Uri tree) {
+        Set<String> had = new HashSet<>();
+        for (android.content.UriPermission p : getContentResolver().getPersistedUriPermissions()) if (p.isReadPermission()) had.add(p.getUri().toString());
         try {
             getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         } catch (SecurityException e) {
@@ -3325,7 +3343,14 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         List<Store.Folder> fs = st.folders();
         for (Store.Folder f : fs) {
             if (Sync.contains(Sync.treeId(f.uri), newId)) {
-                Ui.toast(this, "Already included in “" + f.name + "”");
+                boolean lost = !had.contains(f.uri);
+                if (lost && f.uri.equals(tree.toString())) {        // Android had taken the access back: this is the way to give it again
+                    showBusy("Reading “" + f.name + "”…");
+                    Sync.start(this, true);
+                    refresh(true);
+                    return;
+                }
+                Ui.toast(this, lost ? "Folio lost access to “" + f.name + "”, which this folder is in. Link that one again." : "Already included in “" + f.name + "”");
                 if (!f.uri.equals(tree.toString())) releaseQuietly(tree);
                 return;
             }
@@ -3453,6 +3478,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         bar.setBackground(new Glass(Glass.TOAST, 999));   // a toast with an action: a full pill
         bar.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(6), Ui.dp(6));
         bar.setElevation(Ui.dp(12));
+        Ui.solid(bar);
         TextView t = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
@@ -3493,6 +3519,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         bar.setBackground(new Glass(Glass.TOAST, 999));   // a toast with an action: a full pill
         bar.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(6), Ui.dp(6));
         bar.setElevation(Ui.dp(12));
+        Ui.solid(bar);
         TextView t = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
@@ -3679,6 +3706,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             busy.setBackground(Ui.floating(999));
             busy.setPadding(Ui.dp(20), Ui.dp(12), Ui.dp(20), Ui.dp(12));
             busy.setElevation(Ui.dp(12));
+            Ui.solid(busy);
             busy.setSingleLine(true);
             busy.setEllipsize(TextUtils.TruncateAt.END);
             root.addView(busy, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));

@@ -922,7 +922,7 @@ final class Docx {
         X gd = box.find("graphicData");
         if (gd == null) return;
         List<X> pics = new ArrayList<>();
-        gd.findAll("pic", pics);
+        outside(gd, "pic", pics);
         List<X> txs = new ArrayList<>();
         gd.findAll("txbxContent", txs);
         X chart = gd.find("chart");
@@ -969,11 +969,19 @@ final class Docx {
             X t = pt.c("t");
             if (t == null) continue;
             for (X p : t.cs("p")) {
-                String txt = p.text().trim();
+                String txt = p.words();
                 if (!txt.isEmpty()) o.append("<li>").append(Ooxml.esc(txt)).append("</li>\n");
             }
         }
         return o.length() == 0 ? null : "<div class=\"txbx sa\"><ul>\n" + o + "</ul></div>\n";
+    }
+
+    /** Every element of that name but those inside a text box, whose contents are shown on their own. */
+    static void outside(X e, String name, List<X> out) {
+        for (X x : e.els()) {
+            if (x.n.equals("txbxContent")) continue;
+            if (x.n.equals(name)) out.add(x); else outside(x, name, out);
+        }
     }
 
     static final Pattern VML_W = Pattern.compile("width:\\s*([0-9.]+)\\s*(pt|px|in|cm|mm)?");
@@ -989,7 +997,7 @@ final class Docx {
             if (tb.length() > 0) s.floats.add("<div class=\"txbx\">" + tb + "</div>\n");
         }
         List<X> ims = new ArrayList<>();
-        e.findAll("imagedata", ims);
+        outside(e, "imagedata", ims);
         for (X im : ims) {
             long cx = 0;
             X shape = e.find("shape");

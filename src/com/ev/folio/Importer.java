@@ -75,7 +75,8 @@ public final class Importer {
                 if (!mended) {
                     BookEdit.forget(c, b);
                     dst.delete();
-                    r.error = "“" + name + "” looks damaged, so it wasn't added";
+                    r.error = "pdf".equals(fmt) && e instanceof SecurityException ? "“" + name + "” needs a password, which Folio can't ask for"
+                            : "“" + name + "” looks damaged, so it wasn't added";
                     return r;
                 }
             }
@@ -180,11 +181,13 @@ public final class Importer {
         BitmapFactory.decodeByteArray(data, 0, data.length, o);
         if (o.outWidth <= 0) return false;
         int sample = 1;
-        while (o.outWidth / (sample * 2) >= 400) sample *= 2;
+        int turn = ImageInfo.orientation(data);
+        while ((turn >= 5 ? o.outHeight : o.outWidth) / (sample * 2) >= 400) sample *= 2;
         o = new BitmapFactory.Options();
         o.inSampleSize = sample;
         Bitmap bm = BitmapFactory.decodeByteArray(data, 0, data.length, o);
         if (bm == null) return false;
+        bm = BookEdit.upright(bm, turn);
         if (bm.hasAlpha()) {
             // a JPEG has no see-through parts: they would turn black, under a title that is often black too
             Bitmap w = Bitmap.createBitmap(bm.getWidth(), bm.getHeight(), Bitmap.Config.ARGB_8888);

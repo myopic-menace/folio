@@ -411,13 +411,48 @@ final class Xh {
     static final Pattern REF = Pattern.compile("(\\b(?:href|src|xlink:href|poster|data)\\s*=\\s*)(\"([^\"]*)\"|'([^']*)')", Pattern.CASE_INSENSITIVE);
     static final Pattern CSSURL = Pattern.compile("(url\\(\\s*)(\"([^\"]*)\"|'([^']*)'|([^)\"'\\s]+))(\\s*\\))", Pattern.CASE_INSENSITIVE);
 
+    /** Pictures for different screens: srcset="small.jpg 1x, big.jpg 2x". */
+    static final Pattern SRCSET = Pattern.compile("(\\bsrcset\\s*=\\s*)(\"([^\"]*)\"|'([^']*)')", Pattern.CASE_INSENSITIVE);
+
+    interface Each { /** The address to write in place of this one. */ String map(String ref); }
+
+    /** A srcset with every address put through e; the sizes, spaces and commas stay as they are. */
+    static String srcset(String v, Each e) {
+        StringBuilder sb = new StringBuilder();
+        int i = 0, n = v.length();
+        while (i < n) {
+            int a = i;
+            while (i < n && (v.charAt(i) == ',' || Character.isWhitespace(v.charAt(i)))) i++;
+            sb.append(v, a, i);
+            a = i;
+            while (i < n && !Character.isWhitespace(v.charAt(i))) i++;
+            int end = i;
+            while (end > a && v.charAt(end - 1) == ',') end--;
+            if (end > a) sb.append(e.map(v.substring(a, end)));
+            sb.append(v, end, i);
+            if (end < i) continue;                       // a comma right after the address: no size follows
+            a = i;
+            while (i < n && v.charAt(i) != ',') i++;
+            sb.append(v, a, i);
+        }
+        return sb.toString();
+    }
+
     static final Pattern IMPORT = Pattern.compile("@import\\s+[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
 
     /** Every local file a page or stylesheet refers to. */
-    static Set<String> refs(String text, String baseDir) {
-        Set<String> out = new LinkedHashSet<>();
+    static Set<String> refs(String text, final String baseDir) {
+        final Set<String> out = new LinkedHashSet<>();
         Matcher m = REF.matcher(text);
         while (m.find()) { String t = target(baseDir, unescape(m.group(3) != null ? m.group(3) : m.group(4))); if (t != null) out.add(t); }
+        if (text.contains("srcset")) {
+            m = SRCSET.matcher(text);
+            while (m.find()) srcset(unescape(m.group(3) != null ? m.group(3) : m.group(4)), new Each() { public String map(String ref) {
+                String t = target(baseDir, ref);
+                if (t != null) out.add(t);
+                return ref;
+            } });
+        }
         m = CSSURL.matcher(text);
         while (m.find()) {
             String v = m.group(3) != null ? m.group(3) : m.group(4) != null ? m.group(4) : m.group(5);
@@ -430,7 +465,7 @@ final class Xh {
     }
 
     /** Rewrites references whose target the remap moves; everything else is left byte-for-byte. */
-    static String remap(String text, String baseDir, Remap r) {
+    static String remap(String text, final String baseDir, final Remap r) {
         StringBuffer sb = new StringBuffer();
         Matcher m = REF.matcher(text);
         boolean any = false;
@@ -447,6 +482,21 @@ final class Xh {
         }
         m.appendTail(sb);
         String s = sb.toString();
+        if (s.contains("srcset")) {
+            sb = new StringBuffer();
+            m = SRCSET.matcher(s);
+            while (m.find()) {
+                String val = unescape(m.group(3) != null ? m.group(3) : m.group(4));
+                String nv = srcset(val, new Each() { public String map(String ref) {
+                    String t = target(baseDir, ref), n = t == null ? null : r.map(t);
+                    return n == null ? ref : relative(baseDir, n);
+                } });
+                m.appendReplacement(sb, Matcher.quoteReplacement(nv.equals(val) ? m.group() : m.group(1) + "\"" + escA(nv) + "\""));
+                any |= !nv.equals(val);
+            }
+            m.appendTail(sb);
+            s = sb.toString();
+        }
         sb = new StringBuffer();
         m = CSSURL.matcher(s);
         while (m.find()) {
@@ -506,6 +556,9 @@ final class Xh {
             if (up && Character.isLetter(c)) { sb.append(Character.toUpperCase(c)); up = false; }
             else sb.append(c);
             if (c == '-' || c == '\u2014' || c == '\u2013' || c == '/') up = true;
+            // O'Brien, D'Artagnan, L'Amour (but Don't, I'll and O'er)
+            if ((c == '\'' || c == '\u2019') && i > 0 && "odl".indexOf(lower.charAt(i - 1)) >= 0 && (i == 1 || !Character.isLetter(lower.charAt(i - 2)))
+                    && i + 3 < lower.length() && Character.isLetter(lower.charAt(i + 1)) && Character.isLetter(lower.charAt(i + 2)) && Character.isLetter(lower.charAt(i + 3))) up = true;
         }
         return sb.toString();
     }

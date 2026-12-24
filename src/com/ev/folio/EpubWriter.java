@@ -225,8 +225,10 @@ final class EpubWriter {
             if (c == '%' && i + 2 < s.length()) {
                 try { o.write(Integer.parseInt(s.substring(i + 1, i + 3), 16)); i += 2; continue; } catch (Exception ignored) {}
             }
-            byte[] b = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+            int len = Character.charCount(s.codePointAt(i));       // an emoji is two chars that only make sense together
+            byte[] b = s.substring(i, i + len).getBytes(StandardCharsets.UTF_8);
             o.write(b, 0, b.length);
+            i += len - 1;
         }
         return new String(o.toByteArray(), StandardCharsets.UTF_8);
     }

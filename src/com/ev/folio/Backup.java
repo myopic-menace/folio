@@ -43,7 +43,7 @@ public final class Backup {
         }
         o.put("prefs", prefs);
         JSONArray books = new JSONArray();
-        for (Store.Book b : st.snapshot()) books.put(entry(st, b));
+        for (Store.Book b : st.snapshot()) books.put(steady(st, b));
         // what is waiting for its files (an unlinked folder, books not back yet after a restore) belongs in the backup too
         JSONArray waiting = waiting(st);
         for (int i = 0; i < waiting.length(); i++) books.put(waiting.getJSONObject(i));
@@ -62,6 +62,7 @@ public final class Backup {
         Store st = Store.get(c);
         JSONObject prefs = o.optJSONObject("prefs");
         if (prefs != null) {
+            List<Store.Collection> mine = st.collections();
             SharedPreferences.Editor ed = st.prefs.edit();
             Iterator<String> it = prefs.keys();
             while (it.hasNext()) {
@@ -77,6 +78,13 @@ public final class Backup {
                 }
             }
             ed.apply();
+            // collections made since the backup stay: books that aren't in it are still in them
+            List<Store.Collection> all = st.collections();
+            Set<String> ids = new HashSet<>();
+            for (Store.Collection k : all) ids.add(k.id);
+            boolean more = false;
+            for (Store.Collection k : mine) if (ids.add(k.id)) { all.add(k); more = true; }
+            if (more) st.saveCollections(all);
         }
         JSONArray books = o.optJSONArray("books");
         JSONArray pending = new JSONArray();
@@ -147,6 +155,14 @@ public final class Backup {
             }
             st.prefs.edit().putString("pending_restore", all.toString()).apply();
         } catch (JSONException ignored) {}
+    }
+
+    /** The same, tried again when a bookmark or highlight is added at this very moment. */
+    private static JSONObject steady(Store st, Store.Book b) throws JSONException {
+        for (int attempt = 0; ; attempt++) {
+            try { return entry(st, b); }
+            catch (ConcurrentModificationException e) { if (attempt == 23) throw e; android.os.SystemClock.sleep(2); }
+        }
     }
 
     /** One book's reading state and details, without what only means something on this phone. */

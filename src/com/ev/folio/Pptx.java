@@ -221,7 +221,7 @@ final class Pptx {
             X tb = sp.c("txBody");
             if (tb == null) continue;
             StringBuilder sb = new StringBuilder();
-            for (X p : tb.cs("p")) { String x = p.text().trim(); if (!x.isEmpty()) { if (sb.length() > 0) sb.append(' '); sb.append(x); } }
+            for (X p : tb.cs("p")) { String x = p.words(); if (!x.isEmpty()) { if (sb.length() > 0) sb.append(' '); sb.append(x); } }
             String r = sb.toString().replaceAll("\\s+", " ").trim();
             if (!r.isEmpty()) return r.length() > 100 ? r.substring(0, 100) + "…" : r;
         }
@@ -1161,7 +1161,7 @@ final class Pptx {
                 if (bu.n.equals("buChar")) {
                     X bf = pchild(chain, "buFont");
                     ch = bulletChar(bu.attr("char", "•"), bf == null ? "" : bf.attr("typeface", ""));
-                    autoNum[lvl] = 0;
+                    autoNum[lvl] = 0; autoType[lvl] = null;
                 } else if (bu.n.equals("buAutoNum")) {
                     String type = bu.attr("type", "arabicPeriod");
                     if (!type.equals(autoType[lvl])) { autoNum[lvl] = bu.num("startAt", 1) - 1; autoType[lvl] = type; }

@@ -402,7 +402,8 @@ public class Sheet {
     void finish() {
         host.removeView(scrim);
         if (current == this) current = under != null && !under.closing ? under : null;
-        if (opener != null && opener.isAttachedToWindow()) opener.requestFocus();   // focus goes back to what opened it
+        // focus goes back to what opened it, unless another sheet has opened meanwhile
+        if (opener != null && opener.isAttachedToWindow() && (current == null || current == under)) opener.requestFocus();
         if (onDismiss != null) onDismiss.run();
     }
 

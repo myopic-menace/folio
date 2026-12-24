@@ -68,6 +68,24 @@ public class NT {
     long t = System.nanoTime();
     Md.inline("[x](" + new String(new char[20000]).replace("\0", "a") + "(");
     ok(System.nanoTime() - t < 2_000_000_000L, "an address that never ends is no trap");
+    // ---- 3.4.1
+    md("`\\d+\\.\\*` and \\*not\\* and \\`no code\\`", "<code>\\d+\\.\\*</code> and *not* and `no code`");
+    md("[**Bold** and `code`](a.md) [[Page|an *alias*]]", "<a href=\"a.md\"><strong>Bold</strong> and <code>code</code></a> <span class=\"wikilink\">an <em>alias</em></span>");
+    md("![[pic.png|300]] [[Page|300 days]]", "<span class=\"wikilink\">\u21b3 pic.png</span> <span class=\"wikilink\">300 days</span>");
+    md("snake__case__name and __bold__", "snake__case__name and <strong>bold</strong>");
+    md("***both*** **a** *b*", "<strong><em>both</em></strong> <strong>a</strong> <em>b</em>".replace("<strong><em>both</em></strong>", Md.inline("***both***")));
+    ok(Md.inline("***both***").matches("<(strong|em)><(strong|em)>both</\\2></\\1>"), "bold and italic close in the right order: " + Md.inline("***both***"));
+    String u = "<a href=\"https://a.org/x?b=1&amp;c=2\">https://a.org/x?b=1&amp;c=2</a>";
+    md("<https://a.org/x?b=1&c=2>", u);
+    md("(https://a.org/x?b=1&c=2), \"https://a.org/x?b=1&c=2\".", "(" + u + "), &quot;" + u + "&quot;.");
+    md("**https://a.org** https://a.org/Mercury_(planet)). https://", "<strong><a href=\"https://a.org\">https://a.org</a></strong> <a href=\"https://a.org/Mercury_(planet)\">https://a.org/Mercury_(planet)</a>). https://");
+    java.util.List<String> o = new java.util.ArrayList<>();
+    Md m = Md.parse("# C#\n\n## The `snake_case` [guide](https://a.org/x_y) ##\n\nWords first:\n| a | b |\n|---|---|\n| 1 | 2 |\n\na | b\n---\n\nx\n\n| c |\n---\n| 3 |\n", o);
+    String doc = o.get(0);
+    ok(m.headings.get(0).text.equals("C#") && m.headings.get(0).id.equals("c") && "C#".equals(m.title), "# C# keeps its sign, and its id: " + m.headings.get(0).text);
+    ok(m.headings.get(1).text.equals("The snake_case guide") && m.headings.get(1).id.equals("the-snakecase-guide-https-a-org-xy"), "a heading's title in the contents has words only: " + m.headings.get(1).text + " " + m.headings.get(1).id);
+    ok(doc.contains("<p>Words first:</p>") && doc.contains("<td>1</td><td>2</td>"), "a table right after a line of text");
+    ok(m.headings.size() == 3 && m.headings.get(2).text.equals("a | b") && doc.contains("<th>c</th>"), "a line with a bar over --- is a heading, one column in bars is a table");
     System.out.println(bad == 0 ? "all passed" : bad + " failed");
     if (bad > 0) System.exit(1);
   }

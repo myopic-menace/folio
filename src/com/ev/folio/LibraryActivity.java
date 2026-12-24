@@ -157,6 +157,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         });
         // the file another app sent is added once: not again when Android rebuilds the screen or Folio is reopened from recents
         if (b == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) handleIntent(getIntent());
+        if (notice == null) { notice = st.trouble; st.trouble = null; }
         if (notice != null) {
             final String n = notice;
             notice = null;
@@ -701,8 +702,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             dot.setColor(Ui.OK);
             dot.setBounds(0, 0, Ui.dp(8), Ui.dp(8));
             done.setCompoundDrawables(dot, null, null, null);
-            done.setSingleLine(true);
-            mark.addView(done, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL));
+            mark.addView(Ui.oneLine(done, 0.6f), new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
             addView(mark, new LayoutParams(-1, Ui.dp(20)));
             title = Ui.text(getContext(), "", 14, Ui.TEXT, Ui.SEMI);
             title.setSingleLine(true);
@@ -735,13 +735,23 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             title.setText(b.title);
             sub.setText(cellSub(b, SORT_KEYS[sortIdx()].equals("series")));
             boolean reading = !b.finished && b.progress > 0.001f;
-            setContentDescription(b.title + ", " + sub.getText() + (b.finished ? ", finished" : reading ? ", " + Math.round(b.progress * 100) + "% read" : ""));
+            setContentDescription(b.title + ", " + sub.getText() + (b.finished ? ", finished" : reading ? ", " + Ui.pct(b.progress) + "% read" : ""));
             setStateDescription(selecting ? (selected.contains(b.id) ? "Selected" : "Not selected") : null);
             bar.setVisibility(reading ? View.VISIBLE : View.GONE);
             bar.setValue(b.progress);
             done.setVisibility(b.finished ? View.VISIBLE : View.GONE);
-            ((LayoutParams) mark.getLayoutParams()).height = titles || reading || b.finished ? Ui.dp(titles ? 20 : 14) : 0;
+            ((LayoutParams) mark.getLayoutParams()).height = titles || reading || b.finished ? Math.max(Ui.dp(titles ? 20 : 14), markLine()) : 0;
         }
+    }
+
+    private int markLine;
+    /** The height "Finished" needs under a cover with the phone's text size. */
+    int markLine() {
+        if (markLine == 0) {
+            Paint.FontMetrics f = Ui.text(this, "", 12.5f, Ui.OK, Ui.SEMI).getPaint().getFontMetrics();
+            markLine = (int) Math.ceil(f.descent - f.ascent) + Ui.dp(1);
+        }
+        return markLine;
     }
 
     /** Under a cover: the author (or "Book 2" in a series list); how far you are shows as the bar above it. */
@@ -903,6 +913,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         subRow.addView(s, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView es = Ui.text(this, "Edit subtitle", 13, Ui.ACCENT, Ui.MED);
         es.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
+        es.setMinHeight(Ui.dp(40));
+        es.setGravity(Gravity.CENTER_VERTICAL);
         es.setBackground(Ui.ripple(null, 14));
         es.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { Sheet.dismissCurrent(); seriesSubSheet(name, books); } });
         subRow.addView(es);
@@ -1145,7 +1157,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         au.setPadding(0, Ui.dp(4), 0, 0);
         col.addView(au);
         card.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-        int pct = Math.round((b.finished ? 1f : b.progress) * 100);
+        int pct = Ui.pct(b.finished ? 1f : b.progress);
         Ui.Ring ring = new Ui.Ring(this).thin().set(pct / 100f, String.valueOf(pct), "");
         ring.setContentDescription(pct + "% read");
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(Ui.dp(62), Ui.dp(62));
@@ -1470,7 +1482,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         selTop.setTranslationY(-Ui.dp(80));
         selTop.animate().translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
 
-        selBottom = new Ui.Even(this, 11.5f, 0.65f);
+        selBottom = new Ui.Even(this, 11.5f, 0.45f);
         selBottom.setGravity(Gravity.CENTER_VERTICAL);
         selBottom.setBackground(Ui.floating(Ui.R_CARD));
         selBottom.setElevation(Ui.dp(14));
@@ -2192,7 +2204,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         m.setEllipsize(TextUtils.TruncateAt.END);
         m.setPadding(0, Ui.dp(6), 0, 0);
         col.addView(m);
-        String place = b.finished ? "Finished" : b.where != null && !b.where.isEmpty() ? b.where : series != null ? series : b.progress > 0.001f ? "" : "Not started";
+        String place = b.finished ? "Finished" : b.where != null && !b.where.isEmpty() ? b.where : series != null ? series : b.progress > 0.001f || b.opened > 0 ? "" : "Not started";
         if (!place.isEmpty()) {
             TextView w = Ui.text(this, place, 14, b.finished ? Ui.OK : Ui.TEXT2, Ui.REG);
             w.setSingleLine(true);
@@ -2203,7 +2215,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         head.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
         if (!"pdf".equals(b.fmt) || b.progress > 0) {
             Ui.Ring ring = new Ui.Ring(this).percent(b.finished ? 1f : b.progress);
-            ring.setContentDescription(Math.round((b.finished ? 1f : b.progress) * 100) + "% read");
+            ring.setContentDescription(Ui.pct(b.finished ? 1f : b.progress) + "% read");
             head.addView(ring, new LinearLayout.LayoutParams(Ui.dp(72), Ui.dp(72)));
         }
         box.addView(head);
@@ -2261,10 +2273,21 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         n.setOnFocusChangeListener(new View.OnFocusChangeListener() { public void onFocusChange(View v, boolean has) {
             if (!has && s.getText().toString().trim().isEmpty() && !n.getText().toString().trim().isEmpty()) s.setText(OpfMeta.sortName(n.getText().toString()));
         } });
-        row.addView(n, new LinearLayout.LayoutParams(0, -2, 1.15f));
-        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, -2, 1f);
-        sl.leftMargin = Ui.dp(8);
-        row.addView(s, sl);
+        row.setTag(new EditText[]{n, s});
+        if (getResources().getConfiguration().fontScale > 1.4f) {       // side by side, large text would show half a name
+            LinearLayout both = new LinearLayout(this);
+            both.setOrientation(LinearLayout.VERTICAL);
+            both.addView(n, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+            sl.topMargin = Ui.dp(6);
+            both.addView(s, sl);
+            row.addView(both, new LinearLayout.LayoutParams(0, -2, 1f));
+        } else {
+            row.addView(n, new LinearLayout.LayoutParams(0, -2, 1.15f));
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, -2, 1f);
+            sl.leftMargin = Ui.dp(8);
+            row.addView(s, sl);
+        }
         ImageView x = new ImageView(this);
         x.setImageDrawable(new Ic(Ic.CLOSE, Ui.TEXT3));
         x.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
@@ -2349,7 +2372,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         LinearLayout sr = new LinearLayout(this);
         sr.addView(labelled("Series", se), new LinearLayout.LayoutParams(0, -2, 1f));
         sr.addView(new View(this), new LinearLayout.LayoutParams(Ui.dp(10), 1));
-        sr.addView(labelled("Number", nu), new LinearLayout.LayoutParams(Ui.dp(84), -2));
+        LinearLayout nl = (LinearLayout) labelled("Number", nu);
+        sr.addView(nl, new LinearLayout.LayoutParams(Math.max(Ui.dp(84), Ui.wants((TextView) nl.getChildAt(0))), -2));
         c.addView(sr);
 
         final EditText yr = field("e.g. 1818", old.year);
@@ -2417,9 +2441,9 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             if (!t.isEmpty()) now.title = t;
             now.authors.clear();
             for (int i = 0; i < authors.getChildCount(); i++) {
-                LinearLayout row = (LinearLayout) authors.getChildAt(i);
-                String n = ((EditText) row.getChildAt(0)).getText().toString().trim();
-                String s = ((EditText) row.getChildAt(1)).getText().toString().trim();
+                EditText[] pair = (EditText[]) authors.getChildAt(i).getTag();
+                String n = pair[0].getText().toString().trim();
+                String s = pair[1].getText().toString().trim();
                 if (!n.isEmpty()) now.authors.add(new String[]{n, OpfMeta.keepSort(inFile.authors, n, s)});
             }
             now.series = se.getText().toString().trim();
@@ -2460,7 +2484,10 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         acts.setGravity(Gravity.CENTER_VERTICAL);
         TextView cancel = Ui.quiet(this, "Cancel");
         cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { hideKeyboard(); Sheet.dismissCurrent(); } });
-        acts.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1f));
+        // on a small screen or with large text Cancel takes the width its word needs, and Save the rest
+        cancel.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
+        int need = Ui.wants(cancel), share = Math.round((Math.min(root.getWidth(), Ui.dp(Sheet.SHEET_MAX_DP)) - Ui.dp(52)) / 2.4f);
+        acts.addView(cancel, need > share ? new LinearLayout.LayoutParams(need, -2) : new LinearLayout.LayoutParams(0, -2, 1f));
         LinearLayout.LayoutParams svl = new LinearLayout.LayoutParams(0, -2, 1.4f);
         svl.leftMargin = Ui.dp(12);
         acts.addView(save, svl);
@@ -3492,7 +3519,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         bar.setElevation(Ui.dp(12));
         Ui.solid(bar);
         TextView t = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);
-        t.setSingleLine(true);
+        t.setMaxLines(2);           // large text needs the second line
         t.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView u = Ui.text(this, "Undo", 14, Ui.ACCENT, Ui.MED);
@@ -3562,7 +3589,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         bar.setElevation(Ui.dp(12));
         Ui.solid(bar);
         TextView t = Ui.text(this, msg, 14, Ui.TEXT, Ui.REG);
-        t.setSingleLine(true);
+        t.setMaxLines(2);           // large text needs the second line
         t.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView u = Ui.text(this, "Undo", 14, Ui.ACCENT, Ui.MED);

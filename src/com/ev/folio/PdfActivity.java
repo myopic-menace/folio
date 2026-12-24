@@ -222,7 +222,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         askLinks(page);
         String s = (page + 1) + " / " + n;
         pill.setText(s);
-        barPage.setText("Page " + (page + 1) + " of " + n + "   ·   " + Math.round(pdf.progress() * 100) + "%");
+        barPage.setText("Page " + (page + 1) + " of " + n + "   ·   " + Ui.pct(pdf.progress()) + "%");
         seek.setProgress(page);
         updateBookmarkIcon();
         if (!barsShown) {

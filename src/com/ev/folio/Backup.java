@@ -18,7 +18,7 @@ import java.util.*;
  * scan or import brings them in.
  */
 public final class Backup {
-    static final Set<String> SKIP_PREFS = new HashSet<>(Arrays.asList("folders", "backup_dir", "backup_dir_name", "last_backup", "pending_restore"));
+    static final Set<String> SKIP_PREFS = new HashSet<>(Arrays.asList("folders", "backup_dir", "backup_dir_name", "last_backup", "backup_told", "pending_restore"));
 
     static String key(Store.Book b) { return (b.srcName != null && !b.srcName.isEmpty() ? b.srcName : b.title) + "|" + b.size; }
 
@@ -244,7 +244,17 @@ public final class Backup {
         if (dir == null) return;
         if (System.currentTimeMillis() - st.prefs.getLong("last_backup", 0) < 20L * 3600 * 1000) return;
         Steady.run(c, "Backing up", new Runnable() { public void run() {
-            try { writeToFolder(c, Uri.parse(dir)); } catch (Exception e) { e.printStackTrace(); }
+            try { writeToFolder(c, Uri.parse(dir)); }
+            catch (Exception e) {
+                e.printStackTrace();
+                // it is tried again whenever the library opens, and said once a day
+                long now = System.currentTimeMillis();
+                if (now - st.prefs.getLong("backup_told", 0) < 20L * 3600 * 1000) return;
+                st.prefs.edit().putLong("backup_told", now).apply();
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() { public void run() {
+                    Ui.toast(c, "Couldn't save the daily backup. Check its folder in Settings.");
+                } });
+            }
         } });
     }
 }

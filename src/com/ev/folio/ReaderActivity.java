@@ -899,7 +899,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             if (sections.size() == 1) extra = "Page " + (page + 1) + " of " + pages + "   ";
             else if (left > 0) extra = left + (left == 1 ? " page" : " pages") + " left   ";
         }
-        Ui.setTextSteady(barPct, extra + Math.round(g * 100) + "%");
+        Ui.setTextSteady(barPct, extra + Ui.pct(g) + "%");
         slider.setValue(g);
         boolean marked = currentBookmark() != null;
         ImageView bi = (ImageView) bookmarkBtn.findViewWithTag("icon");
@@ -920,7 +920,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void updateFooter() {
         if (sections.isEmpty()) return;
         Ui.setTextSteady(footLeft, placeTitle());
-        int pct = Math.round(globalProgress() * 100);
+        int pct = Ui.pct(globalProgress());
         String right = deck && pages > 0 ? (page + 1) + " / " + pages
                 : paged() && pages > 1 && sections.size() == 1 ? (page + 1) + " / " + pages + "  ·  " + pct + "%" : pct + "%";
         if (st.prefs.getBoolean("clock", false)) right = clockText() + "     " + right;
@@ -1042,7 +1042,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     /** Puts where you are into the book; saving it is up to the caller. */
     boolean keepPos() {
         if (book == null || sections.isEmpty()) return false;
-        book.pos = section + ":" + secFrac;
+        String at = section + ":" + secFrac;
+        if (turning() && at.equals(book.pos)) return false;       // closed again before the page came: nothing moved, and only the page knows how far down it ends
+        book.pos = at;
         String w = placeTitle();
         book.where = w != null && !w.equals(book.title) ? w : "";
         float g = globalProgress();
@@ -1334,7 +1336,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         if (p == current && exact && paged() && pages > 0 && !isDoc) {
                             int left = pagesLeft();
                             right = left == 0 ? "Last page" : left + (left == 1 ? " page left" : " pages left");
-                        } else if (!md && !deck && t.spine >= 0 && t.spine < sections.size()) right = Math.round(100f * (cum[t.spine] + startOf(p) * sections.get(t.spine).size) / total) + "%";
+                        } else if (!md && !deck && t.spine >= 0 && t.spine < sections.size()) right = Ui.pct((cum[t.spine] + startOf(p) * sections.get(t.spine).size) / (float) total) + "%";
                         row.bind(t.title, t.depth, state, right, p == 0, p == items.size() - 1);
                         return row;
                     }
@@ -1379,7 +1381,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         t.setSingleLine(true);
                         t.setEllipsize(TextUtils.TruncateAt.END);
                         col.addView(t);
-                        TextView s = Ui.text(ReaderActivity.this, Math.round(b.progress * 100) + "% · " +
+                        TextView s = Ui.text(ReaderActivity.this, Ui.pct(b.progress) + "% · " +
                                 android.text.format.DateUtils.getRelativeTimeSpanString(b.time), 12.5f, Ui.TEXT2, Ui.REG);
                         s.setPadding(0, Ui.dp(4), 0, 0);
                         col.addView(s);
@@ -1651,7 +1653,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         col.addView(Ui.text(this, name, 15, Ui.TEXT, Ui.REG));
         TextView st2 = Ui.text(this, sub, 13.5f, Ui.TEXT2, Ui.REG);
         st2.setPadding(0, Ui.dp(3), 0, 0);
-        st2.setSingleLine(true);
+        st2.setMaxLines(3);         // the whole line, also with large text
         st2.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(st2);
         head.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -1814,7 +1816,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             return;
         }
         Marks.list(this, lv, book, new Marks.Row() {
-            public String where(Store.Highlight hl) { String t = chapterOf(hl.sec, hl.start, null); return (t != null ? t + " · " : "") + Math.round(hl.progress * 100) + "%"; }
+            public String where(Store.Highlight hl) { String t = chapterOf(hl.sec, hl.start, null); return (t != null ? t + " · " : "") + Ui.pct(hl.progress) + "%"; }
             public void go(Store.Highlight hl) { goToHighlight(hl); }
             public void open(final Store.Highlight hl) { h.postDelayed(new Runnable() { public void run() { highlightSheet(hl, false); } }, 260); }
         });
@@ -2217,7 +2219,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                     getParent().requestDisallowInterceptTouchEvent(true);
                 case MotionEvent.ACTION_MOVE:
                     drag = v;
-                    Ui.setTextSteady(barPct, Math.round(v * 100) + "%");
+                    Ui.setTextSteady(barPct, Ui.pct(v) + "%");
                     long target = (long) (v * total);
                     int idx = 0;
                     while (idx < sections.size() - 1 && cum[idx + 1] <= target) idx++;

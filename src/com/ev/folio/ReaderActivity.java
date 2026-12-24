@@ -95,6 +95,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     FrameLayout root;
     WebView web;
     LinearLayout topBar, bottomBar;
+    View footFade;
     TextView footLeft, footRight, barTitle, barChapter, barPct;
     Slider slider;
     View bookmarkBtn;
@@ -702,6 +703,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         fl.leftMargin = fl.rightMargin = footSide();
         fl.bottomMargin = Ui.dp(16);
         foot.setTag("foot");
+        // while scrolling, the text runs on underneath: the page's own colour comes up behind the footer
+        footFade = new View(this);
+        root.addView(footFade, new FrameLayout.LayoutParams(-1, Ui.dp(58), Gravity.BOTTOM));
         root.addView(foot, fl);
         applyThemeColors();
 
@@ -902,6 +906,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         int bg = Color.parseColor(t[0]);
         root.setBackgroundColor(bg);
         web.setBackgroundColor(bg);
+        footFade.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{bg, bg, Ui.alpha(bg, 0xD0), Ui.alpha(bg, 0)}));
+        footFade.setVisibility(paged() ? View.GONE : View.VISIBLE);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bg));
         boolean light = st.theme() >= 2;
         WindowInsetsController ic = Ui.insets(this);
@@ -985,7 +992,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             else if (left > 0) extra = left + (left == 1 ? " page" : " pages") + " left   ";
         }
         String time = timeLeft(sections.size() == 1 && toc.isEmpty());
-        if (time != null && Ui.pct(g) < 100) extra = extra.isEmpty() || sections.size() == 1 ? extra + time + " left   " : extra.replace(" left   ", " · " + time + " left   ");
+        if (time != null && Ui.pct(g) < 100) extra = (sections.size() == 1 ? extra : "") + time + " left   ";      // the pages left are in Contents
+        if (sections.size() > 1 && !deck && getResources().getConfiguration().fontScale > 1.6f) extra = "";        // the chapter's name needs the room
         Ui.setTextSteady(barPct, extra + Ui.pct(g) + "%");
         slider.setValue(g);
         boolean marked = currentBookmark() != null;
@@ -1091,6 +1099,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void js(String code) { web.evaluateJavascript("window.F&&(" + code + ")", null); }
 
     void pushCss() {
+        if (footFade != null) footFade.setVisibility(paged() ? View.GONE : View.VISIBLE);
         // for the page that is loading first, so whichever of the two it sees is up to date
         try {
             JSONObject o = new JSONObject(paramsJson);

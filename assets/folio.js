@@ -983,7 +983,7 @@
 
   // ---- touch: swipe / tap zones ----
   var sx = 0, sy = 0, st = 0, dragging = false, multi = false, inPop = false, imgTap = null;
-  var swipeBlocked = false;
+  var swipeBlocked = false, atEnd = false, atTop = false, PULL = 70;
   function hScrollable(el) {
     for (var n = el; n && n !== document.body && n !== document; n = n.parentNode) {
       if (n.nodeType === 1 && n.scrollWidth > n.clientWidth + 2) {
@@ -1020,6 +1020,9 @@
     var t = e.touches[0];
     sx = t.clientX; sy = t.clientY; st = Date.now(); dragging = false; swipeBlocked = false;
     inPop = insidePop(e.target);
+    // scrolling: a pull that starts at the very end (or the start) of a chapter goes on to the next one (or back)
+    atEnd = !F.paged && F.ready && scTop() >= maxScroll() - 2;
+    atTop = !F.paged && F.ready && scTop() <= 1;
   }, { passive: true });
   document.addEventListener('touchmove', function (e) {
     if (pinch && e.touches.length === 2) {
@@ -1078,6 +1081,10 @@
       return;
     }
     if (hasSelection()) return;
+    if (!F.paged && !SHEET && !DECK && !pop && Math.abs(dy) > PULL && Math.abs(dy) > Math.abs(dx) * 1.5) {
+      if (dy < 0 && atEnd && scTop() >= maxScroll() - 2) { Folio.next(); return; }
+      if (dy > 0 && atTop && scTop() <= 1) { Folio.prev(); return; }
+    }
     if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && dt < 380) {
       if (pop) { closePop(); return; }
       var x = t.clientX / W();

@@ -347,8 +347,15 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     List<Chip> visibleChips() {
         List<String> hidden = st.strList("chips_hidden");
         List<Chip> out = new ArrayList<>();
-        for (Chip c : allChips()) if (!containsIgnoreCase(hidden, c.key)) out.add(c);
+        for (Chip c : allChips()) if (!containsIgnoreCase(hidden, c.key) && !(c.key.equals("pdfs") && !hasFmt("pdf")) && !(c.key.equals("notes") && !hasFmt("md"))) out.add(c);
         return out;
+    }
+
+    /** Is there a book of one of these kinds? */
+    boolean hasFmt(String... fmts) {
+        List<String> l = Arrays.asList(fmts);
+        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && l.contains(b.fmt)) return true; }
+        return false;
     }
 
     static boolean containsIgnoreCase(List<String> l, String k) { for (String s : l) if (s.equalsIgnoreCase(k)) return true; return false; }
@@ -982,7 +989,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             tcol.addView(kick);
             countText = kick;
         }
-        TextView t = Ui.title(this, "Library", 22);
+        TextView t = Ui.oneLine(Ui.title(this, "Library", 22), 0.6f);
         if (!searching) Ui.onArt(t);
         LinearLayout.LayoutParams ttl = new LinearLayout.LayoutParams(-2, -2);
         ttl.topMargin = Ui.dp(6);
@@ -1142,7 +1149,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         // the title is a little wider at 12.5: it may shrink a touch to stay whole before it falls back to the short word
-        TextView lab = Ui.orShort(Ui.oneLine(Ui.kicker(this, "Continue reading", false), 0.88f), "Continue");
+        TextView lab = Ui.orShort(Ui.oneLine(Ui.kicker(this, "Continue reading", false), cf.fontScale > 1.6f ? 0.6f : 0.88f), "Continue");
         col.addView(lab, new LinearLayout.LayoutParams(-1, -2));
         TextView tt = Ui.text(this, b.title, tight ? 17 : 21, Ui.TEXT, Ui.REG);
         tt.setMaxLines(tight ? 3 : 2);
@@ -3578,6 +3585,19 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         } });
     }
 
+    /** The files these messages are about: "a.pdf", "b.pdf" and 2 more. */
+    static String named(List<String> errors) {
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (String e : errors) {
+            int a = e.indexOf('\u201c'), b = e.lastIndexOf('\u201d');
+            if (a < 0 || b < a || n == 3) continue;
+            sb.append(n++ > 0 ? ", " : "").append(e, a, b + 1);
+        }
+        if (n == 0) return errors.get(0);
+        return sb + (errors.size() > n ? " and " + (errors.size() - n) + " more" : "");
+    }
+
     /** A message bar with an Undo button that goes away by itself after a few seconds. */
     void showUndoBar(String msg, final Runnable onUndo) {
         h.removeCallbacks(hideFileUndo);
@@ -3762,7 +3782,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                         if (!hidden.isEmpty()) st.save();
                         refresh(true);
                         String got = "Added " + fa + (fa == 1 ? " book" : " books"), msg = null;
-                        if (!errors.isEmpty()) msg = (fa > 0 ? got + ". " : "") + (errors.size() == 1 ? errors.get(0) : errors.size() + " files couldn't be added. " + errors.get(0));
+                        if (!errors.isEmpty()) msg = (fa > 0 ? got + ". " : "") + (errors.size() == 1 ? errors.get(0) : errors.size() + " files couldn't be added: " + named(errors));
                         else if (openAfter) {}       // the book opens, which says enough
                         else if (fa == 0) msg = fd == 1 ? "Already in your library" : "All " + fd + " are already in your library";
                         else msg = got + (fo > 0 ? " · optimized " + fo : "") + (fd > 0 ? " · " + fd + " already here" : "");

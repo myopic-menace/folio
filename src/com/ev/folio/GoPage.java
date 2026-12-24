@@ -70,6 +70,13 @@ final class GoPage {
         row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { to.page(p); } });
     }
 
+    /** Room for a finger on the first line of the bar, taken from the space above it. */
+    static void tall(TextView count, View dock) {
+        count.setMinHeight(Ui.dp(40));
+        count.setGravity(Gravity.CENTER_VERTICAL);
+        dock.setPadding(dock.getPaddingLeft(), Ui.dp(5), dock.getPaddingRight(), dock.getPaddingBottom());
+    }
+
     /** Makes the page count in the bar a button for it. */
     static void button(TextView count, final Runnable open) {
         count.setBackground(Ui.ripple(null, 12));

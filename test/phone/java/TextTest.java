@@ -1,0 +1,111 @@
+package com.ev.folio;
+
+import android.widget.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.*;
+import java.util.*;
+import static org.junit.Assert.*;
+
+/** A PDF read as text is the same book: its place, highlights, notes and bookmarks are the ones its pages have, both ways. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, manifest = Config.NONE, qualifiers = "w412dp-h915dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class TextTest {
+    static final String THREE = "Paragraph 43.";       // the fourth paragraph on the fifth page, which says 131
+
+    static String words(ReaderActivity r) { return TextIndex.ofHtml(r.sections.get(r.section).html); }
+
+    @Test public void marksGoBothWays() throws Exception {
+        ActivityController<Rig.Reader> c = Rig.text(null);
+        ReaderActivity r = c.get();
+        Store st = Store.get(r);
+        Store.Book b = st.byId("pdf");
+        assertNotNull("the text opened", r.flow);
+        assertNull("the stand-in is not in the library", st.byId("pdf_t"));
+        String t = words(r);
+        int at = t.indexOf(THREE);
+        assertTrue(at > 0);
+        Rig.seen(r, at);
+
+        // a highlight made in the text is on its page, in the colour used last, and in the kept library
+        st.put("hlcolor", "b");
+        Store.Highlight h = Rig.hl(THREE, "Ask Sam", Marks.color(st), r.section, at);
+        r.book.highlights.add(h); st.save();
+        assertEquals(1, b.highlights.size());
+        Store.Highlight on = b.highlights.get(0);
+        assertEquals(4, on.sec); assertEquals(THREE, on.text); assertEquals("Ask Sam", on.note); assertEquals("b", on.color);
+        assertEquals("one line", 4, on.rects.length);
+        assertTrue("where that line is on the page", on.rects[1] > 170 && on.rects[3] < 205 && on.rects[0] > 50 && on.rects[2] < 140);
+        // one over two pages is two there, and one here
+        int foot = t.indexOf("Paragraph 49.");
+        Store.Highlight two = Rig.hl(t.substring(foot, t.indexOf("Paragraph 51.")), null, "g", r.section, foot);
+        r.book.highlights.add(two); st.save();
+        assertEquals(3, b.highlights.size()); assertEquals(4, b.highlights.get(1).sec); assertEquals(5, b.highlights.get(2).sec);
+        // a changed note and colour, and one taken away
+        h.note = "Asked"; h.color = "p"; st.save();
+        assertEquals("Asked", b.highlights.get(0).note); assertEquals("p", b.highlights.get(0).color);
+        r.book.highlights.remove(two); st.save();
+        assertEquals("taken away here, gone from both pages", 1, b.highlights.size());
+        r.toggleBookmark(); Rig.idle(500);
+        assertEquals(1, b.bookmarks.size()); assertEquals(4, (int) FlowBook.read(b.bookmarks.get(0).pos)[0]);
+        // closed for good and opened again
+        c.pause(); c.stop(); c.destroy(); Rig.idle(1500);
+        String kept = new String(java.nio.file.Files.readAllBytes(new java.io.File(RuntimeEnvironment.getApplication().getFilesDir(), "library.json").toPath()), "UTF-8");
+        assertTrue("written down", kept.contains("Asked")); assertFalse("the stand-in never is", kept.contains("pdf_t"));
+        // marked on the pages meanwhile
+        Store.Highlight p = new Store.Highlight(); p.id = "p1"; p.sec = 4; p.rects = on.rects.clone(); p.rects[1] += 28; p.rects[3] += 28; p.text = "Paragraph 44."; p.color = "y"; p.raw = p.text; b.highlights.add(p); st.save();
+        r = Rig.textAgain(r).get();
+        assertEquals("opens at the letter it was closed at", at, r.flow.seenAt);
+        assertEquals(2, r.book.highlights.size());
+        assertEquals(at, r.book.highlights.get(0).start); assertEquals(at + THREE.length(), r.book.highlights.get(0).end);
+        assertEquals("Paragraph 44.", t.substring(r.book.highlights.get(1).start, r.book.highlights.get(1).end));
+        assertNotNull("the bookmark is on this screen", r.currentBookmark());
+    }
+
+    @Test public void pageNumbers() throws Exception {
+        ReaderActivity r = Rig.text(null).get();
+        Store.Book b = Store.get(r).byId("pdf");
+        String t = words(r);
+        int[] page = {0, 2, 3, 9, 23};
+        String[] says = {"Page i (1 of 24)", "Page iii (3 of 24)", "Page 130 (4 of 24)", "Page 136 (10 of 24)", "Page 150 (24 of 24)"};
+        r.toggleBars(); Rig.idle(1200);
+        for (int i = 0; i < page.length; i++) {
+            Rig.seen(r, t.indexOf("Paragraph " + page[i] * 10 + ".") + (page[i] == 0 ? 0 : 1)); r.savePos(); Rig.idle(200);
+            assertEquals("in the library", says[i], b.where);
+            assertEquals("the page the pages open at", page[i], (int) FlowBook.read(b.pos)[0]);
+            assertTrue("in the bar: " + r.barPct.getText(), r.barPct.getText().toString().startsWith(says[i]));
+        }
+        // the number printed on the page is the one to type
+        int before = r.section;
+        r.barPct.performClick(); Rig.settle(); Rig.idle(900);
+        assertNotNull(Sheet.current);
+        type("999"); assertNotNull(Rig.words(r, "There is no page 999")); assertNotNull(Sheet.current);
+        type("137"); Rig.idle(1500);
+        assertNull("the sheet closed", Sheet.current);
+        assertEquals("10:0", r.flow.asked.replace(".0", ""));
+        // and it says where that led, also when the screen begins a little earlier
+        Rig.seen(r, t.indexOf("Paragraph 100.") - 30); r.savePos(); Rig.idle(200);
+        assertEquals("Page 137 (11 of 24)", b.where);
+    }
+    static void type(String s) {
+        EditText e = (EditText) Rig.find(Sheet.current.panel, v -> v instanceof EditText);
+        e.setText(s); Rig.click(Rig.find(Sheet.current.panel, v -> v instanceof TextView && "Go".equalsIgnoreCase(((TextView) v).getText().toString()))); Rig.idle(300);
+    }
+
+    /** A damaged PDF says so and goes to its pages; one without words too. Neither loses anything. */
+    @Test public void noWords() throws Exception {
+        for (String s : new String[]{"not a pdf", "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF"}) {
+            ActivityController<Rig.Reader> c = Rig.text(b -> { try { java.nio.file.Files.write(java.nio.file.Paths.get(b.file), s.getBytes()); } catch (java.io.IOException e) { throw new RuntimeException(e); } b.pos = "3:0.5"; });
+            ReaderActivity r = c.get();
+            for (int i = 0; i < 200 && !r.isFinishing(); i++) { Thread.sleep(20); Rig.idle(20); }
+            assertTrue("left for the pages", r.isFinishing());
+            assertEquals("PdfActivity", Shadows.shadowOf(r).getNextStartedActivity().getComponent().getClassName().replaceAll(".*\\.", ""));
+            assertEquals("the place stays", "3:0.5", Store.get(r).byId("pdf").pos);
+            assertFalse("and next time it opens its pages", FlowBook.on(Store.get(r), Store.get(r).byId("pdf")));
+            c.pause(); c.stop(); c.destroy();
+        }
+    }
+}

@@ -107,6 +107,27 @@ public class StuckTest {
         Rig.at(r, 0, 5, .2f, 2, 12); r.jumped(); Rig.idle(11000); assertNull(r.root.findViewWithTag("jumpbar"));
     }
 
+    /** A PDF as text, and what asks for a page or a password. */
+    @Test public void pdfAsText() throws Exception {
+        ReaderActivity r = Rig.text(null).get();
+        Rig.seen(r, 200); assertFalse(back(r));
+        r.toggleBars(); Rig.idle(1200);
+        for (int k = 0; k < 3; k++) { int tab = k; sheet(r, "contents " + k, () -> r.tocSheet(tab)); }
+        sheet(r, "go to page", () -> r.barPct.performClick()); sheet(r, "search", r::searchSheet);
+        boolean[] left = {false};
+        sheet(r, "password", () -> PdfPass.ask(r, r.root, r.flow.real, () -> {}, () -> left[0] = true));
+        assertTrue("closed without a password, it goes back to the library", left[0]);
+        // to its pages, and it stays that way
+        Rig.click(Rig.named(r, "See the pages")); Rig.idle(900);
+        assertTrue(r.isFinishing()); assertFalse(FlowBook.on(Store.get(r), Store.get(r).byId("pdf")));
+        // closed while the words are still being taken out: nothing is left behind, nothing crashes
+        FlowBook.set(Store.get(r), Store.get(r).byId("pdf"), true);
+        org.robolectric.android.controller.ActivityController<Rig.Reader> c = Rig.start(Rig.Reader.class, new android.content.Intent(r, Rig.Reader.class).putExtra("id", "pdf")); c.setup();
+        assertFalse("Back leaves", back(c.get())); c.get().finish(); c.pause(); c.stop(); c.destroy();
+        for (int i = 0; i < 40; i++) { Thread.sleep(20); Rig.idle(20); }
+        assertNull(Store.get(r).before); assertEquals("0:0", Store.get(r).byId("pdf").pos.replaceAll("\\.0+$", "").replaceAll(":0\\..*", ":0"));
+    }
+
     // ---- settings ----
     static List<View> all(View v, Rig.Test t, List<View> out) { if (t.ok(v)) out.add(v); if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) all(((ViewGroup) v).getChildAt(i), t, out); return out; }
     static List<View> switches() { return all(Sheet.current.panel, v -> v instanceof Sheet.Switch, new ArrayList<>()); }

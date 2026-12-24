@@ -107,6 +107,27 @@ public class LooksTest {
         p.tocSheet(0); open("contents"); p.tocSheet(1); open("no-bookmarks"); p.tocSheet(2); open("no-highlights");
         Store.Bookmark m = new Store.Bookmark(); m.pos = "11:0"; m.label = "Page 12"; p.book.bookmarks.add(m); p.tocSheet(1); open("bookmarks");
         p.settingsSheet(); open("settings");
+        String[] printed = new String[33]; for (int i = 0; i < 33; i++) printed[i] = i < 12 ? PdfNumbers.roman(i + 1) : String.valueOf(i + 138);
+        p.numbers = new PdfNumbers(printed, 33); p.onPage(20, 33); Rig.idle(300); looks.check("printed-number");
+        p.tocSheet(0); open("contents-printed-numbers");
+        GoPage.sheet(p, p.root, p.pdf, p.numbers, x -> {}); Rig.settle(); Rig.idle(900); TextTest.type("999"); open("go-to-page");
+        PdfPass.ask(p, p.root, p.book, () -> {}, () -> {}); open("password");
+        PdfPass.ask(p, p.root, p.book, () -> {}, () -> {}); Rig.settle(); Rig.idle(900);
+        ((EditText) Rig.find(Sheet.current.panel, v -> v instanceof EditText)).setText("a wrong one"); Rig.click(Rig.find(Sheet.current.panel, v -> v instanceof TextView && "Open".equalsIgnoreCase(((TextView) v).getText().toString())));
+        for (int i = 0; i < 20; i++) { Thread.sleep(20); Rig.idle(20); } open("password-wrong");
+        done();
+    }
+
+    void pdfText(String set) throws Exception {
+        ReaderActivity r = Rig.text(null).get(); this.a = r; looks = new Looks(r, set);
+        Rig.seen(r, TextTest.words(r).indexOf("Paragraph 200.") + 1); r.savePos(); Rig.idle(900); looks.check("page");
+        r.toggleBars(); Rig.idle(1200); looks.check("bars");
+        r.toggleBookmark(); Rig.idle(6000); r.book.highlights.add(Rig.hl("Paragraph 200. It was a plain sort of day", "Remember", "y", r.section, TextTest.words(r).indexOf("Paragraph 200."))); Store.get(r).save();
+        r.tocSheet(0); open("contents"); r.tocSheet(1); open("bookmarks"); r.tocSheet(2); open("highlights");
+        r.settingsSheet(); open("text-and-page"); r.moreSheet(); open("more-settings");
+        r.barPct.performClick(); open("go-to-page");
+        r.searchSheet(); Rig.idle(900); ((EditText) Rig.find(Sheet.current.content, v -> v instanceof EditText)).setText("140"); Rig.settle(); open("search-a-page");
+        r.toggleBars(); Rig.idle(1200); r.waitForText().setText("Turning the pages into text  ·  42%"); Rig.idle(300); looks.check("turning-into-text");
         done();
     }
 
@@ -114,20 +135,25 @@ public class LooksTest {
     @Test public void librarySheets() throws Exception { librarySheets("normal"); }
     @Test public void reading() throws Exception { reading("normal"); }
     @Test public void pdf() throws Exception { pdf("normal-pdf"); }
+    @Test public void pdfText() throws Exception { pdfText("normal-pdf-text"); }
     @Test @Config(qualifiers = SMALL, fontScale = 1.3f) public void smallLibrary() throws Exception { library("small"); }
     @Test @Config(qualifiers = SMALL, fontScale = 1.3f) public void smallLibrarySheets() throws Exception { librarySheets("small"); }
     @Test @Config(qualifiers = SMALL, fontScale = 1.3f) public void smallReading() throws Exception { reading("small"); }
     @Test @Config(qualifiers = SMALL, fontScale = 1.3f) public void smallPdf() throws Exception { pdf("small-pdf"); }
+    @Test @Config(qualifiers = SMALL, fontScale = 1.3f) public void smallPdfText() throws Exception { pdfText("small-pdf-text"); }
     @Test @Config(fontScale = 2f) public void largeLibrary() throws Exception { library("large"); }
     @Test @Config(fontScale = 2f) public void largeLibrarySheets() throws Exception { librarySheets("large"); }
     @Test @Config(fontScale = 2f) public void largeReading() throws Exception { reading("large"); }
     @Test @Config(fontScale = 2f) public void largePdf() throws Exception { pdf("large-pdf"); }
+    @Test @Config(fontScale = 2f) public void largePdfText() throws Exception { pdfText("large-pdf-text"); }
     @Test @Config(qualifiers = WIDE) public void wideLibrary() throws Exception { library("wide"); }
     @Test @Config(qualifiers = WIDE) public void wideLibrarySheets() throws Exception { librarySheets("wide"); }
     @Test @Config(qualifiers = WIDE) public void wideReading() throws Exception { reading("wide"); }
     @Test @Config(qualifiers = WIDE) public void widePdf() throws Exception { pdf("wide-pdf"); }
+    @Test @Config(qualifiers = WIDE) public void widePdfText() throws Exception { pdfText("wide-pdf-text"); }
     @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightLibrary() throws Exception { library("tight"); }
     @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightLibrarySheets() throws Exception { librarySheets("tight"); }
     @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightReading() throws Exception { reading("tight"); }
     @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightPdf() throws Exception { pdf("tight-pdf"); }
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightPdfText() throws Exception { pdfText("tight-pdf-text"); }
 }

@@ -163,6 +163,62 @@ final class Rig {
         settle();
         return r;
     }
+    static final String[] WHO = {"Sam", "The baker", "Aunt Rose", "A lodger", "Our teacher", "The sisters", "He"}, WHAT = {"sort of day", "way of talking", "coat", "wish", "supper", "old car", "answer", "face", "little shop", "letter", "Monday"}, WHERE = {"house", "street", "village", "kitchen", "harbour"};
+    /** A PDF of 24 pages in six chapters; the first three pages have Roman numbers, the fourth is page 130. */
+    static void pdf(File f) throws IOException {
+        List<String> o = new ArrayList<>();
+        StringBuilder kids = new StringBuilder();
+        for (int i = 0; i < 24; i++) kids.append(4 + i * 2).append(" 0 R ");
+        o.add("<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 3 << /S /D /St 130 >>] >> >>");
+        o.add("<< /Type /Pages /Count 24 /Kids [" + kids + "] >>");
+        o.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        for (int i = 0; i < 24; i++) {
+            StringBuilder s = new StringBuilder();
+            float y = 540;
+            if (i % 4 == 0) { s.append("BT /F1 18 Tf 40 540 Td (Chapter ").append(i / 4 + 1).append(") Tj ET\n"); y = 500; }
+            for (int n = 0; n < 10; n++) {
+                s.append("BT /F1 11 Tf 54 ").append(y).append(" Td (Paragraph ").append(i * 10 + n).append(". ").append(WHO[(i * 10 + n) % 7]).append(" had a plain ").append(WHAT[(i * 10 + n) % 11]).append(", and nobody in) Tj ET\n");
+                s.append("BT /F1 11 Tf 40 ").append(y - 14).append(" Td (the ").append(WHERE[(i + n) % 5]).append(" expected anything of it at all.) Tj ET\n");
+                y -= 28;
+            }
+            o.add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] /Resources << /Font << /F1 3 0 R >> >> /Contents " + (5 + i * 2) + " 0 R >>");
+            o.add("<< /Length " + s.length() + " >>\nstream\n" + s + "\nendstream");
+        }
+        StringBuilder all = new StringBuilder("%PDF-1.4\n"), table = new StringBuilder();
+        for (int i = 0; i < o.size(); i++) { table.append(String.format("%010d 00000 n \n", all.length())); all.append(i + 1).append(" 0 obj\n").append(o.get(i)).append("\nendobj\n"); }
+        int at = all.length();
+        all.append("xref\n0 ").append(o.size() + 1).append("\n0000000000 65535 f \n").append(table).append("trailer\n<< /Size ").append(o.size() + 1).append(" /Root 1 0 R >>\nstartxref\n").append(at).append("\n%%EOF");
+        Files.write(f.toPath(), all.toString().getBytes(StandardCharsets.ISO_8859_1));
+    }
+    /** That PDF, opened as text; before may change the book first. */
+    static ActivityController<Reader> text(java.util.function.Consumer<Store.Book> before) throws Exception {
+        fonts();
+        LibraryActivity l = Robolectric.buildActivity(LibraryActivity.class).get();
+        Store st = library(l);
+        Store.Book b = st.byId("pdf");
+        File f = new File(st.booksDir(), "report.pdf"); pdf(f);
+        b.uri = null; b.folder = null; b.file = f.getPath(); b.pos = "0:0"; b.where = "";
+        if (before != null) before.accept(b);
+        FlowBook.set(st, b, true);
+        return textAgain(l);
+    }
+    static ActivityController<Reader> textAgain(Context c) throws Exception {
+        ActivityController<Reader> k = start(Reader.class, new Intent(c, Reader.class).putExtra("id", "pdf"));
+        k.setup();
+        ReaderActivity r = k.get();
+        edges(r, 0, 0);
+        for (int i = 0; i < 400 && r.sections.isEmpty() && !r.isFinishing(); i++) { Thread.sleep(20); idle(20); }
+        settle();
+        if (!r.sections.isEmpty()) seen(r, Math.max(0, r.flow.seenAt));
+        return k;
+    }
+    /** The page says which letter is its first, as folio.js does. */
+    static void seen(ReaderActivity r, int letter) {
+        float f = letter / (float) r.flow.flow.sections.get(r.section).length;
+        ReaderActivity.Bridge b = r.new Bridge();
+        b.ready(); b.onHead(0, 1); b.onPos(f, f, Math.round(f * 99), 100); idle(20); b.onSeen(letter, f, false, null); idle(50);
+    }
+
     /** The page says where it is, as folio.js does. */
     static void at(ReaderActivity r, int head, int headEnd, float frac, int page, int pages) {
         ReaderActivity.Bridge b = r.new Bridge();

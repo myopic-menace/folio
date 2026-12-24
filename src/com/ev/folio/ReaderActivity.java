@@ -216,20 +216,26 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         } }).start();
     }
 
-    /** A PDF's words are taken out off the main thread; the first time that takes a moment for a long one, so it says how far it is. */
-    void loadText() {
-        final LinearLayout c = new LinearLayout(this);
+    /** The wait while a PDF's words are taken out; its text is still empty. */
+    TextView waitForText() {
+        LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setGravity(Gravity.CENTER);
         ProgressBar pb = new ProgressBar(this);
         pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
         c.addView(pb, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
-        final TextView t = Ui.text(this, "", 14.5f, Color.parseColor(theme()[2]), Ui.REG);
+        TextView t = Ui.text(this, "", 14.5f, Color.parseColor(theme()[2]), Ui.REG);
         t.setGravity(Gravity.CENTER);
         t.setPadding(Ui.dp(32), Ui.dp(18), Ui.dp(32), 0);
         c.addView(t, new LinearLayout.LayoutParams(-1, -2));
         loading = c;
         root.addView(c, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        return t;
+    }
+
+    /** A PDF's words are taken out off the main thread; the first time that takes a moment for a long one, so it says how far it is. */
+    void loadText() {
+        final TextView t = waitForText();
         final Store.Book b = book;
         new Thread(new Runnable() { public void run() {
             try {
@@ -855,6 +861,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (asText) GoPage.button(barPct, new Runnable() { public void run() { if (flow != null) GoPage.sheet(ReaderActivity.this, root, web, flow.numbers, toPage); } });
         info.setPadding(Ui.dp(6), 0, Ui.dp(6), 0);
         dock.addView(info);
+        if (asText) GoPage.tall(barPct, dock);
         slider = new Slider();
         slider.setContentDescription("Place in book");
         dock.addView(slider, new LinearLayout.LayoutParams(-1, Ui.dp(44)));
@@ -1111,7 +1118,12 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     static final int R_MARKED = 0x7f0f0002;
 
     /** The page of the PDF these words are printed on. */
-    String pdfPage() { if (!turning()) guessSeen(); return flow.numbers.place(flow.page()); }
+    /** The page of the PDF that is on the screen; on a narrow screen or with larger letters only the number printed on it. */
+    String pdfPage() {
+        if (!turning()) guessSeen();
+        android.content.res.Configuration c = getResources().getConfiguration();
+        return c.screenWidthDp / c.fontScale < 340 ? flow.numbers.name(flow.page()) : flow.numbers.place(flow.page());
+    }
 
     float globalProgress() {
         if (section == sections.size() - 1 && secEnd >= 0.999f) return 1f;
@@ -1124,7 +1136,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         int pct = Ui.pct(globalProgress());
         String right = deck && pages > 0 ? (page + 1) + " / " + pages
                 : paged() && pages > 1 && sections.size() == 1 ? (page + 1) + " / " + pages + "  ·  " + pct + "%" : pct + "%";
-        if (flow != null) right = pdfPage() + "  ·  " + pct + "%";
+        if (flow != null) { if (!turning()) guessSeen(); right = flow.numbers.name(flow.page()) + "  ·  " + pct + "%"; }
         String time = footTime() == 0 || pct >= 100 ? null : timeLeft(footTime() == 2);
         if (time != null) right = time + " left  ·  " + right;
         if (st.prefs.getBoolean("clock", false)) right = clockText() + "     " + right;

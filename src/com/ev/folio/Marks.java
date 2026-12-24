@@ -312,7 +312,7 @@ final class Marks {
             in.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(in);
             TextView sn = Ui.text(a, "", 14.5f, Ui.TEXT2, Ui.REG);
-            sn.setMaxLines(3);
+            sn.setMaxLines(5);
             sn.setEllipsize(TextUtils.TruncateAt.END);
             sn.setLineSpacing(Ui.dp(2), 1f);
             sn.setPadding(0, Ui.dp(4), 0, 0);

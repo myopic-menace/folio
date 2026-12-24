@@ -107,6 +107,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         barPage.setPadding(Ui.dp(6), 0, Ui.dp(6), 0);
         GoPage.button(barPage, new Runnable() { public void run() { if (count > 0) GoPage.sheet(PdfActivity.this, root, pdf, numbers(), toPage); } });
         dock.addView(barPage);
+        GoPage.tall(barPage, dock);
         seek = new SeekBar(this);
         Ui.styleSlider(seek, null);
         seek.setContentDescription("Page");
@@ -479,7 +480,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             catch (Exception e) { Ui.toast(this, "No app here can open this link"); }
             return;
         }
-        way.leave(pdf.currentPage() + ":" + pdf.pageOffset(), "page " + (pdf.currentPage() + 1));
+        way.leave(pdf.currentPage() + ":" + pdf.pageOffset(), "page " + numbers().name(pdf.currentPage()).substring(5));
         pdf.goToPlace(l.page, l.y, sysTop + Ui.dp(barsShown ? 10 + 44 + 16 : 16));
     }
 
@@ -487,9 +488,8 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     Sheet waiting;
     int tocFrom = -1;
 
-    /** Contents (the PDF's own outline), bookmarks and highlights. */
     /** The numbers printed on the pages: the plain count until they have been read. */
-    private PdfNumbers numbers;
+    PdfNumbers numbers;
     PdfNumbers numbers() { return numbers != null && numbers.count == count ? numbers : new PdfNumbers(null, count); }
 
     static int pageOf(Store.Bookmark b) { try { return Integer.parseInt(b.pos.split(":")[0]); } catch (Exception e) { return 0; } }
@@ -514,6 +514,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         } });
     }
 
+    /** Contents (the PDF's own outline), bookmarks and highlights. */
     void tocSheet(final int tab) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);

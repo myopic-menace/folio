@@ -1,6 +1,6 @@
 # Folio notes
 
-E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions (fully offline). Source: `folio-source`. Key: `folio-signing-key` (certificate SHA-256 starts `D4:5A:D8:5E:9F:05:7E:6B`; every release from 1.4 on uses it). Latest: **1.8.3, versionCode 18**. Read this before working on Folio.
+E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no internet and nothing to allow (fully offline; since 3.4.4 it has the three silent permissions a service needs). Source: `folio-source`. Key: `folio-signing-key` (certificate SHA-256 starts `D4:5A:D8:5E:9F:05:7E:6B`; every release from 1.4 on uses it). Latest: **1.8.3, versionCode 18**. Read this before working on Folio.
 
 ## Release history
 - 1.0–1.3: EPUB/PDF/TXT/MD reader, linked folders, resume pill, collections, highlights, search, footnotes, accent themes, Word/Excel/PowerPoint (1.3).
@@ -28,6 +28,12 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 3.4: links in PDFs, Back returns from a link, all highlights shared at once (details below).
 - 3.4.1: a page turn saves only the place (`Store.savePlace`, `place.json`), not the whole library; the next full save takes it over.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
+
+## 3.4.4 — work goes on when you leave (Dec 24 2026)
+- Android freezes an app about ten seconds after it leaves the screen. Work on books now runs through `Steady.run(context, title, work)`: a thread, plus a dataSync service that is started when Folio leaves the screen (or after three seconds) and ends with the work. Use it, not a bare thread, for anything that changes files or goes through many books. The service must never be stopped before its note is up (Android ends the app for that).
+- A folder inside a linked folder that can't be read no longer keeps the rest out (`Sync.walk` returns false). Until it can be read, nothing in that linked folder counts as deleted.
+- Folio is offered for files whose sender doesn't know their kind, by their name (second VIEW filter). Never add plain `application/octet-stream` or zip without a name.
+- `importUris`: a file Android won't hand over used to end Folio itself; now it is one failed file.
 
 ## 3.4.3 — settings pushed while a chapter loads (Dec 24 2026)
 

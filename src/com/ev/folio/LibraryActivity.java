@@ -2488,7 +2488,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     void saveDetailsToFile(final Store.Book b, final OpfMeta old, final OpfMeta now) {
         showBusy("Saving to the book file…");
         refresh(true);
-        new Thread(new Runnable() { public void run() {
+        Steady.run(this, "Saving to the book file", new Runnable() { public void run() {
             final String err = BookEdit.saveDetails(LibraryActivity.this, b, old, now);
             if (err == null) {
                 b.edited = false; b.problem = null;
@@ -2501,7 +2501,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 if (err == null) undoToast(b, "Saved to the book file");
                 else fileProblem(b, "your changes", err);
             } });
-        } }).start();
+        } });
     }
 
     /** Explains, in a sheet that stays up, why something was kept in Folio instead of written into the book file. */
@@ -2565,7 +2565,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
 
     void undoFileChange(final Store.Book b) {
         showBusy("Putting the earlier file back…");
-        new Thread(new Runnable() { public void run() {
+        Steady.run(this, "Putting the earlier file back", new Runnable() { public void run() {
             final String err = BookEdit.undo(LibraryActivity.this, b);
             if (err == null) {
                 b.edited = false; b.customCover = false;
@@ -2578,12 +2578,12 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 refresh(true);
                 Ui.toast(LibraryActivity.this, err == null ? "Undone" : "Couldn't undo — " + err);
             } });
-        } }).start();
+        } });
     }
 
     void restoreOriginal(final Store.Book b) {
         showBusy("Restoring the original…");
-        new Thread(new Runnable() { public void run() {
+        Steady.run(this, "Restoring the original", new Runnable() { public void run() {
             final String err = BookEdit.restoreOriginal(LibraryActivity.this, b);
             if (err == null) {
                 b.edited = false; b.customCover = false;
@@ -2596,7 +2596,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 refresh(true);
                 Ui.toast(LibraryActivity.this, err == null ? "Original restored" : "Couldn't restore — " + err);
             } });
-        } }).start();
+        } });
     }
 
     // ---------------- optimize ----------------
@@ -2619,7 +2619,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         final OptRun run = new OptRun(todo.size());
         optRun = run;
         run.showCard();
-        new Thread(new Runnable() { public void run() {
+        Steady.run(this, "Optimizing books", new Runnable() { public void run() {
             final Set<String> changed = new HashSet<>();
             final List<Store.Book> done = new ArrayList<>();
             for (int i = 0; i < todo.size() && !run.stop; i++) {
@@ -2644,7 +2644,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 if (done.isEmpty()) Ui.toast(LibraryActivity.this, "Stopped — nothing was changed");
                 else reportSheet(done, changed, left);
             } });
-        } }).start();
+        } });
     }
 
     /**
@@ -2935,7 +2935,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
 
     void undoAll(final List<Store.Book> books) {
         showBusy("Undoing…");
-        new Thread(new Runnable() { public void run() {
+        Steady.run(this, "Putting earlier files back", new Runnable() { public void run() {
             int ok = 0;
             for (Store.Book b : books) {
                 if (BookEdit.undo(LibraryActivity.this, b) != null) continue;
@@ -2947,7 +2947,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             st.save();
             final int n = ok;
             h.post(new Runnable() { public void run() { hideBusy(); refresh(true); Ui.toast(LibraryActivity.this, n + (n == 1 ? " book" : " books") + " put back"); } });
-        } }).start();
+        } });
     }
 
     /** Asks before optimizing every EPUB that hasn't been through it yet. */
@@ -2991,18 +2991,20 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         final List<Store.Book> all = new ArrayList<>();
         synchronized (st) { for (Store.Book b : st.books) if (b.shown() && !b.missing) all.add(b); }
         showBusy("Re-reading books…");
-        new Thread(new Runnable() { public void run() {
+        Steady.run(this, "Re-reading books", new Runnable() { public void run() {
+            int bad = 0;
             for (int i = 0; i < all.size(); i++) {
                 Store.Book b = all.get(i);
-                try { Importer.describe(LibraryActivity.this, b); } catch (Throwable ignored) {}
+                try { Importer.describe(LibraryActivity.this, b); } catch (Throwable t) { bad++; }
                 if (i % 8 == 7) {
                     final String m = "Re-reading " + (i + 1) + " of " + all.size() + "…";
                     h.post(new Runnable() { public void run() { showBusy(m); refresh(false); } });
                 }
             }
             st.save();
-            h.post(new Runnable() { public void run() { hideBusy(); refresh(false); Ui.toast(LibraryActivity.this, "All books re-read"); } });
-        } }).start();
+            final String m = bad == 0 ? "All books re-read" : bad + (bad == 1 ? " book" : " books") + " of " + all.size() + " couldn't be read and stay as they were";
+            h.post(new Runnable() { public void run() { hideBusy(); refresh(false); Ui.toast(LibraryActivity.this, m); } });
+        } });
     }
 
     void resetCover(final Store.Book b) {
@@ -3013,7 +3015,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     }
 
     void setCover(final String id, final Uri image) {
-        new Thread(new Runnable() { public void run() {
+        Steady.run(this, "Saving the cover", new Runnable() { public void run() {
             final Store.Book b = st.byId(id);
             if (b == null) return;
             try (InputStream in = getContentResolver().openInputStream(image)) {
@@ -3049,7 +3051,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             } catch (Throwable e) {
                 h.post(new Runnable() { public void run() { Ui.toast(LibraryActivity.this, "Couldn't use that image"); } });
             }
-        } }).start();
+        } });
     }
 
     String folderName(String uri) {
@@ -3237,13 +3239,13 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         final String dir = st.prefs.getString("backup_dir", null);
         if (dir != null) {
             showBusy("Backing up…");
-            new Thread(new Runnable() { public void run() {
+            Steady.run(this, "Backing up", new Runnable() { public void run() {
                 String msg;
                 try { Backup.writeToFolder(LibraryActivity.this, Uri.parse(dir)); msg = "Backed up to “" + st.prefs.getString("backup_dir_name", "folder") + "”"; }
                 catch (Exception e) { msg = "Backup failed — pick the folder again in Settings"; }
                 final String m = msg;
                 h.post(new Runnable() { public void run() { hideBusy(); Ui.toast(LibraryActivity.this, m); } });
-            } }).start();
+            } });
             return;
         }
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -3443,7 +3445,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
 
     void deleteFiles(final List<Store.Book> files) {
         showBusy("Deleting…");
-        new Thread(new Runnable() { public void run() {
+        Steady.run(this, "Deleting files", new Runnable() { public void run() {
             int ok = 0, fail = 0;
             for (Store.Book b : files) {
                 boolean done = false;
@@ -3459,7 +3461,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 Ui.toast(LibraryActivity.this, m);
                 refresh(false);
             } });
-        } }).start();
+        } });
     }
 
     static String ellip(String s, int n) { return s.length() > n ? s.substring(0, n - 1) + "…" : s; }
@@ -3588,13 +3590,13 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             }
             case REQ_BACKUP_SAVE: {
                 final Uri u = data.getData();
-                new Thread(new Runnable() { public void run() {
+                Steady.run(this, "Backing up", new Runnable() { public void run() {
                     String msg = "Backup saved";
                     try (OutputStream out = getContentResolver().openOutputStream(u, "wt")) { Backup.write(LibraryActivity.this, out); }
                     catch (Exception e) { msg = "Couldn't save the backup"; }
                     final String m = msg;
                     h.post(new Runnable() { public void run() { Ui.toast(LibraryActivity.this, m); } });
-                } }).start();
+                } });
                 return;
             }
             case REQ_RESTORE: {
@@ -3631,7 +3633,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
 
     void restoreBackup(final org.json.JSONObject o, final int total) {
         showBusy("Restoring…");
-        new Thread(new Runnable() { public void run() {
+        Steady.run(this, "Restoring a backup", new Runnable() { public void run() {
             String msg;
             boolean ok = false;
             try {
@@ -3648,13 +3650,13 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 Ui.init(LibraryActivity.this);
                 recreate();
             } });
-        } }).start();
+        } });
     }
 
     void importUris(final List<Uri> uris, final boolean openAfter) {
         if (uris.isEmpty()) return;
         showBusy(uris.size() == 1 ? "Adding…" : "Adding 1 of " + uris.size() + "…");
-        new Thread(new Runnable() {
+        Steady.run(this, "Adding books", new Runnable() {
             public void run() {
                 final List<String> errors = new ArrayList<>();
                 final List<Store.Book> hidden = new ArrayList<>();      // already here, but hidden: adding one again brings it back
@@ -3663,7 +3665,13 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 for (int i = 0; i < uris.size(); i++) {
                     final int k = i;
                     if (uris.size() > 1) h.post(new Runnable() { public void run() { showBusy("Adding " + (k + 1) + " of " + uris.size() + "…"); } });
-                    Importer.Result r = Importer.importUri(LibraryActivity.this, uris.get(i));
+                    Importer.Result r;
+                    try { r = Importer.importUri(LibraryActivity.this, uris.get(i)); }
+                    catch (Throwable t) {       // one file Android won't hand over doesn't end the others
+                        t.printStackTrace();
+                        r = new Importer.Result();
+                        r.error = "One file couldn't be read";
+                    }
                     if (r.error != null) errors.add(r.error);
                     else {
                         last = r.book;
@@ -3697,7 +3705,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                     }
                 });
             }
-        }).start();
+        });
     }
 
     void showBusy(String s) {

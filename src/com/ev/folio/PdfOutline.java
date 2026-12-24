@@ -508,10 +508,13 @@ public final class PdfOutline {
             Object o = nextRaw();
             if (o instanceof Long) {
                 int save = p;
-                Object g = nextRaw();
+                skipWs();
+                // only a digit can go on to a Ref: reading a list twice at each of its levels would never end in a damaged file
+                Object g = p < end && b[p] >= '0' && b[p] <= '9' ? nextRaw() : null;
                 if (g instanceof Long) {
                     int save2 = p;
-                    Object r = nextRaw();
+                    skipWs();
+                    Object r = p < end && b[p] == 'R' ? nextRaw() : null;
                     if (r instanceof Keyword && "R".equals(((Keyword) r).v)) return new Ref((int) (long) (Long) o, (int) (long) (Long) g);
                     p = save2;
                 }

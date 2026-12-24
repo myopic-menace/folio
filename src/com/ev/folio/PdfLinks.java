@@ -59,10 +59,10 @@ public final class PdfLinks implements Closeable {
         return l;
     }
 
-    private Map<String, Object> page(int i) throws IOException { return i < 0 || i >= refs.size() || refs.get(i) == null ? null : PdfOutline.dict(doc.resolve(refs.get(i))); }
+    Map<String, Object> page(int i) throws IOException { return i < 0 || i >= refs.size() || refs.get(i) == null ? null : PdfOutline.dict(doc.resolve(refs.get(i))); }
 
     /** A page's own setting, or the one it has from the group of pages it is in. */
-    private Object inherited(Map<String, Object> p, String key) throws IOException {
+    Object inherited(Map<String, Object> p, String key) throws IOException {
         for (int up = 0; p != null && up < 40; up++) {
             Object v = doc.resolve(p.get(key));
             if (v != null) return v;
@@ -87,7 +87,7 @@ public final class PdfLinks implements Closeable {
     private static double[] upright(double[] r) { return new double[]{Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3])}; }
 
     /** The part of the paper that is shown (left, bottom, right, top) and the quarter turns it is shown with. */
-    private double[] frame(Map<String, Object> p) throws IOException {
+    double[] frame(Map<String, Object> p) throws IOException {
         double[] m = numbers(inherited(p, "MediaBox"), 4), c = numbers(inherited(p, "CropBox"), 4);
         m = m == null ? new double[]{0, 0, 612, 792} : upright(m);
         if (m[2] <= m[0] || m[3] <= m[1]) m = new double[]{0, 0, 612, 792};

@@ -46,8 +46,8 @@ final class Pace {
 
     /** "12 min", "2 h 10 min"; longer times are rounded, the pace isn't known to the minute. */
     static String say(int min) {
-        if (min < 60) return (min < 20 ? min : Math.round(min / 5f) * 5) + " min";
-        int r = min < 180 ? Math.round(min / 10f) * 10 : Math.round(min / 30f) * 30;
+        if (min < 58) return (min < 20 ? min : Math.round(min / 5f) * 5) + " min";
+        int r = min < 60 ? 60 : min < 180 ? Math.round(min / 10f) * 10 : Math.round(min / 30f) * 30;
         if (r >= 600) return Math.round(r / 60f) + " h";
         return r / 60 + " h" + (r % 60 == 0 ? "" : " " + r % 60 + " min");
     }

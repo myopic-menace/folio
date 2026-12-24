@@ -100,6 +100,11 @@ public class StuckTest {
         r.leave(); r.openSection(2, 0, "c5"); Rig.at(r, 0, 5, 0, 0, 12); Rig.idle(900);
         assertTrue(back(r)); assertEquals(0, r.section); assertEquals(.2f, r.secFrac, 1e-4);
         assertFalse(back(r));
+        // a jump: the bar goes back to where you started, also after a second jump, and leaves by itself
+        Rig.at(r, 0, 5, .2f, 2, 12); r.jumped(); r.goTo(2, 0); Rig.at(r, 0, 5, .5f, 6, 12); r.jumped(); r.goTo(1, 0); Rig.at(r, 0, 5, .1f, 1, 12); Rig.idle(900);
+        Rig.click(Rig.find(r.root, v -> v instanceof TextView && ((TextView) v).getText().toString().equals("Go back"))); Rig.idle(900);
+        assertEquals(0, r.section); assertNull(r.root.findViewWithTag("jumpbar"));
+        Rig.at(r, 0, 5, .2f, 2, 12); r.jumped(); Rig.idle(11000); assertNull(r.root.findViewWithTag("jumpbar"));
     }
 
     // ---- settings ----

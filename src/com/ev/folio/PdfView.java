@@ -331,6 +331,9 @@ public class PdfView extends View {
 
     void changed() {
         int p = pageAt(sy / zoom + getHeight() * 0.3f / zoom);
+        // slides: several fit on the screen, and the one at the top is the one being looked at while half of it shows
+        int first = pageAt(sy / zoom);
+        if (tops != null && first < p && tops[first] + hs[first] * 0.5f >= sy / zoom) p = first;
         if (sy >= maxY() - 1 && count > 0) p = count - 1;
         if (p != curPage) { curPage = p; listener.onPage(p, count); }
         invalidate();

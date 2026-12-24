@@ -705,7 +705,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         foot.setTag("foot");
         // while scrolling, the text runs on underneath: the page's own colour comes up behind the footer
         footFade = new View(this);
-        root.addView(footFade, new FrameLayout.LayoutParams(-1, Ui.dp(58), Gravity.BOTTOM));
+        root.addView(footFade, new FrameLayout.LayoutParams(-1, Ui.dp(32) + footRight.getLineHeight() * 2, Gravity.BOTTOM));   // solid up to the top of its words
         root.addView(foot, fl);
         applyThemeColors();
 
@@ -907,7 +907,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         root.setBackgroundColor(bg);
         web.setBackgroundColor(bg);
         footFade.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[]{bg, bg, Ui.alpha(bg, 0xD0), Ui.alpha(bg, 0)}));
+                new int[]{bg, bg, bg, Ui.alpha(bg, 0xB0), Ui.alpha(bg, 0)}));
         footFade.setVisibility(paged() ? View.GONE : View.VISIBLE);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bg));
         boolean light = st.theme() >= 2;

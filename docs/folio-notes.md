@@ -26,7 +26,20 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no permissions 
 - 3.2.3: deep audit with page tests, damaged files and LibreOffice comparisons (details below).
 - 3.3: search and highlights in PDFs, sharing several files, the screen may sleep (details below).
 - 3.4: links in PDFs, Back returns from a link, all highlights shared at once (details below).
+- 3.4.1: a page turn saves only the place (`Store.savePlace`, `place.json`), not the whole library; the next full save takes it over.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
+
+## 3.4.2 — fine audit (Dec 24 2026)
+
+What was fixed: `releases/notes-3.4.2.md`. Rules that came out of it:
+- **Sync and `BookEdit`** share `BookEdit.changedSince`: what a folder listing said about a book Folio changed after the listing began doesn't count. `srcSize` follows the file when somebody else replaces it (`Sync.scan`), never when Folio writes.
+- **A write that fails**: `replace` only says "the original was put back" when the size on disk proves it. Plain "writing failed" means the good copy went to Undo (`keep`).
+- **Pictures**: Android's decoder ignores the camera's turn. Everything decoded to be shown or saved goes through `BookEdit.upright(bitmap, ImageInfo.orientation(bytes))`.
+- **OPF**: an ISBN Folio adds has the id `folio-isbn`, so it counts even when the book's own id is an ISBN too.
+- **Notes**: a heading's text is what people read (`words(inline(..))`), its id is still made the old way, because folds and links use it.
+- **folio.js `addHls`** marks a chapter's highlights from the last to the first with one index; overlapping ones go one at a time. `lowerOf` lowers one character at a time, as `TextIndex.lower` does.
+- **Floating bars** over the list need `Ui.solid`, or a tap beside their buttons reaches the book underneath. Not `setClickable`: screen readers would announce the bar as a button.
+- **Xlsx** keeps only the cells it will show; the space they share ends in a message, never in a sheet that is silently missing.
 
 ## 3.4 — links (Dec 23 2026)
 

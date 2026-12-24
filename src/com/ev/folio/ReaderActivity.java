@@ -92,7 +92,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     boolean barsShown;
     int cutTop, cutLeft, cutRight, sysTop, sysBottom;
     final Handler h = new Handler(Looper.getMainLooper());
-    final Runnable saveLater = new Runnable() { public void run() { if (!isFinishing() && !isDestroyed()) savePos(); } };       // leaving the book has saved the place already
+    /** Not once the book is being left: that saved the place already, and it may be open again by now. */
+    final Runnable saveLater = new Runnable() { public void run() { if (!isFinishing() && !isDestroyed() && keepPos()) st.savePlace(book); } };
     // search
     String lastQuery = "";
     final List<TextIndex.Hit> hits = new ArrayList<>();
@@ -927,8 +928,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         else openSection(idx, f, null);
     }
 
-    void savePos() {
-        if (book == null || sections.isEmpty()) return;
+    void savePos() { if (keepPos()) st.save(); }
+
+    /** Puts where you are into the book; saving it is up to the caller. */
+    boolean keepPos() {
+        if (book == null || sections.isEmpty()) return false;
         book.pos = section + ":" + secFrac;
         String w = placeTitle();
         book.where = w != null && !w.equals(book.title) ? w : "";
@@ -936,7 +940,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         book.progress = g;
         if (g >= 0.999f && section == sections.size() - 1) book.finished = book.finished || false;
         book.opened = System.currentTimeMillis();
-        st.save();
+        return true;
     }
 
     @Override public void onUserInteraction() { super.onUserInteraction(); if (awake != null) awake.touched(); }

@@ -28,7 +28,8 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     /** Reads the PDF's words; null on a phone that can't (before Android 15), where search and picking words aren't offered. */
     PdfText words;
     final Runnable hidePill = new Runnable() { public void run() { pill.animate().alpha(0).setDuration(300).start(); } };
-    final Runnable saveLater = new Runnable() { public void run() { if (!isFinishing() && !isDestroyed()) save(); } };
+    /** Not once the book is being left: that saved the place already, and it may be open again by now. */
+    final Runnable saveLater = new Runnable() { public void run() { if (!isFinishing() && !isDestroyed() && keepPos()) st.savePlace(book); } };
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -270,8 +271,11 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 .withEndAction(new Runnable() { public void run() { v.setVisibility(View.INVISIBLE); } }).start();
     }
 
-    void save() {
-        if (book == null || pdf == null || count == 0) return;
+    void save() { if (keepPos()) st.save(); }
+
+    /** Puts where you are into the book; saving it is up to the caller. */
+    boolean keepPos() {
+        if (book == null || pdf == null || count == 0) return false;
         book.pos = pdf.currentPage() + ":" + pdf.pageOffset();
         book.where = "Page " + (pdf.currentPage() + 1) + " of " + count;
         book.progress = pdf.progress();
@@ -281,7 +285,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             book.finished = true;
             Ui.toast(this, "Finished — nice.");
         }
-        st.save();
+        return true;
     }
 
     @Override public void onUserInteraction() { super.onUserInteraction(); if (awake != null) awake.touched(); }

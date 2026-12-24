@@ -81,7 +81,7 @@ public final class Sync {
     static Result scan(final Context c) {
         Store st = Store.get(c);
         Result r = new Result();
-        long began = android.os.SystemClock.uptimeMillis();
+        long began = System.nanoTime();
         Set<String> held = new HashSet<>();
         for (UriPermission p : c.getContentResolver().getPersistedUriPermissions()) if (p.isReadPermission()) held.add(p.getUri().toString());
         List<Entry> all = new ArrayList<>();
@@ -129,8 +129,8 @@ public final class Sync {
                         // the file changed on disk (new cover, fixed metadata…): read it again
                         if (!redescribe.contains(b)) redescribe.add(b);
                         changedFiles.add(b.id);
-                        // another file by the same name: it is known by its own size from now on (not when Folio keeps the original it changed)
-                        if (b.size != e.size && !BookEdit.canUndo(c, b)) b.srcSize = e.size;
+                        // another file by the same name: it is known by its own size from now on
+                        if (b.size != e.size) b.srcSize = e.size;
                         b.size = e.size; b.mtime = e.mtime; b.srcName = e.name;
                         r.changed = true;
                     }

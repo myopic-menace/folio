@@ -102,11 +102,11 @@ final class BookEdit {
     private static final java.util.Set<String> working = new java.util.HashSet<>();
 
     static boolean claim(Store.Book b) { synchronized (working) { return working.add(b.id); } }
-    static void release(Store.Book b) { synchronized (working) { working.remove(b.id); written.put(b.id, android.os.SystemClock.uptimeMillis()); } }
+    static void release(Store.Book b) { synchronized (working) { working.remove(b.id); written.put(b.id, System.nanoTime()); } }
     /** When Folio last finished with a book's file, so a folder check that began before then doesn't take the change for someone else's. */
     private static final java.util.Map<String, Long> written = new java.util.HashMap<>();
-    static boolean changedSince(Store.Book b, long when) {
-        synchronized (working) { Long t = written.get(b.id); return working.contains(b.id) || (t != null && t >= when); }
+    static boolean changedSince(Store.Book b, long when) {       // System.nanoTime()
+        synchronized (working) { Long t = written.get(b.id); return working.contains(b.id) || (t != null && t - when >= 0); }
     }
 
     static String apply(Context c, Store.Book b, Job job) {
@@ -214,7 +214,7 @@ final class BookEdit {
                     // said to be back only when all of it is
                     return restore != null && putBack(cr, u, restore, c) ? "writing failed — the original was put back" : "writing failed";
                 }
-                if (sm != null) { b.size = sm[0]; b.mtime = sm[1]; }
+                if (sm != null) { b.size = sm[0]; b.mtime = sm[1]; } else b.size = src.length();
             } else {
                 File dst = new File(b.file);
                 File tmp = new File(b.file + ".new");

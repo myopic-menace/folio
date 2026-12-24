@@ -95,6 +95,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     FrameLayout root;
     WebView web;
     LinearLayout topBar, bottomBar;
+    View footFade;
     TextView footLeft, footRight, barTitle, barChapter, barPct;
     Slider slider;
     View bookmarkBtn;
@@ -158,6 +159,16 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     /** The book did open: it is now the one to continue reading. */
     void opened() {
+        if (!st.prefs.contains("tap_told")) {
+            boolean first = true;
+            synchronized (st) { for (Store.Book b : st.books) if (b != book && b.opened > 0 || b.progress > 0.001f) first = false; }
+            st.put("tap_told", true);
+            if (first) h.postDelayed(new Runnable() { public void run() {
+                if (isFinishing() || isDestroyed() || barsShown) return;
+                int t = st.prefs.getInt("tapmode", 0);
+                Ui.toast(ReaderActivity.this, !paged() || sheet || t != 0 ? "Tap the middle of the page for the menu" : "Tap the middle for the menu, the right edge for the next page, the left edge to go back");
+            } }, 1200);
+        }
         book.opened = System.currentTimeMillis();
         st.save();
     }
@@ -284,7 +295,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         String last = null;
         for (Section s : sections) {
             int n = s.entries.length;
-            s.title = n > 0 ? toc.get(s.entries[0]).title : last;
+            // a part and its first chapter often lead to the same spot: the chapter's name says more
+            s.title = n == 0 ? last : toc.get(s.entries[split(s) ? 0 : n - 1]).title;
             if (n > 0) last = toc.get(s.entries[n - 1]).title;
         }
     }
@@ -299,7 +311,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     /** The contents entry the reader is in, or -1. */
     int entryNow() {
         Section s = sections.get(section);
-        if (!split(s)) return s.entries.length > 0 ? s.entries[0] : entryBefore(section);
+        if (!split(s)) return s.entries.length > 0 ? s.entries[s.entries.length - 1] : entryBefore(section);
         return head >= 0 && head < s.entries.length ? s.entries[head] : entryBefore(section);
     }
 
@@ -574,8 +586,41 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         return 0xFF000000 | (r << 16) | (g << 8) | bl;
     }
 
+    /** How long the rest takes, learned from this book's own pages. */
+    Pace pace = new Pace("");
+    /** What the footer adds: 0 nothing, 1 the time left in the chapter, 2 in the book. */
+    int footTime() { return st.prefs.getInt("foottime", 0); }
+
+    /** "12 min", or null while it can't be told. */
+    String timeLeft(boolean ofBook) {
+        if (cum == null || sections.isEmpty() || deck || sheet) return null;
+        double at = cum[section] + secFrac * sections.get(section).size, end = total;
+        if (!ofBook) {
+            int last = section;
+            if (paged() && pages > 0) {
+                Section s = sections.get(section);
+                if (headEnd >= 0 && headEnd < pages - 1 && split(s)) end = cum[section] + (headEnd + 1) / (double) pages * s.size;
+                else end = -1;
+            } else end = -1;
+            if (end < 0) {
+                while (last + 1 < sections.size() && entryNow() >= 0 && sections.get(last + 1).entries.length == 0 && samePart(sections.get(section).path, sections.get(last + 1).path)) last++;
+                end = cum[last + 1];
+            }
+        }
+        int m = pace.minutes(Math.max(0, end - at));
+        return m < 0 ? null : Pace.say(m);
+    }
+
+    void learnPace() {
+        if (cum == null || deck || sheet || Sheet.current != null) { pace.stop(); return; }
+        long size = sections.get(section).size;
+        double seenNow = (paged() && pages > 0 ? 1.0 / pages : Math.max(0, secEnd - secFrac)) * size;
+        if (pace.at(cum[section] + secFrac * size, seenNow, SystemClock.elapsedRealtime())) st.prefs.edit().putString("pace_" + book.id, pace.keep()).apply();
+    }
+
     // ---------------- ui ----------------
     void buildUi() {
+        pace = new Pace(st.prefs.getString("pace_" + book.id, ""));
         root = new FrameLayout(this);
         int bg = Color.parseColor(theme()[0]);
         root.setBackgroundColor(bg);
@@ -658,6 +703,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         fl.leftMargin = fl.rightMargin = footSide();
         fl.bottomMargin = Ui.dp(16);
         foot.setTag("foot");
+        // while scrolling, the text runs on underneath: the page's own colour comes up behind the footer
+        footFade = new View(this);
+        root.addView(footFade, new FrameLayout.LayoutParams(-1, Ui.dp(32) + footRight.getLineHeight() * 2, Gravity.BOTTOM));   // solid up to the top of its words
         root.addView(foot, fl);
         applyThemeColors();
 
@@ -804,7 +852,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         @Override public ActionMode startActionMode(ActionMode.Callback cb) { return super.startActionMode(new SelMenu(cb)); }
     }
 
-    static final int M_HL = 0x7f0f01, M_NOTE = 0x7f0f02, M_LOOK = 0x7f0f03;
+    static final int M_HL = 0x7f0f01, M_NOTE = 0x7f0f02, M_LOOK = 0x7f0f03, M_FIND = 0x7f0f04;
 
     class SelMenu extends ActionMode.Callback2 {
         final ActionMode.Callback base;
@@ -814,18 +862,20 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             menu.add(Menu.NONE, M_HL, 0, "Highlight");
             menu.add(Menu.NONE, M_NOTE, 1, "Note");
             menu.add(Menu.NONE, M_LOOK, 2, "Look up");
+            menu.add(Menu.NONE, M_FIND, 3, note ? "Find in document" : "Find in book");
             return r;
         }
         @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return base.onPrepareActionMode(mode, menu); }
         @Override public boolean onActionItemClicked(final ActionMode mode, MenuItem item) {
             final int id = item.getItemId();
-            if (id != M_HL && id != M_NOTE && id != M_LOOK) return base.onActionItemClicked(mode, item);
+            if (id != M_HL && id != M_NOTE && id != M_LOOK && id != M_FIND) return base.onActionItemClicked(mode, item);
             web.evaluateJavascript("window.F&&F.selInfo()", new ValueCallback<String>() { public void onReceiveValue(String v) {
                 mode.finish();
                 js("F.clearSel()");
                 JSONObject info = parseJsJson(v);
                 if (info == null) return;
                 if (id == M_LOOK) { Marks.lookUp(ReaderActivity.this, info.optString("text")); return; }
+                if (id == M_FIND) { searchSheet(Marks.findable(info.optString("text"))); return; }
                 Store.Highlight hl = addHighlight(info, "y");
                 if (id == M_NOTE) highlightSheet(hl, true);
             } });
@@ -856,6 +906,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         int bg = Color.parseColor(t[0]);
         root.setBackgroundColor(bg);
         web.setBackgroundColor(bg);
+        footFade.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{bg, bg, bg, Ui.alpha(bg, 0xB0), Ui.alpha(bg, 0)}));
+        footFade.setVisibility(paged() ? View.GONE : View.VISIBLE);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bg));
         boolean light = st.theme() >= 2;
         WindowInsetsController ic = Ui.insets(this);
@@ -938,6 +991,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             if (sections.size() == 1) extra = "Page " + (page + 1) + " of " + pages + "   ";
             else if (left > 0) extra = left + (left == 1 ? " page" : " pages") + " left   ";
         }
+        String time = timeLeft(sections.size() == 1 && toc.isEmpty());
+        if (time != null && Ui.pct(g) < 100) extra = (sections.size() == 1 ? extra : "") + time + " left   ";      // the pages left are in Contents
+        if (sections.size() > 1 && !deck && getResources().getConfiguration().fontScale > 1.6f) extra = "";        // the chapter's name needs the room
         Ui.setTextSteady(barPct, extra + Ui.pct(g) + "%");
         slider.setValue(g);
         boolean marked = currentBookmark() != null;
@@ -962,6 +1018,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         int pct = Ui.pct(globalProgress());
         String right = deck && pages > 0 ? (page + 1) + " / " + pages
                 : paged() && pages > 1 && sections.size() == 1 ? (page + 1) + " / " + pages + "  ·  " + pct + "%" : pct + "%";
+        String time = footTime() == 0 || pct >= 100 ? null : timeLeft(footTime() == 2);
+        if (time != null) right = time + " left  ·  " + right;
         if (st.prefs.getBoolean("clock", false)) right = clockText() + "     " + right;
         Ui.setTextSteady(footRight, right);
     }
@@ -1031,6 +1089,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void next() {
         if (turning()) return;
         if (section < sections.size() - 1) openSection(section + 1, 0, null);
+        else if (byJump) byJump = false;        // the slider brought you to the end: that isn't having read it
         else if (!book.finished && globalProgress() >= 0.995f) { book.finished = true; book.progress = 1f; st.save(); Ui.toast(this, "Finished — nice."); }
     }
 
@@ -1040,6 +1099,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     void js(String code) { web.evaluateJavascript("window.F&&(" + code + ")", null); }
 
     void pushCss() {
+        if (footFade != null) footFade.setVisibility(paged() ? View.GONE : View.VISIBLE);
         // for the page that is loading first, so whichever of the two it sees is up to date
         try {
             JSONObject o = new JSONObject(paramsJson);
@@ -1070,6 +1130,25 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             else openSection(idx, f, null);
         } });
         way.leave(section + ":" + secFrac, "where you were");
+    }
+
+    /** The place before a jump, for the bar that goes back there. */
+    JumpBar jumps;
+    /** The page on the screen was jumped to; turning one makes it reading again. */
+    boolean byJump;
+
+    /** Call before a jump to somewhere else in the book. */
+    void jumped() {
+        pace.stop();
+        byJump = true;
+        if (sections.isEmpty() || cum == null || turning()) return;
+        if (jumps == null) jumps = new JumpBar(this, root);
+        String where = deck && pages > 0 ? "slide " + (page + 1) : paged() && pages > 0 && sections.size() == 1 ? "page " + (page + 1) : Ui.pct(globalProgress()) + "%";
+        jumps.left(section + ":" + secFrac, "You were " + (where.endsWith("%") ? "at " : "on ") + where, new JumpBar.To() { public void back(String pos) {
+            String[] a = pos.split(":");
+            pace.stop();
+            goTo(Integer.parseInt(a[0]), Float.parseFloat(a[1]));
+        } });
     }
 
     void jumpToGlobal(float g) {
@@ -1108,6 +1187,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (awake != null) awake.pause();
         h.removeCallbacks(saveLater);
         savePos();
+        pace.stop();
         if (tick != null) { try { unregisterReceiver(tick); } catch (Exception ignored) {} tick = null; }
     }
 
@@ -1214,8 +1294,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         @JavascriptInterface public void onPos(final float f, final float end, final int pg, final int pgs) {
             h.post(new Runnable() { public void run() {
                 if (turning()) return;
+                if (byJump && pages > 0 && pgs == pages && pg == page + 1) byJump = false;
                 secFrac = f; secEnd = end; page = pg; pages = pgs;
                 if (way != null) way.at(cum[section] + f * sections.get(section).size, WAY);
+                learnPace();
                 updateFooter();
                 if (barsShown) updateBars();
                 h.removeCallbacks(saveLater);
@@ -1396,6 +1478,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         int k = p;
                         while (k < items.size() && items.get(k).spine < 0) k++;
                         Sheet.dismissCurrent();
+                        if (k < items.size()) jumped();
                         if (k < items.size()) openSection(items.get(k).spine, 0, items.get(k).frag);
                         else Ui.toast(ReaderActivity.this, "This entry doesn't lead to a page");
                     }
@@ -1454,7 +1537,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         Store.Bookmark b = items.get(p);
                         Sheet.dismissCurrent();
                         String[] x = b.pos.split(":");
-                        try { goTo(Integer.parseInt(x[0]), Float.parseFloat(x[1])); } catch (Exception ignored) {}
+                        try { jumped(); goTo(Integer.parseInt(x[0]), Float.parseFloat(x[1])); } catch (Exception ignored) {}
                     }
                 });
                 c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
@@ -1616,6 +1699,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             public void toggled(boolean on) { st.put("volkeys", on); } }));
         c.addView(Sheet.toggleRow(this, "Clock & battery in footer", null, st.prefs.getBoolean("clock", false), new Sheet.OnToggle() {
             public void toggled(boolean on) { st.put("clock", on); updateTick(); updateFooter(); } }));
+        if (!sheet && !deck) {
+            View tl = choiceRow("Time left in footer", new String[]{"Off", "Chapter", "Book"}, footTime(), new Pick() { public void pick(int i) { st.put("foottime", i); updateFooter(); } });
+            tl.setTag(Sheet.ROW);
+            c.addView(tl);
+        }
         if (!sheet) {
             View tz = choiceRow("Tap zones", new String[]{"Back · Next", "All next", "Next · Back"}, st.prefs.getInt("tapmode", 0), new Pick() { public void pick(int i) { st.put("tapmode", i); pushOpts(); } });
             tz.setTag(Sheet.ROW);
@@ -1812,6 +1900,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     }
 
     Store.Highlight addHighlight(JSONObject info, String color) {
+        for (Store.Highlight x : book.highlights) if (x.sec == section && x.start == info.optInt("start", -1) && x.end == info.optInt("end", -1)) return x;      // marked already
         Store.Highlight h = new Store.Highlight();
         h.id = "h" + Long.toString(System.currentTimeMillis(), 36);
         h.sec = section;
@@ -1875,6 +1964,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     }
 
     void goToHighlight(Store.Highlight hl) {
+        jumped();
         if (hl.sec == section) js("F.goHl(" + JSONObject.quote(hl.id) + "," + hl.start + ")");
         else { pendingOffset = hl.start; pendingHl = hl.id; openSection(hl.sec, 0, null); }
     }
@@ -1903,10 +1993,13 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         return t;
     }
 
-    void searchSheet() {
+    void searchSheet() { searchSheet(null); }
+
+    /** With words to look for, it looks at once and leaves the keyboard down. */
+    void searchSheet(final String ask) {
         final LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        final EditText et = Marks.searchField(this, note ? "Search in this document" : "Search in this book", lastQuery);
+        final EditText et = Marks.searchField(this, note ? "Search in this document" : "Search in this book", ask != null ? ask : lastQuery);
         LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
         el.leftMargin = el.rightMargin = Ui.dp(20);
         c.addView(et, el);
@@ -1936,6 +2029,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 searchSeq++;        // a search still running must not change the results under the pill
                 hideKeyboard(et);
                 Sheet.dismissCurrent();
+                jumped();
                 goToHit(p);
             }
         });
@@ -1953,11 +2047,12 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         });
         if (!hits.isEmpty()) status.setText(statusText());
         Sheet.show(this, root, c, web).onDismiss(new Runnable() { public void run() { hideKeyboard(et); h.removeCallbacks(run[0]); } });
+        if (ask != null) { run[0].run(); return; }
+        if (hitIdx > 2) lv.setSelectionFromTop(hitIdx, Ui.dp(60));
         et.requestFocus();
         et.postDelayed(new Runnable() { public void run() {
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
         } }, 280);
-        if (hitIdx > 2) lv.setSelectionFromTop(hitIdx, Ui.dp(60));
     }
 
     static final String SEARCH_HINT = "Finds a word or a phrase. Tap a result to go to its page.";
@@ -2043,6 +2138,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
      * the first lines of the page, the pill goes to the bottom instead (above the dock while that is shown).
      */
     void placeHitPill() {
+        placePill();
+        if (jumps != null) jumps.place();
+    }
+
+    void placePill() {
         if (hitPill == null || topBar == null) return;
         int top = Math.max(cutTop, sysTop) + Ui.dp(8), tall = Ui.dp(52);
         int underBar = Math.max(cutTop, sysTop) + Ui.dp(10 + 44 + 10);
@@ -2279,6 +2379,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 case MotionEvent.ACTION_UP:
                     drag = -1;
                     value = v;
+                    jumped();
                     jumpToGlobal(Math.min(v, 0.9995f));
                     invalidate();
                     return true;

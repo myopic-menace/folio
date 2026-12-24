@@ -411,6 +411,17 @@ final class Xlsx {
         int digits = String.valueOf(maxRow).length();
         double rhW = Math.max(2.1, digits * 0.62 + 1.0);
         double tw = rhW;
+        // letters here are a little wider than Excel's: a column whose numbers just don't fit grows by up to half before they get smaller
+        double[] wants = new double[maxCol + 1];
+        for (Map.Entry<Integer, TreeMap<Integer, Cell>> re : rows.entrySet()) for (Map.Entry<Integer, Cell> ce : re.getValue().entrySet()) {
+            int c = ce.getKey();
+            if (c < 1 || c > maxCol || visIdx[c] < 0 || !hasValue(ce.getValue()) || mergeAt.containsKey(key(re.getKey(), c))) continue;
+            Xf xf = ce.getValue().s >= 0 && ce.getValue().s < xfs.size() ? xfs.get(ce.getValue().s) : null;
+            if (xf != null && xf.wrap) continue;
+            String[] val = display(ce.getValue(), xf);
+            if ("r".equals(val[1])) wants[c] = Math.max(wants[c], ((val[0].length() * 0.56 + 0.62) * PX_EM - 5) / 7.5);
+        }
+        for (int c = 1; c <= maxCol; c++) if (wants[c] > colW[c] && colW[c] > 3) colW[c] = Math.min(wants[c], colW[c] * 1.5);
         for (int c = 1; c <= maxCol; c++) if (visIdx[c] >= 0) tw += (colW[c] * 7.5 + 5) / PX_EM;
         o.append("<div class=\"sheetbox\"><div class=\"xlwrap\"><table class=\"xl").append(grid ? "" : " nogrid").append("\" style=\"width:").append(Ooxml.f(tw)).append("em\">");
         o.append("<colgroup><col style=\"width:").append(Ooxml.f(rhW)).append("em\">");

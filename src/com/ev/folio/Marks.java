@@ -240,6 +240,12 @@ final class Marks {
         return sb.toString();
     }
 
+    /** Picked words as something to search for: one line, without the comma or quote mark that was picked along. */
+    static String findable(String s) {
+        String t = TextIndex.normalize(s == null ? "" : s).trim().replaceAll("^[\\s\"'\u201c\u201d\u2018\u2019(\\[]+|[\\s\"'\u201c\u201d\u2018\u2019)\\].,;:!?]+$", "");
+        return t.length() > 120 ? t.substring(0, 120) : t;
+    }
+
     /** A text short enough to hand to another app. */
     static String fits(String s) {
         if (s.length() <= MOST_SHARED) return s;

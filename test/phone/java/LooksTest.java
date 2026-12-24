@@ -90,6 +90,8 @@ public class LooksTest {
         r.settingsSheet(); open("text-and-page"); r.moreSheet(); open("more-settings");
         r.searchSheet(); Rig.idle(900); ((EditText) Rig.find(Sheet.current.content, v -> v instanceof EditText)).setText("nobody"); Rig.settle(); open("search");
         r.goToHit(1); Rig.idle(1500); looks.check("result-and-bars"); r.toggleBars(); Rig.idle(1200); looks.check("result");
+        r.jumped(); Rig.idle(1200); looks.check("jumped"); r.toggleBars(); Rig.idle(1200); looks.check("jumped-and-bars"); r.toggleBars(); r.jumps.hide(); Rig.idle(900);
+        Store.get(r).put("foottime", 1); r.pace = new Pace("900:30"); r.updateFooter(); Rig.settle(); looks.check("time-left");
         r.leave(); r.openSection(2, 0, "c5"); Rig.at(r, 0, 5, 0, 0, 12); Rig.idle(900); looks.check("after-a-link");
         done();
     }
@@ -99,6 +101,7 @@ public class LooksTest {
         org.robolectric.android.controller.ActivityController<PdfActivity> c = Rig.start(PdfActivity.class, new android.content.Intent(l, PdfActivity.class).putExtra("id", "pdf")); c.setup();
         PdfActivity p = c.get(); this.a = p; looks = new Looks(p, set); Rig.edges(p, 0, 0); Rig.idle(100); p.count = 33;
         p.onTap(); Rig.idle(1200); looks.check("bars");
+        p.jumped(); Rig.idle(1200); looks.check("jumped"); p.jumps.hide(); Rig.idle(900);
         p.outline = new ArrayList<>();
         for (int i = 0; i < 8; i++) { PdfOutline.Item it = new PdfOutline.Item(); it.title = "Section " + (i + 1) + (i == 2 ? ". A rather long heading that needs two lines to fit in the list" : ""); it.page = i * 4; it.depth = i % 3 == 1 ? 1 : 0; p.outline.add(it); }
         p.tocSheet(0); open("contents"); p.tocSheet(1); open("no-bookmarks"); p.tocSheet(2); open("no-highlights");
@@ -123,4 +126,8 @@ public class LooksTest {
     @Test @Config(qualifiers = WIDE) public void wideLibrarySheets() throws Exception { librarySheets("wide"); }
     @Test @Config(qualifiers = WIDE) public void wideReading() throws Exception { reading("wide"); }
     @Test @Config(qualifiers = WIDE) public void widePdf() throws Exception { pdf("wide-pdf"); }
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightLibrary() throws Exception { library("tight"); }
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightLibrarySheets() throws Exception { librarySheets("tight"); }
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightReading() throws Exception { reading("tight"); }
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightPdf() throws Exception { pdf("tight-pdf"); }
 }

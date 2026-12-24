@@ -103,7 +103,7 @@ public class OutsideTest {
             assertNull("still says it is busy", a.busy);
         }
         String s = send("note.md", "song.mp3", "list.txt", "locked.epub");
-        assertTrue(s, s.startsWith("Added 2 books. 2 files couldn't be added."));
+        assertTrue(s, s.startsWith("Added 2 books. 2 files couldn't be added: “song.mp3”, “locked.epub”"));
         assertEquals(had + 3, Store.get(a).books.size());
         assertTrue(send().startsWith("Share a file"));
     }

@@ -188,10 +188,30 @@ public final class Ui {
 
     /** Keeps a label on one line: when its place is narrow or the phone's text is large it gets smaller, down to the given share of its size. */
     public static <T extends TextView> T oneLine(T t, float least) {
-        t.setMaxLines(1);   // not setSingleLine, which would let the line run on for ever and never shrink
+        t.setSingleLine(false);     // a single line would run on for ever and never shrink
+        t.setMaxLines(1);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         int max = Math.max(2, Math.round(t.getTextSize())), min = Math.max(1, Math.min(max - 1, Math.round(max * least)));
         t.setAutoSizeTextTypeUniformWithConfiguration(min, max, 1, TypedValue.COMPLEX_UNIT_PX);
+        return t;
+    }
+
+    /** Text of several lines whose longest word is wider than its place gets smaller until the word fits, so no word is broken in two. */
+    public static <T extends TextView> T wholeWords(final T t) {
+        final float full = t.getTextSize();
+        t.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            public void onLayoutChange(View v, int l, int tp, int r, int b, int ol, int ot, int or, int ob) {
+                int room = r - l - t.getPaddingLeft() - t.getPaddingRight();
+                if (room <= 0 || r - l == or - ol) return;
+                android.text.TextPaint p = new android.text.TextPaint(t.getPaint());
+                p.setTextSize(full);
+                float word = 0;
+                for (String s : t.getText().toString().split("\\s+")) word = Math.max(word, p.measureText(s));
+                final float size = word <= room ? full : Math.max(full * 0.6f, full * (room - 1) / word);
+                if (Math.abs(size - t.getTextSize()) < 0.5f) return;
+                t.post(new Runnable() { public void run() { t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size); } });
+            }
+        });
         return t;
     }
 

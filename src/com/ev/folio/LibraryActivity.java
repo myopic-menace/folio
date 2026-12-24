@@ -347,8 +347,15 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     List<Chip> visibleChips() {
         List<String> hidden = st.strList("chips_hidden");
         List<Chip> out = new ArrayList<>();
-        for (Chip c : allChips()) if (!containsIgnoreCase(hidden, c.key)) out.add(c);
+        for (Chip c : allChips()) if (!containsIgnoreCase(hidden, c.key) && !(c.key.equals("pdfs") && !hasFmt("pdf")) && !(c.key.equals("notes") && !hasFmt("md"))) out.add(c);
         return out;
+    }
+
+    /** Is there a book of one of these kinds? */
+    boolean hasFmt(String... fmts) {
+        List<String> l = Arrays.asList(fmts);
+        synchronized (st) { for (Store.Book b : st.books) if (b.shown() && l.contains(b.fmt)) return true; }
+        return false;
     }
 
     static boolean containsIgnoreCase(List<String> l, String k) { for (String s : l) if (s.equalsIgnoreCase(k)) return true; return false; }
@@ -705,11 +712,14 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             mark.addView(Ui.oneLine(done, 0.6f), new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
             addView(mark, new LayoutParams(-1, Ui.dp(20)));
             title = Ui.text(getContext(), "", 14, Ui.TEXT, Ui.SEMI);
-            title.setSingleLine(true);
+            // three across leaves room for five letters when the phone's text is largest: smaller letters, two lines
+            boolean huge = getResources().getConfiguration().fontScale > 1.6f;
+            if (huge) { title.setTextSize(9.5f); title.setLines(2); } else title.setSingleLine(true);
             title.setEllipsize(TextUtils.TruncateAt.END);
             addView(title, new LayoutParams(-1, -2));
             sub = Ui.text(getContext(), "", 12.5f, Ui.TEXT2, Ui.REG);
             sub.setSingleLine(true);
+            if (huge) sub.setTextSize(8.5f);
             sub.setEllipsize(TextUtils.TruncateAt.END);
             LayoutParams sl = new LayoutParams(-1, -2);
             sl.topMargin = Ui.dp(3);
@@ -982,7 +992,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             tcol.addView(kick);
             countText = kick;
         }
-        TextView t = Ui.title(this, "Library", 22);
+        TextView t = Ui.oneLine(Ui.title(this, "Library", 22), 0.6f);
         if (!searching) Ui.onArt(t);
         LinearLayout.LayoutParams ttl = new LinearLayout.LayoutParams(-2, -2);
         ttl.topMargin = Ui.dp(6);
@@ -1142,13 +1152,13 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         // the title is a little wider at 12.5: it may shrink a touch to stay whole before it falls back to the short word
-        TextView lab = Ui.orShort(Ui.oneLine(Ui.kicker(this, "Continue reading", false), 0.88f), "Continue");
+        TextView lab = Ui.orShort(Ui.oneLine(Ui.kicker(this, "Continue reading", false), cf.fontScale > 1.6f ? 0.6f : 0.88f), "Continue");
         col.addView(lab, new LinearLayout.LayoutParams(-1, -2));
-        TextView tt = Ui.text(this, b.title, tight ? 17 : 21, Ui.TEXT, Ui.REG);
-        tt.setMaxLines(tight ? 3 : 2);
+        TextView tt = Ui.text(this, b.title, tight ? (cf.fontScale > 1.6f ? 13 : 17) : 21, Ui.TEXT, Ui.REG);
+        tt.setMaxLines(cf.fontScale > 1.6f && tight ? 5 : tight ? 3 : 2);
         tt.setEllipsize(TextUtils.TruncateAt.END);
         tt.setPadding(0, Ui.dp(6), 0, 0);
-        col.addView(tt);
+        col.addView(tight ? Ui.wholeWords(tt) : tt);
         String where = b.where != null && !b.where.isEmpty() && !b.where.equals(b.title) ? b.where
                 : b.author != null && !b.author.isEmpty() ? b.author : b.kindLabel();
         TextView au = Ui.text(this, where, 13.5f, Ui.TEXT_FROST, Ui.REG);
@@ -1457,7 +1467,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         x.setContentDescription("Stop selecting");
         x.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { endSelection(); } });
         selTop.addView(x);
-        selCount = Ui.oneLine(Ui.heading(this, "", 16), 0.7f);
+        selCount = Ui.oneLine(Ui.heading(this, "", 16), 0.5f);
         selCount.setPadding(Ui.dp(4), 0, 0, 0);
         selTop.addView(selCount, new LinearLayout.LayoutParams(0, -2, 1f));
         // one book chosen: its whole menu (reports, undo, reload, collections…) is a tap away
@@ -1912,7 +1922,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 name.setCompoundDrawables(d, null, null, null);
                 name.setCompoundDrawablePadding(Ui.dp(8));
             }
-            name.setSingleLine(true);
+            name.setMaxLines(getResources().getConfiguration().fontScale > 1.6f ? 2 : 1);
             name.setEllipsize(TextUtils.TruncateAt.END);
             name.setPadding(Ui.dp(4), Ui.dp(14), Ui.dp(4), Ui.dp(14));
             if (ch.key.startsWith("col:")) {
@@ -2196,7 +2206,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         TextView t = Ui.heading(this, b.title, 19);
         t.setMaxLines(2);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        col.addView(t);
+        col.addView(Ui.wholeWords(t));
         String series = b.seriesLabel();
         String by = b.author != null && !b.author.isEmpty() ? b.author : b.kindLabel();
         TextView m = Ui.text(this, by, 14, Ui.TEXT2, Ui.REG);
@@ -2737,15 +2747,15 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             LinearLayout col = new LinearLayout(LibraryActivity.this);
             col.setOrientation(LinearLayout.VERTICAL);
             head = Ui.text(LibraryActivity.this, n == 1 ? "Optimizing" : "Optimizing 1 of " + n, 15, Ui.TEXT, Ui.SEMI);
-            head.setSingleLine(true);
-            col.addView(head);
+            Ui.oneLine(head, 0.6f);
+            col.addView(head, new LinearLayout.LayoutParams(-1, -2));
             name = Ui.text(LibraryActivity.this, "", 13.5f, Ui.TEXT2, Ui.REG);
             name.setSingleLine(true);
             name.setEllipsize(TextUtils.TruncateAt.END);
             name.setPadding(0, Ui.dp(2), 0, 0);
             col.addView(name);
             step = Ui.text(LibraryActivity.this, "Starting", 13.5f, Ui.TEXT3, Ui.REG);
-            step.setSingleLine(true);
+            step.setMaxLines(getResources().getConfiguration().fontScale > 1.6f ? 2 : 1);
             step.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(step);
             top.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -2883,7 +2893,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             else if (first.startsWith("Kept the original: ")) first = first.substring(19);
             String sz = sizeLine(rep);
             TextView sub = Ui.text(this, kind[i] == 1 && sz != null ? sz : kind[i] == 0 ? (b.optReport == null ? "Not optimized yet" : "Nothing to change") : first, 13.5f, Ui.TEXT2, Ui.REG);
-            sub.setSingleLine(true);
+            sub.setMaxLines(getResources().getConfiguration().fontScale > 1.6f ? 3 : 1);
             sub.setEllipsize(TextUtils.TruncateAt.END);
             sub.setPadding(0, Ui.dp(3), 0, 0);
             col.addView(sub);
@@ -3578,6 +3588,19 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         } });
     }
 
+    /** The files these messages are about: "a.pdf", "b.pdf" and 2 more. */
+    static String named(List<String> errors) {
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (String e : errors) {
+            int a = e.indexOf('\u201c'), b = e.lastIndexOf('\u201d');
+            if (a < 0 || b < a || n == 3) continue;
+            sb.append(n++ > 0 ? ", " : "").append(e, a, b + 1);
+        }
+        if (n == 0) return errors.get(0);
+        return sb + (errors.size() > n ? " and " + (errors.size() - n) + " more" : "");
+    }
+
     /** A message bar with an Undo button that goes away by itself after a few seconds. */
     void showUndoBar(String msg, final Runnable onUndo) {
         h.removeCallbacks(hideFileUndo);
@@ -3762,7 +3785,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                         if (!hidden.isEmpty()) st.save();
                         refresh(true);
                         String got = "Added " + fa + (fa == 1 ? " book" : " books"), msg = null;
-                        if (!errors.isEmpty()) msg = (fa > 0 ? got + ". " : "") + (errors.size() == 1 ? errors.get(0) : errors.size() + " files couldn't be added. " + errors.get(0));
+                        if (!errors.isEmpty()) msg = (fa > 0 ? got + ". " : "") + (errors.size() == 1 ? errors.get(0) : errors.size() + " files couldn't be added: " + named(errors));
                         else if (openAfter) {}       // the book opens, which says enough
                         else if (fa == 0) msg = fd == 1 ? "Already in your library" : "All " + fd + " are already in your library";
                         else msg = got + (fo > 0 ? " · optimized " + fo : "") + (fd > 0 ? " · " + fd + " already here" : "");
@@ -3781,9 +3804,12 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             busy.setPadding(Ui.dp(20), Ui.dp(12), Ui.dp(20), Ui.dp(12));
             busy.setElevation(Ui.dp(12));
             Ui.solid(busy);
-            busy.setSingleLine(true);
+            busy.setMaxLines(2);
+            busy.setGravity(Gravity.CENTER);
             busy.setEllipsize(TextUtils.TruncateAt.END);
-            root.addView(busy, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+            FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            bl.leftMargin = bl.rightMargin = Ui.dp(20);
+            root.addView(busy, bl);
             stack();
             busy.setAlpha(0f);
             busy.setTranslationY(Ui.dp(16));

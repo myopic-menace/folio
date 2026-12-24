@@ -776,6 +776,8 @@ final class PdfFlow {
             }
             if (sb.length() + s.length() + 2 >= xs.length) { xs = Arrays.copyOf(xs, xs.length * 2 + s.length()); st = Arrays.copyOf(st, st.length * 2 + s.length()); }
             boolean space = sb.length() > 0 && (apart ? gaps[i] > enough : c.space && gaps[i] > -0.2f || gaps[i] > enough || gaps[i] > narrow && tight(sb, s));
+            // where a word may be cut, inside a line: nothing to see there, and the page doesn't count it
+            if (sb.length() > 0 && sb.charAt(sb.length() - 1) == '\u00ad') sb.setLength(sb.length() - 1);
             byte f = 0;
             if (c.font.bold) f |= BOLD;
             if (c.font.italic) f |= ITALIC;
@@ -1109,6 +1111,8 @@ final class PdfFlow {
             out.addAll(notes);
         }
         shape(out);
+        // a word cut at the end of a paragraph has no second half to be joined to
+        for (Block b : out) { Line l = b.last(); if (l != null && l.text.endsWith("\u00ad")) l.text = l.text.substring(0, l.text.length() - 1) + "-"; }
         return out;
     }
 

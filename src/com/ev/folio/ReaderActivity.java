@@ -1091,6 +1091,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             else if (left > 0) extra = left + (left == 1 ? " page" : " pages") + " left   ";
         }
         else if (flow != null) extra = pdfPage() + "   ";
+        // with very large letters the chapter's name gets the room; the page stands at the foot of the screen
+        if (flow != null && getResources().getConfiguration().fontScale > 1.5f) extra = "";
         String time = timeLeft(sections.size() == 1 && toc.isEmpty());
         if (time != null && Ui.pct(g) < 100) extra = (sections.size() == 1 ? extra : "") + time + " left   ";      // the pages left are in Contents
         if (sections.size() > 1 && !deck && getResources().getConfiguration().fontScale > 1.6f) extra = "";        // the chapter's name needs the room

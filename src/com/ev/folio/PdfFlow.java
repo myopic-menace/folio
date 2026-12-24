@@ -976,7 +976,8 @@ final class PdfFlow {
                 for (Edge o : edges.get(q)) {
                     if (o.top != e.top) continue;
                     float dy = e.top ? o.l.y - e.l.y : (h[q] - o.l.y) - (h[p] - e.l.y);
-                    if (Math.abs(dy) < 5 && o.key.equals(e.key)) a = true;
+                    // "Chapter 2" in large letters, with other numbers a few pages on, begins a chapter
+                    if (Math.abs(dy) < 5 && o.key.equals(e.key) && (e.l.size < body * 1.25f || Math.abs(q - p) <= 2 || o.l.text.equals(e.l.text))) a = true;
                     if (Math.abs(dy) < 2.5f && Math.abs(o.l.size - e.l.size) < 0.6f && o.row == e.row) b = true;
                 }
                 if (a) like++;

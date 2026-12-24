@@ -1,6 +1,8 @@
 html { background: {BG} !important; font-size: {SIZE}px !important; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { color: {TEXT} !important; }
 html.folio-wait body { visibility: hidden; }
+/* pages far from the one being read are measured, not drawn (near() in folio.js) */
+.folio-far, .folio-far * { visibility: hidden !important; }
 body {
   margin: 0 !important; background: transparent !important; max-width: none !important;
   font-size: {SIZE}px !important; line-height: {LH} !important;

@@ -2,6 +2,7 @@ Folio 3.4.8: finding your place again
 
 - **Go back after a jump.** After the slider, Contents, a bookmark, a highlight or a search result, a small bar says where you were and takes you back there. One stray touch on the slider no longer loses your place. It leaves by itself after a few seconds.
 - **PDFs stay zoomed.** A PDF opens again as far zoomed in, and as far to the side, as you left it. While zoomed in, scrolling down no longer drifts sideways.
+- **Pages turn at once in very long chapters.** Books kept in one single file, as many made from PDFs are, took a second or more for every page.
 - **Time left.** The bars, Contents and, if you like, the footer say how long the chapter or the book will take you, learned from your own pace in that book. More settings, "Time left in footer".
 - **Find in book.** Select a word and look for it in the whole book, or the whole PDF.
 - **Scrolling.** When you scroll instead of turning pages, pulling on at the end of a chapter opens the next one, and at the top the one before. The footer no longer has words running through it.

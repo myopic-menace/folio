@@ -34,6 +34,7 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no internet and
 - `Pace` learns bytes (books) or pages (PDFs) per minute, pref `pace_<id>`; `pview_<id>` is a PDF's zoom and sideways place. Both stay out of backups and go with the book (`Store.dropExtras`).
 - `PdfView.changed`: the current page is the one 30% down the screen, unless half of the page at the top still shows (slides).
 - Scrolling: `atEnd`/`atTop` in folio.js; a pull of `PULL` px that started at the end opens the next chapter. A fling that arrives there doesn't.
+- `near()` in folio.js: from 30 pages up, blocks more than ten pages away get `folio-far` (visibility hidden). Chromium compares every drawn page with every other at each turn, so 300 pages took a second. They keep their boxes and text; anything copied out of the page has to lose the class. `test/page/long.js`.
 - `Ui.wholeWords` shrinks a title until its longest word fits. `Ui.oneLine` clears `singleLine` first, else it never shrinks.
 - `LooksTest` "tight" is a 360 by 640 phone with text at 200%.
 

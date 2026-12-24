@@ -185,8 +185,38 @@
     fitTables();
     fitBookTables();
     tame();
-    if (!F.paged) return;
+    BLOCKS = null;
+    if (!F.paged) { near(0); return; }
     F.pages = Math.max(1, Math.round(full(b) / W()));
+  }
+
+  // ---- long chapters ----
+  // The browser compares every page it has to draw with every other one at each turn: a book kept in one file of 300 pages took
+  // a second a turn. So only the pages around the reader are drawn; the rest keeps its place and can be measured and found.
+  var BLOCKS = null, SEEN = null, NEAR = 10;
+  function near(p) {
+    if (F.pages < 30 || !F.paged || SHEET || DECK) {
+      if (SEEN) { var f = document.querySelectorAll('.folio-far'); for (var k = 0; k < f.length; k++) f[k].classList.remove('folio-far'); SEEN = null; }
+      return;
+    }
+    if (BLOCKS && SEEN && Math.abs(p - SEEN[0]) <= NEAR - 4) return;
+    if (!BLOCKS) {
+      BLOCKS = [];
+      var left = body().getBoundingClientRect().left;
+      (function walk(parent) {
+        for (var e = parent.firstElementChild; e; e = e.nextElementSibling) {
+          var r = e.getClientRects();
+          if (!r.length) continue;
+          var a = Math.floor((r[0].left - left + 2) / W()), z = Math.floor((r[r.length - 1].left - left + 2) / W());
+          if (z - a > NEAR && e.firstElementChild) walk(e); else BLOCKS.push([e, a, z]);
+        }
+      })(body());
+    }
+    for (var i = 0; i < BLOCKS.length; i++) {
+      var b = BLOCKS[i], far = b[2] < p - NEAR || b[1] > p + NEAR;
+      if (far !== b[0].classList.contains('folio-far')) b[0].classList.toggle('folio-far', far);
+    }
+    SEEN = [p];
   }
   /** How wide all the pages are together, seen from the first: without a doctype it comes out less by every page turned. */
   function full(b) {
@@ -366,6 +396,7 @@
     var prev = F.page;
     F.page = p;
     var b = body(); if (!b) return;
+    near(p);
     var tf = 'translate3d(' + (-p * W()) + 'px,0,0)';
     clearTimeout(fadeTimer);
     if (anim && P.turn === 1 && prev !== p) {
@@ -927,6 +958,8 @@
     var b = document.createElement('div');
     b.className = 'folio-pop-body';
     b.innerHTML = block.innerHTML;
+    var fars = b.querySelectorAll('.folio-far');       // copied from a page that isn't drawn
+    for (var fi = 0; fi < fars.length; fi++) fars[fi].classList.remove('folio-far');
     var ids = b.querySelectorAll('[id]');
     for (var i = 0; i < ids.length; i++) ids[i].removeAttribute('id');
     var links = b.querySelectorAll('a');

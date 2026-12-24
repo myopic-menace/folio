@@ -77,7 +77,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         back.setContentDescription("Back");
         back.setClickable(true);
         Ui.pressable(back);
-        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (way == null || !way.back()) finish(); } });
         topBar.addView(back, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
         topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         TextView title = barTitle = Ui.heading(this, book.title, 15);

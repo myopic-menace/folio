@@ -35,6 +35,7 @@ table.folio-small td, table.folio-small th { font-size: 1em !important; }
 table.folio-small td, table.folio-small th { width: auto !important; min-width: 0 !important; white-space: normal !important; padding: 0.25em 0.3em !important; }
 table.folio-smaller { font-size: 0.7em !important; }
 table.folio-smaller td, table.folio-smaller th { padding: 0.2em !important; }
+table.folio-loose .folio-long { overflow-wrap: anywhere !important; }
 table.folio-tight td, table.folio-tight th { overflow-wrap: anywhere !important; }
 
 html.folio-paged { height: 100vh; overflow: hidden !important; touch-action: none; }
@@ -52,6 +53,12 @@ html.folio-paged img, html.folio-paged svg, html.folio-paged video {
 }
 html.folio-paged figure, html.folio-paged table, html.folio-paged blockquote { break-inside: avoid-column; }
 html.folio-scroll body { padding: {T}px {M}px {B}px {M}px !important; }
+/* a book can lay out its body in ways that belong to a sheet of paper: the page is Folio's */
+html.folio-book, html.folio-book body { position: static !important; float: none !important; transform: none; min-width: 0 !important; min-height: 0 !important; max-height: none !important; }
+html.folio-book body { display: block !important; column-count: auto !important; column-rule: 0 !important; white-space: normal !important; box-sizing: border-box !important; }
+html.folio-book.folio-scroll, html.folio-book.folio-scroll body { width: auto !important; height: auto !important; overflow: visible !important; columns: auto !important; }
+html.folio-book.folio-scroll { margin: 0 !important; padding: 0 !important; }
+html.folio-book.folio-paged { margin: 0 !important; padding: 0 !important; width: auto !important; max-width: none !important; }
 
 /* ---------- generated docs (Markdown / text) ---------- */
 body.folio-doc { {DOCFONT} }

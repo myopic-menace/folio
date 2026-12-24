@@ -369,6 +369,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         String[] paras = text.split("\n\\s*\n");
         int width = TextHead.width(text);       // lines cut at a fixed width are joined again
         boolean oldWrapped = TextHead.oldWrapped(text);
+        boolean caps = TextHead.byCapitals(text);
         StringBuilder cur = new StringBuilder();
         int idCount = 0, cutCount = 0, was = 0;       // was: how long the part would be with the headings of 3.2.1 and the line breaks of 3.2.2
         for (String p : paras) {
@@ -379,22 +380,48 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 if (was > 60000) { flushText(cur); was = 0; }
                 was += Md.esc(t).length() + 17 + String.valueOf(cutCount++).length();
             }
-            if (cut && TextHead.HEAD.matcher(t).matches()) {
-                String id = "c" + (idCount++);
-                cur.append("<h2 id=\"").append(id).append("\">").append(Md.esc(t)).append("</h2>\n");
-                Epub.Toc tc = new Epub.Toc();
-                tc.title = t.length() > 50 ? t.substring(0, 50) : t; tc.frag = id; tc.spine = sections.size();
-                tc.path = "__doc/" + sections.size() + ".html";
-                toc.add(tc);
-                continue;
-            }
-            cur.append("<p>").append(Md.esc(TextHead.flow(t, width)).replace("\n", "<br>")).append("</p>\n");
+            if (cut && TextHead.HEAD.matcher(t).matches() || TextHead.titled(t) || caps && TextHead.capitals(t)) {
+                // the letters stay the same whether it is a heading or not: highlights count them
+                textHead(cur, "c" + (idCount++), t, Md.esc(TextHead.flow(t, width)).replace("\n", "<br>"));
+                cur.append('\n');
+                if (cut) continue;
+            } else if (width == 0 && t.indexOf('\n') > 0) idCount = textLines(cur, t, idCount, caps);
+            else cur.append("<p>").append(Md.esc(TextHead.flow(t, width)).replace("\n", "<br>")).append("</p>\n");
             if (cut) continue;
             String body = Md.esc(t);
             was += (oldWrapped ? body.replaceAll("\\s*\n\\s*", " ") : body.replace("\n", "<br>")).length() + 8;
             if (was > 120000) { flushText(cur); was = 0; }
         }
         if (cur.length() > 0 || sections.isEmpty()) flushText(cur);
+    }
+
+    /** Starts a chapter in a plain text book, on the page and in the contents. */
+    void textHead(StringBuilder cur, String id, String name, String html) {
+        cur.append("<h2 id=\"").append(id).append("\">").append(html).append("</h2>");
+        Epub.Toc tc = new Epub.Toc();
+        String t = name.replaceAll("\\s+", " ").trim();
+        tc.title = t.length() > 80 ? t.substring(0, 80) : t; tc.frag = id; tc.spine = sections.size();
+        tc.path = "__doc/" + sections.size() + ".html";
+        toc.add(tc);
+    }
+
+    /** Text whose lines are the writer's own, without empty lines between them: a line that names a chapter starts one. Nothing is added between the lines, so highlights stay where they were. */
+    int textLines(StringBuilder cur, String t, int ids, boolean caps) {
+        boolean open = false;
+        for (String l : t.split("\n")) {
+            String x = l.trim();
+            if (x.length() < 80 && (TextHead.HEAD.matcher(x).matches() || caps && TextHead.capitals(x))) {
+                if (open) cur.append("</p>");
+                open = false;
+                textHead(cur, "c" + (ids++), x, Md.esc(l));
+            } else {
+                cur.append(open ? "<br>" : "<p>").append(Md.esc(l));
+                open = true;
+            }
+        }
+        if (open) cur.append("</p>");
+        cur.append('\n');
+        return ids;
     }
 
     void flushText(StringBuilder cur) {
@@ -646,7 +673,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         back.setContentDescription("Back");
         back.setClickable(true);
         Ui.pressable(back);
-        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finish(); } });
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (way == null || !way.back()) finish(); } });
         topBar.addView(back, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
         topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         barTitle = Ui.heading(this, book.title, 15);
@@ -887,7 +914,19 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     }
 
     /** Pages after this one in the chapter. */
-    int pagesLeft() { return Math.max(0, (headEnd >= 0 && split(sections.get(section)) ? headEnd : pages - 1) - page); }
+    int pagesLeft() {
+        Section s = sections.get(section);
+        boolean ends = headEnd >= 0 && headEnd < pages - 1 && split(s);
+        int left = Math.max(0, (headEnd >= 0 && split(s) ? headEnd : pages - 1) - page);
+        if (ends || deck || sheet || pages <= 0 || entryNow() < 0) return left;
+        // a long chapter is often kept in several files, and only the first is in the contents: the others count by their size
+        for (int i = section + 1; i < sections.size() && sections.get(i).entries.length == 0 && samePart(s.path, sections.get(i).path); i++)
+            left += Math.max(1, Math.round(pages * sections.get(i).size / (float) Math.max(1, s.size)));
+        return left;
+    }
+
+    /** Two files with the same name but for its last number: book_split_003.html and book_split_004.html. */
+    static boolean samePart(String a, String b) { return a != null && b != null && a.replaceFirst("[0-9]+(\\.\\w+)?$", "").equals(b.replaceFirst("[0-9]+(\\.\\w+)?$", "")); }
 
     void updateBars() {
         if (sections.isEmpty()) return;
@@ -1012,10 +1051,17 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     /** Returns from a link that was followed. Going on for a good few pages from its target lets go of it (counted as in cum). */
     WayBack way;
+    /** A note is being looked up: the book's place stays at its number in the text until Back, or until you read on from there. */
+    boolean atNote;
+    volatile long notingAt;
     static final double WAY = 15000;
 
     void leave() {
         if (sections.isEmpty()) return;
+        boolean note = SystemClock.uptimeMillis() - notingAt < 1500;
+        notingAt = 0;
+        if (note && (way == null || !way.going())) { savePos(); atNote = true; }
+        else if (!note && (way == null || !way.going())) atNote = false;
         if (way == null) way = new WayBack(this, st, new WayBack.To() { public void back(String pos) {
             String[] a = pos.split(":");
             int idx = Integer.parseInt(a[0]);
@@ -1042,6 +1088,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     /** Puts where you are into the book; saving it is up to the caller. */
     boolean keepPos() {
         if (book == null || sections.isEmpty()) return false;
+        if (atNote && way != null && way.going()) return false;
         String at = section + ":" + secFrac;
         if (turning() && at.equals(book.pos)) return false;       // closed again before the page came: nothing moved, and only the page knows how far down it ends
         book.pos = at;
@@ -1207,6 +1254,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         }
         /** A link to another place in this same chapter is about to be followed. */
         @JavascriptInterface public void leaving() { h.post(new Runnable() { public void run() { leave(); } }); }
+        /** The link about to be followed is a note's number. */
+        @JavascriptInterface public void noting() { notingAt = SystemClock.uptimeMillis(); }
         /** Where the search result just shown ends, in dp from the top: the pill moves out of its way. */
         @JavascriptInterface public void hitAt(final float bottom) {
             h.post(new Runnable() { public void run() { hitBottom = bottom; placeHitPill(); } });
@@ -1319,7 +1368,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             final List<Epub.Toc> items = toc;
             // a part of the book with no entry of its own belongs to the last entry before it
             final int current = deck ? -1 : entryNow();
-            final boolean exact = current >= 0 && items.get(current).spine == section;
+            final boolean exact = current >= 0 && (items.get(current).spine == section || samePart(sections.get(section).path, sections.get(Math.max(0, items.get(current).spine)).path));
             findHeads();
             if (items.isEmpty()) {
                 c.addView(emptyNote(md ? "No headings in this note" : office ? "No headings in this document" : "No table of contents"));

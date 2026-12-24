@@ -16,6 +16,43 @@ final class TextHead {
     /** Up to 3.2.1, which took "Part of me wanted to leave." and "Did" for headings too. A long book is still cut into parts where it was then, because places and highlights count from there. */
     static final Pattern CUT = Pattern.compile("^\\s*((chapter|book|part|letter|section)\\s+([0-9]+|[ivxlcdm]+|[a-z]+)\\b.{0,60}|[ivxlcdm]{1,7}\\.?|prologue|epilogue|preface|introduction)\\s*$", Pattern.CASE_INSENSITIVE);
 
+    /** A chapter's number with its name on the line below ("Chapter 1." / "Mr. Sherlock Holmes"), the way Project Gutenberg writes them. */
+    static boolean titled(String para) {
+        if (para.length() > 150) return false;
+        String[] l = para.split("\n");
+        if (l.length < 2 || l.length > 3 || !HEAD.matcher(l[0]).matches()) return false;
+        for (int i = 1; i < l.length; i++) {
+            String t = l[i].trim();
+            if (t.isEmpty() || t.length() > 70 || !Character.isLetterOrDigit(t.codePointAt(0)) && "\"'\u201c\u2018([".indexOf(t.charAt(0)) < 0 || i == 1 && Character.isLowerCase(t.codePointAt(0))) return false;
+        }
+        String last = l[l.length - 1].trim();
+        // "I" / "Did it." is a line of verse or talk, not a chapter and its name
+        return !(l[0].trim().length() < 5 && last.matches(".*[.,;:]"));
+    }
+
+    /** A name set in capitals on a line of its own. Only asked in a book that names its chapters in no other way. */
+    static boolean capitals(String line) {
+        String t = line.trim();
+        if (t.length() < 4 || t.length() > 60 || t.matches(".*[,;:.\\-*=_]") || t.indexOf('\n') >= 0) return false;
+        int up = 0;
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (Character.isLowerCase(c)) return false;
+            if (Character.isUpperCase(c)) up++;
+        }
+        return up >= 4 && up * 2 > t.length() && !t.matches("(?i)(the\\s+)?end( of .*)?|copyright.*|all rights.*");
+    }
+
+    /** Are the names in capitals this book's chapters? There have to be a few, with a good piece of text to each. */
+    static boolean byCapitals(String text) {
+        int n = 0;
+        for (String l : text.split("\n")) {
+            if (l.length() < 90 && (HEAD.matcher(l).matches())) return false;
+            if (l.length() < 90 && capitals(l)) n++;
+        }
+        return n >= 2 && text.length() / n >= 3000;
+    }
+
     // ---- books whose lines were cut at a fixed width (Project Gutenberg and most old text files) ----
 
     /** The rule up to 3.2.2. It took everything after line 399 for one line, so a long book kept its cut lines. Only counts where a long book is cut into parts, which must stay where it was. */

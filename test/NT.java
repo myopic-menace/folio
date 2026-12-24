@@ -19,6 +19,17 @@ public class NT {
     for (String s : new String[]{"Part of me wanted to leave.", "Did", "Mild", "Mix", "Civil", "Part civil, part not.", "Letter writing was dead.", "Book me a room.", "Section leaders stood up.", "Part a little, then stop.", "Chapter and verse.", ""})
       ok(!head(s), "a sentence: " + s);
 
+    for (String s : new String[]{"Chapter 1.\nMr. Sherlock Holmes", "CHAPTER II\nThe Curse\nof the Baskervilles", "I.\nThe Fog", "Letter 4\n\"To Mrs. Saville\""})
+      ok(TextHead.titled(s), "number and name: " + s.replace("\n", " / "));
+    for (String s : new String[]{"Chapter 1", "I\ndid it.", "I\nDid it.", "Chapter 1\n" + "A very long line that is plainly the start of the story and not the name of a chapter.", "The Fog\nChapter 1"})
+      ok(!TextHead.titled(s), "not a number and name: " + s.replace("\n", " / "));
+    for (String s : new String[]{"MR. SHERLOCK HOLMES", "THE CURSE OF THE BASKERVILLES", "CHAPTER 1: THE FOG"}) ok(TextHead.capitals(s), "capitals: " + s);
+    for (String s : new String[]{"THE END", "WHAT, NOW,", "He said NO", "A. 1", "*****", "NO"}) ok(!TextHead.capitals(s), "not a chapter in capitals: " + s);
+    String far = new String(new char[4000]).replace('\0', 'x');
+    ok(TextHead.byCapitals("ONE NAME\n" + far + "\nTWO NAMES\n" + far), "chapters named in capitals only");
+    ok(!TextHead.byCapitals("ONE NAME\nshort\nTWO NAMES\nshort"), "a sign in capitals is no chapter");
+    ok(!TextHead.byCapitals("Chapter 1\nLOUD NAME\n" + far + "\nOTHER NAME\n" + far), "nor where chapters are numbered");
+
     md("one<br>two<BR/>three<br />", "one<br>two<br>three<br>");
     md("`<br>` stays", "<code>&lt;br&gt;</code> stays");
     md("a \\<br> b", "a \\&lt;br&gt; b");

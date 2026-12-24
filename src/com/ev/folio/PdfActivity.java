@@ -256,7 +256,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         else pace.at(page, 1, android.os.SystemClock.elapsedRealtime());
         int mins = pace.minutes(n - page - pdf.pageOffset());
         pill.setText(numbers().at(page) == null ? (page + 1) + " / " + n : numbers().at(page) + "  (" + (page + 1) + " / " + n + ")");
-        barPage.setText(numbers().place(page) + "   ·   " + Ui.pct(pdf.progress()) + "%" + (mins > 0 && page < n - 1 ? "   ·   " + Pace.say(mins) + " left" : ""));
+        barPage.setText(GoPage.name(this, numbers(), page) + "   ·   " + Ui.pct(pdf.progress()) + "%" + (mins > 0 && page < n - 1 ? "   ·   " + Pace.say(mins) + " left" : ""));
         seek.setProgress(page);
         updateBookmarkIcon();
         if (!barsShown) {

@@ -70,8 +70,15 @@ final class GoPage {
         row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { to.page(p); } });
     }
 
+    /** "Page 23 (33 of 420)"; on a narrow screen or with larger letters only "Page 23". */
+    static String name(Activity a, PdfNumbers n, int page) {
+        android.content.res.Configuration c = a.getResources().getConfiguration();
+        return n.printed != null && c.screenWidthDp / c.fontScale < 340 ? n.name(page) : n.place(page);
+    }
+
     /** Room for a finger on the first line of the bar, taken from the space above it. */
     static void tall(TextView count, View dock) {
+        count.setPadding(count.getPaddingLeft(), Ui.dp(8), count.getPaddingRight(), Ui.dp(5));
         count.setMinHeight(Ui.dp(40));
         count.setGravity(Gravity.CENTER_VERTICAL);
         dock.setPadding(dock.getPaddingLeft(), Ui.dp(5), dock.getPaddingRight(), dock.getPaddingBottom());

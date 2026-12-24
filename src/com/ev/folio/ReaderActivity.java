@@ -1118,11 +1118,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     static final int R_MARKED = 0x7f0f0002;
 
     /** The page of the PDF these words are printed on. */
-    /** The page of the PDF that is on the screen; on a narrow screen or with larger letters only the number printed on it. */
+    /** The page of the PDF that is on the screen. */
     String pdfPage() {
         if (!turning()) guessSeen();
-        android.content.res.Configuration c = getResources().getConfiguration();
-        return c.screenWidthDp / c.fontScale < 340 ? flow.numbers.name(flow.page()) : flow.numbers.place(flow.page());
+        return GoPage.name(this, flow.numbers, flow.page());
     }
 
     float globalProgress() {
@@ -1136,7 +1135,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         int pct = Ui.pct(globalProgress());
         String right = deck && pages > 0 ? (page + 1) + " / " + pages
                 : paged() && pages > 1 && sections.size() == 1 ? (page + 1) + " / " + pages + "  ·  " + pct + "%" : pct + "%";
-        if (flow != null) { if (!turning()) guessSeen(); right = flow.numbers.name(flow.page()) + "  ·  " + pct + "%"; }
+        if (flow != null) { if (!turning()) guessSeen(); right = (flow.numbers.printed == null ? flow.numbers.place(flow.page()) : flow.numbers.name(flow.page())) + "  ·  " + pct + "%"; }
         String time = footTime() == 0 || pct >= 100 ? null : timeLeft(footTime() == 2);
         if (time != null) right = time + " left  ·  " + right;
         if (st.prefs.getBoolean("clock", false)) right = clockText() + "     " + right;

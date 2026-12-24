@@ -44,6 +44,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Reader page checks (badly made books, notes, page counts)
+        run: |
+          npm install --silent --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.55.0
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" CHROME="$(command -v google-chrome)" test/page/run.sh
       - name: Phone checks (looks, numbers, outside the app, getting stuck)
         run: W="$RUNNER_TEMP/phone" test/phone/run.sh
       - name: Keep the pictures when something is wrong

@@ -48,6 +48,9 @@ final class WayBack {
         else if (Math.abs(where - landed) > far) { from.clear(); listen(false); }
     }
 
+    /** Is there a page to return to? */
+    boolean going() { return !from.isEmpty(); }
+
     /** False when there is nowhere to return to. */
     boolean back() {
         if (from.isEmpty()) return false;

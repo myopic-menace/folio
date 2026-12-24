@@ -31,6 +31,13 @@
     for (i = 0; i < ts.length; i++) if (ts[i].offsetWidth > ts[i].parentNode.clientWidth + 1) wide.push(ts[i]);
     for (i = 0; i < wide.length; i++) wide[i].classList.add('tight');
   }
+  /** How wide something is on the page. offsetWidth counts every page it runs over, so a long table seemed too wide and got the smallest letters. */
+  function broad(el) { for (var c = el.getClientRects(), w = 0, i = 0; i < c.length; i++) w = Math.max(w, c[i].width); return w; }
+  /** Marks the cells with a long word in them: those give way before a price or a date is broken in two. */
+  function longWords(t) {
+    var cs = t.querySelectorAll('td, th');
+    for (var i = 0; i < cs.length; i++) cs[i].classList.toggle('folio-long', /[^\s-]{11}/.test(cs[i].textContent));
+  }
   /**
    * A book's table that is wider than the page would run over the next page (or off the screen when scrolling): its
    * letters get smaller first, and if that isn't enough its long words break.
@@ -40,19 +47,134 @@
     if (c.contains('folio-office') || SHEET || DECK || (c.contains('folio-doc') && !F.paged)) return;     // a note's table scrolls sideways there
     var ts = document.querySelectorAll('table'), wide = [], i, k;
     if (!ts.length) return;
-    for (i = 0; i < ts.length; i++) ts[i].classList.remove('folio-small', 'folio-smaller', 'folio-tight');
-    function over(t) { return !t.parentNode.closest('table') && t.offsetWidth > room(t) + 1; }
+    for (i = 0; i < ts.length; i++) ts[i].classList.remove('folio-small', 'folio-smaller', 'folio-loose', 'folio-tight');
+    function over(t) { return !t.parentNode.closest('table') && broad(t) > room(t) + 1; }
     for (i = 0; i < ts.length; i++) if (over(ts[i])) wide.push(ts[i]);
-    var steps = ['folio-small', 'folio-smaller', 'folio-tight'];
-    for (k = 0; k < 3 && wide.length; k++) {
-      for (i = 0; i < wide.length; i++) wide[i].classList.add(steps[k]);
+    var steps = ['folio-small', 'folio-smaller', 'folio-loose', 'folio-tight'];
+    for (k = 0; k < 4 && wide.length; k++) {
+      for (i = 0; i < wide.length; i++) { if (k === 2) longWords(wide[i]); wide[i].classList.add(steps[k]); }
       wide = wide.filter(over);
     }
   }
+  /**
+   * Words of a book that can't be read where its own styles put them: off the page, cut off by a box that is too small,
+   * or on top of each other. Styles made for paper or for a wide screen do that (fixed heights, columns side by side,
+   * places given in pixels). Everything around such words goes back to plain text that follows on; the rest of the
+   * chapter, and every chapter without such words, stays as the book has it.
+   */
+  function tame() {
+    var b = body(), now = laid();
+    if (!root.classList.contains('folio-book') || now === TAMED) return;
+    straighten(b);
+    TAMED = laid();
+  }
+  var TAMED = '';
+  /** What the chapter's layout depends on: a highlight or a second look changes none of it, and then nothing is checked again. */
+  function laid() { var b = body(); return [W(), window.innerHeight, F.paged, F.paged ? full(b) : b.scrollWidth, F.paged ? 0 : root.scrollHeight].join(); }
+  function straighten(b) {
+    for (var pass = 1; pass <= 4; pass++) {
+      var bad = astray(), seen = [], i, n;
+      if (!bad.length) return;
+      for (i = 0; i < bad.length; i++) for (n = bad[i]; n && n !== b && n.nodeType === 1; n = n.parentNode) {
+        if (n.folioPass === pass) break;
+        n.folioPass = pass; seen.push(n);
+      }
+      // read first, then write, so that it is laid out once
+      for (i = 0; i < bad.length; i++) bad[i].folioOwn = pass;
+      var todo = seen.map(function (el) { return plainer(el, pass, el.folioOwn === pass); });
+      for (i = 0; i < seen.length; i++) for (n in todo[i]) seen[i].style.setProperty(n, todo[i][n], 'important');
+      for (i = 0; i < seen.length; i++) if (seen[i].folioPass === pass) seen[i].folioPass = 0;
+    }
+  }
+  /** What has to change about one element for the words in it to stand on the page. */
+  function plainer(el, pass, own) {
+    var s = getComputedStyle(el), o = {}, d = s.display, cell = /^table-|^inline$|ruby|contents/.test(d), wide = W() * 0.15, k;
+    if (s.position === 'absolute' || s.position === 'fixed') {
+      // the page numbers of a printed edition, set in a margin that isn't here
+      if (/^[\s\[({]*(p(age|g)?\.?\s*)?([0-9]{1,4}|[ivxlc]{1,7})[\s\])}]*$/i.test(el.textContent)) return { display: 'none' };
+      o.position = 'static';
+    } else if (s.position === 'relative' && (s.left !== '0px' || s.top !== '0px')) o.position = 'static';
+    if (s.transform !== 'none') o.transform = 'none';
+    if (/^(nowrap|pre)$/.test(s.whiteSpace)) o['white-space'] = s.whiteSpace === 'pre' ? 'pre-wrap' : 'normal';
+    if (s.writingMode !== 'horizontal-tb') o['writing-mode'] = 'horizontal-tb';
+    if (parseFloat(s.textIndent) < 0) o['text-indent'] = '0';
+    if (parseFloat(s.letterSpacing) > parseFloat(s.fontSize) * 0.4) o['letter-spacing'] = 'normal';
+    if (parseFloat(s.lineHeight) < parseFloat(s.fontSize)) o['line-height'] = '1.4';
+    if (/flex|grid|inline-block|inline-table|flow-root/.test(d) && (own ? pass > 1 || el.children.length || d !== 'inline-block' : true)) o.display = 'block';
+    if (d === 'table-cell') o.width = 'auto';
+    if (cell && !o.display) { if (pass > 2 && d === 'table-cell') o.padding = '0.1em'; return o; }
+    if (s.overflowX !== 'visible' || s.overflowY !== 'visible') o.overflow = 'visible';
+    o.height = 'auto'; o['max-height'] = 'none'; o['min-width'] = '0';
+    if (s.columnCount !== 'auto' || s.columnWidth !== 'auto') o.columns = 'auto';
+    if (s['float'] !== 'none' && (pass > 1 || broad(el) > W() * 0.6)) o['float'] = 'none';
+    if (d !== 'table' || broad(el) > W() * 0.8) o.width = 'auto';
+    for (k = 0; k < 2; k++) {
+      var side = k ? 'right' : 'left', m = parseFloat(s['margin-' + side]) || 0, p = parseFloat(s['padding-' + side]) || 0;
+      if (m < 0) o['margin-' + side] = '0'; else if (m > wide || (pass > 1 && m > 6)) o['margin-' + side] = pass > 1 ? '0.2em' : '1em';
+      if (p > wide || (pass > 1 && p > 6)) o['padding-' + side] = pass > 1 ? '0.3em' : '1em';
+    }
+    return o;
+  }
+  /** The elements whose own words or pictures can't be read where they are. */
+  function astray() {
+    var b = body(), w = W(), H = window.innerHeight, ox = F.paged ? b.getBoundingClientRect().left : 0, oy = F.paged ? 0 : window.scrollY;
+    var out = [], lines = [], boxes = new Map(), r = document.createRange(), n, i, k;
+    function add(el) { if (out[out.length - 1] !== el) out.push(el); }
+    /** The box around el that cuts off what doesn't fit in it, or null. */
+    function cutter(el) {
+      if (!el || el === b) return null;
+      if (boxes.has(el)) return boxes.get(el);
+      var s = getComputedStyle(el), c = s.display !== 'inline' && (s.overflowX !== 'visible' || s.overflowY !== 'visible') ? el.getClientRects() : cutter(el.parentElement);
+      boxes.set(el, c);
+      return c;
+    }
+    function outside(c) {
+      var x = c.left - ox;
+      if (!F.paged) return x < -1 || x + c.width > w + 2 || c.top + oy < -1;
+      var p = Math.floor((x + 1) / w), l = x - p * w;
+      return p < 0 || c.top < -2 || c.bottom > H + 2 || l + c.width > w + 2;
+    }
+    var t = document.createTreeWalker(b, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: function (x) {
+      return x.nodeType === 1 && /^(script|style|svg|math|rt|rp|noscript|template)$/i.test(x.localName) && x.localName !== 'svg' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; } });
+    n = t.nextNode();
+    while (n) {
+      var el = n.nodeType === 1 ? n : n.parentElement, pic = n.nodeType === 1 && /^(img|svg)$/i.test(n.localName);
+      if (pic || (n.nodeType === 3 && /\S/.test(n.data))) {
+        if (pic) r.selectNode(n); else r.selectNodeContents(n);
+        var cs = pic ? n.getClientRects() : r.getClientRects(), cut = cs.length ? cutter(el) : null, wrong = false;
+        for (i = 0; i < cs.length && !wrong; i++) {
+          var c = cs[i];
+          if (c.width < 2 || c.height < 2) continue;
+          if (outside(c)) wrong = true;
+          else if (cut && !pic) {
+            var inside = false;
+            for (k = 0; k < cut.length && !inside; k++) inside = c.left >= cut[k].left - 3 && c.right <= cut[k].right + 3 && c.top >= cut[k].top - c.height * 0.4 && c.bottom <= cut[k].bottom + c.height * 0.4;
+            wrong = !inside;
+          }
+          // lines of one paragraph pushed into each other
+          if (!pic && i && !wrong && c.top > cs[i - 1].top && c.top - cs[i - 1].top < c.height * 0.5 && c.left < cs[i - 1].left + 8 && c.right > cs[i - 1].left + 8) wrong = true;
+        }
+        if (wrong) add(el);
+        if (!pic) for (i = 0; i < cs.length; i++) if (cs[i].width > 1) lines.push([cs[i], el, F.paged ? Math.floor((cs[i].left - ox + 1) / w) : 0]);
+        if (pic && n.localName === 'svg') { n = after(t, n); continue; }
+      }
+      n = t.nextNode();
+    }
+    // words of different elements on top of each other
+    lines.sort(function (p, q) { return p[2] - q[2] || p[0].top - q[0].top; });
+    for (i = 0; i < lines.length; i++) for (k = i + 1; k < lines.length; k++) {
+      var p = lines[i][0], q = lines[k][0], h = Math.min(p.height, q.height);
+      if (lines[k][2] !== lines[i][2] || q.top > p.bottom - h * 0.45) break;
+      if (lines[i][1] !== lines[k][1] && Math.min(p.right, q.right) - Math.max(p.left, q.left) > 5) { out.push(lines[i][1], lines[k][1]); }
+    }
+    return out;
+  }
+  /** The first node after everything in el. */
+  function after(t, el) { for (var n = el; n && n !== t.root; n = n.parentNode) if (n.nextSibling) { t.currentNode = n; var x = t.nextSibling(); if (x) return x; t.currentNode = n; } return null; }
   /** How wide the inside of the block around t is. */
   function room(t) {
-    var p = t.parentNode, s = getComputedStyle(p), w = p === body() ? W() : p.clientWidth;
-    if (!w) return Infinity;                // an inline parent has no width of its own
+    var p = t.parentNode, s = getComputedStyle(p), w = p === body() ? W() : broad(p) - (parseFloat(s.borderLeftWidth) || 0) - (parseFloat(s.borderRightWidth) || 0);
+    if (s.display === 'inline' || w <= 0) return Infinity;                // an inline parent has no width of its own
     return Math.min(w, W()) - (parseFloat(s.paddingLeft) || 0) - (parseFloat(s.paddingRight) || 0);
   }
   function measure() {
@@ -62,8 +184,18 @@
     if (F.paged) PW = b.getBoundingClientRect().width || 0; else PW = 0;
     fitTables();
     fitBookTables();
+    tame();
     if (!F.paged) return;
-    F.pages = Math.max(1, Math.round(body().scrollWidth / W()));
+    F.pages = Math.max(1, Math.round(full(b) / W()));
+  }
+  /** How wide all the pages are together, seen from the first: without a doctype it comes out less by every page turned. */
+  function full(b) {
+    var t = b.style.transform, a = b.style.transition;
+    if (!t || t === 'none') return b.scrollWidth;
+    b.style.transition = 'none'; b.style.transform = 'none';
+    var w = b.scrollWidth;
+    b.style.transform = t; b.getBoundingClientRect(); b.style.transition = a;
+    return w;
   }
   // spreadsheets scroll inside their own box; everything else scrolls the page
   var SHEET = false, DECK = false, SB = null;
@@ -670,6 +802,13 @@
     if (F.ready) return;
     F.ready = true;
     initKind();
+    var kind = body().classList;
+    if (!SHEET && !DECK && !kind.contains('folio-doc') && !kind.contains('folio-office')) {
+      root.classList.add('folio-book');
+      // what a page of a web site would open with a tap: a tap turns the page here
+      var shut = document.querySelectorAll('details:not([open])');
+      for (var d = 0; d < shut.length; d++) shut[d].setAttribute('open', '');
+    }
     if (getComputedStyle(body()).direction === 'rtl') root.classList.add('folio-rtl');
     root.classList.add('folio-ltr');        // from here on pages run left to right, whichever way the words do
     markInk();
@@ -732,7 +871,7 @@
   F.closePop = function () { var had = !!pop; closePop(); return had; };
   function isNoteref(a) {
     var t = (a.getAttribute('epub:type') || '') + ' ' + (a.getAttribute('role') || '') + ' ' + (a.getAttribute('type') || '');
-    if (/noteref/i.test(t)) return true;
+    if (/noteref/i.test(t) || /(^|\s)(noteref|fnref|footnote-?ref|endnote-?ref)(\s|$)/i.test(a.className || '')) return true;
     var txt = (a.textContent || '').trim();
     if (txt.length > 0 && txt.length <= 5 && /^[\[(]?([0-9]{1,3}|[a-z]|[ivx]{1,4}|[*\u2020\u2021\u00a7\u00b6]{1,3})[\])]?$/i.test(txt)) {
       if (a.closest('sup') || a.querySelector('sup')) return true;
@@ -740,11 +879,44 @@
     }
     return false;
   }
+  /** The note an id stands for: all of it, also where the id is only on its number, or where it goes on for some paragraphs. */
   function noteBlock(doc, id) {
-    var el = doc.getElementById(id) || doc.getElementsByName(id)[0];
+    var el = doc.getElementById(id) || doc.getElementsByName(id)[0], out, n, i;
     if (!el) return null;
-    var block = /^(ASIDE|LI|DD|P|DIV|SECTION|TD|BLOCKQUOTE)$/.test(el.nodeName) ? el : el.closest('aside, li, dd, p, div, section, td, blockquote');
-    return block || el;
+    var hold = 'aside, li, dt, dd, p, div, section, td, th, blockquote';
+    var block = el.matches(hold) ? el : el.closest(hold) || el;
+    function blank(x) { return /^[\s\[(]*([0-9]{1,4}|[a-z]|[ivxl]{1,6}|[*\u2020\u2021\u00a7\u00b6]{1,3})?[\s\]).:]*$/i.test(x.textContent || ''); }
+    if (/^T[DH]$/.test(block.nodeName) && block.parentNode && blank(block)) {
+      out = doc.createElement('div');
+      for (n = block.parentNode.firstElementChild; n; n = n.nextElementSibling) if (n !== block && !blank(n)) out.insertAdjacentHTML('beforeend', '<p>' + n.innerHTML + '</p>');
+      return out.firstChild ? out : block;
+    }
+    if (block.nodeName === 'DT') {
+      out = doc.createElement('div');
+      for (n = block.nextElementSibling; n && n.nodeName !== 'DT'; n = n.nextElementSibling) out.insertAdjacentHTML('beforeend', '<p>' + n.innerHTML + '</p>');
+      return out.firstChild ? out : block;
+    }
+    if (block.nodeName !== 'P' && !blank(block)) return block;
+    // the paragraphs after it are the note's too when they lead up to the next note
+    var like = id.replace(/[0-9]+/g, '0'), more = [];
+    function marked(x) {
+      var ids = [x].concat([].slice.call(x.querySelectorAll('[id], a[name]')));
+      for (var k = 0; k < ids.length; k++) if ((ids[k].id || ids[k].getAttribute('name') || '').replace(/[0-9]+/g, '0') === like) return true;
+      return false;
+    }
+    if (!/[0-9]/.test(id)) return block;
+    for (n = block.nextElementSibling, i = 0; n && i < 12; n = n.nextElementSibling, i++) {
+      if (marked(n)) {
+        if (!more.length) return block;
+        out = doc.createElement('div');
+        if (!blank(block)) out.appendChild(block.cloneNode(true));
+        for (i = 0; i < more.length; i++) out.appendChild(more[i].cloneNode(true));
+        return out;
+      }
+      if (/^(H[1-6]|HR|SECTION|ASIDE|TABLE)$/.test(n.nodeName)) break;
+      more.push(n);
+    }
+    return block;
   }
   function popup(block, go, ref) {
     closePop();
@@ -783,6 +955,8 @@
   }
   /** Tells the app a link is followed, so that Back can return here. */
   function leaving() { try { Folio.leaving(); } catch (x) {} }
+  /** The jump about to be made only looks up a note: the place in the book stays where it was. */
+  function noting() { try { Folio.noting(); } catch (x) {} }
   function tryFootnote(a) {
     if (!isNoteref(a)) return false;
     var href = a.getAttribute('href') || '';
@@ -793,14 +967,14 @@
     var block = null, go;
     if (u.pathname === location.pathname) {
       block = noteBlock(document, id);
-      go = function () { leaving(); goAnchor(id); };
+      go = function () { noting(); leaving(); goAnchor(id); };
     } else {
       var html = Folio.footnote(dec(u.pathname.substring(1)));
       if (html) {
         var doc = new DOMParser().parseFromString(html, 'text/html');
         block = noteBlock(doc, id);
       }
-      go = function () { location.href = u.href; };
+      go = function () { noting(); location.href = u.href; };
     }
     if (!block || !(block.textContent || '').trim()) return false;
     popup(block, go, a);
@@ -933,6 +1107,8 @@
         }
         el = el.parentNode;
       }
+      var near = linkNear(t.clientX, t.clientY);
+      if (near) { ownClick = Date.now(); near.click(); return; }
       if (SHEET) { Folio.toggle(); return; }
       // tap zones: 0 = left back / right forward, 1 = both sides forward, 2 = left forward / right back
       if (center) Folio.toggle();
@@ -946,14 +1122,28 @@
     return !!(s && !s.isCollapsed && String(s).length > 0);
   }
 
+  /** A note's number is a few pixels wide: a tap beside it means it. Other links get a little room as well. */
+  var ownClick = 0;
+  function linkNear(x, y) {
+    var ways = [[-1, 0], [1, 0], [0, 1], [0, -1], [-0.7, 0.7], [0.7, 0.7], [-0.7, -0.7], [0.7, -0.7]], reach = [5, 10, 15];
+    for (var k = 0; k < reach.length; k++) for (var i = 0; i < ways.length; i++) {
+      var el = document.elementFromPoint(x + ways[i][0] * reach[k], y + ways[i][1] * reach[k]), a = el && el.closest && el.closest('a[href]');
+      if (a && !insidePop(a) && (k === 0 || isNoteref(a))) return a;
+    }
+    return null;
+  }
+
   // links: footnotes pop up; in-document (#id) jumps are handled here so the paged layout isn't scrolled
   document.addEventListener('click', function (e) {
+    // the phone's own click after a tap beside a link: that tap has been dealt with
+    if (e.isTrusted && Date.now() - ownClick < 700) { e.preventDefault(); e.stopPropagation(); return; }
     var el = e.target;
     while (el && el !== document && !(el.tagName && el.tagName.toLowerCase() === 'a')) el = el.parentNode;
     if (!el || el === document || insidePop(el)) return;
     var href = el.getAttribute('href') || '';
     if (!href) return;
     if (tryFootnote(el)) { e.preventDefault(); return; }
+    if (isNoteref(el)) noting();
     var u;
     try { u = new URL(href, location.href); } catch (x) { return; }
     if (u.origin === location.origin && u.pathname === location.pathname) {

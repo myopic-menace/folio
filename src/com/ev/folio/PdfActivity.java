@@ -40,6 +40,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         awake = new Awake(this, st);
         book = st.byId(getIntent().getStringExtra("id"));
         if (book == null) { finish(); return; }
+        pace = new Pace(st.prefs.getString("pace_" + book.id, ""));
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF070B1A);
         pdf = new PdfView(this, book, this);
@@ -108,7 +109,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         seek.setContentDescription("Page");
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { pdf.goToPage(p, 0); } }
-            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStartTrackingTouch(SeekBar s) { jumped(); }
             public void onStopTrackingTouch(SeekBar s) {}
         });
         dock.addView(seek, new LinearLayout.LayoutParams(-1, Ui.dp(44)));
@@ -176,6 +177,10 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 off = Float.parseFloat(a[1]);
             }
         } catch (Exception ignored) {}
+        try {
+            String[] z = st.prefs.getString("pview_" + book.id, "").split(":");
+            if (z.length == 2) pdf.startAt(Float.parseFloat(z[0]), Float.parseFloat(z[1]));
+        } catch (Exception ignored) {}
         pdf.goToPage(page, off);
         hideSystemBars();
     }
@@ -220,9 +225,12 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     @Override public void onPage(int page, int n) {
         way.at(page, 3);
         askLinks(page);
+        if (Sheet.current != null) pace.stop();
+        else if (pace.at(page, 1, android.os.SystemClock.elapsedRealtime())) st.prefs.edit().putString("pace_" + book.id, pace.keep()).apply();
+        int mins = pace.minutes(n - page - pdf.pageOffset());
         String s = (page + 1) + " / " + n;
         pill.setText(s);
-        barPage.setText("Page " + (page + 1) + " of " + n + "   ·   " + Ui.pct(pdf.progress()) + "%");
+        barPage.setText("Page " + (page + 1) + " of " + n + "   ·   " + Ui.pct(pdf.progress()) + "%" + (mins > 0 && page < n - 1 ? "   ·   " + Pace.say(mins) + " left" : ""));
         seek.setProgress(page);
         updateBookmarkIcon();
         if (!barsShown) {
@@ -270,7 +278,12 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 .withEndAction(new Runnable() { public void run() { v.setVisibility(View.INVISIBLE); } }).start();
     }
 
-    void save() { if (keepPos()) st.save(); }
+    void save() {
+        if (keepPos()) st.save();
+        if (book == null || pdf == null || count == 0) return;
+        String now = pdf.zoom > 1.02f ? pdf.zoom + ":" + pdf.sx / Math.max(1, pdf.getWidth() * pdf.zoom) : "";
+        if (!now.equals(st.prefs.getString("pview_" + book.id, ""))) st.put("pview_" + book.id, now);
+    }
 
     /** Puts where you are into the book; saving it is up to the caller. */
     boolean keepPos() {
@@ -291,7 +304,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
 
     @Override protected void onResume() { super.onResume(); if (awake != null) awake.touched(); }
 
-    @Override protected void onPause() { super.onPause(); if (awake != null) awake.pause(); h.removeCallbacks(saveLater); save(); }
+    @Override protected void onPause() { super.onPause(); if (awake != null) awake.pause(); h.removeCallbacks(saveLater); save(); pace.stop(); }
 
     @Override protected void onDestroy() {
         super.onDestroy();
@@ -414,6 +427,21 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     }
 
     WayBack way;
+    JumpBar jumps;
+
+    /** Call before a jump to somewhere else in the PDF. */
+    void jumped() {
+        pace.stop();
+        if (count == 0) return;
+        if (jumps == null) jumps = new JumpBar(this, root);
+        jumps.left(pdf.currentPage() + ":" + pdf.pageOffset(), "You were on page " + (pdf.currentPage() + 1), new JumpBar.To() { public void back(String pos) {
+            String[] a = pos.split(":");
+            pdf.goToPage(Integer.parseInt(a[0]), Float.parseFloat(a[1]));
+        } });
+    }
+
+    /** How long the rest takes, in pages. */
+    Pace pace = new Pace("");
 
     @Override public void onLink(PdfLinks.Link l) {
         if (l.url != null) {
@@ -500,7 +528,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                         int k = p;
                         while (k < items.size() && items.get(k).page < 0) k++;
                         Sheet.dismissCurrent();
-                        if (k < items.size()) pdf.goToPage(items.get(k).page, 0);
+                        if (k < items.size()) { jumped(); pdf.goToPage(items.get(k).page, 0); }
                         else Ui.toast(PdfActivity.this, "This entry doesn't lead to a page");
                     }
                 });
@@ -520,7 +548,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 lv.setVerticalScrollBarEnabled(false);
                 Marks.list(this, lv, book, new Marks.Row() {
                     public String where(Store.Highlight hl) { return "Page " + (hl.page() + 1); }
-                    public void go(Store.Highlight hl) { pdf.show(hl.page(), hl.boxes(), sysTop + Ui.dp(76)); }
+                    public void go(Store.Highlight hl) { jumped(); pdf.show(hl.page(), hl.boxes(), sysTop + Ui.dp(76)); }
                     public void open(final Store.Highlight hl) { h.postDelayed(new Runnable() { public void run() { highlightSheet(hl, false); } }, 260); }
                 });
                 c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
@@ -541,7 +569,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 line.addView(Sheet.row(this, Ic.BOOKMARK_ON, b.label, Ui.TEXT, new View.OnClickListener() {
                     public void onClick(View v) {
                         Sheet.dismissCurrent();
-                        try { pdf.goToPage(Integer.parseInt(b.pos.split(":")[0]), 0); } catch (Exception ignored) {}
+                        try { jumped(); pdf.goToPage(Integer.parseInt(b.pos.split(":")[0]), 0); } catch (Exception ignored) {}
                     }
                 }), new LinearLayout.LayoutParams(0, -2, 1f));
                 View del = Ui.barButton(this, Ic.CLOSE, Ui.TEXT3);
@@ -599,7 +627,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         m.finish();
     }
 
-    static final int M_HL = 1, M_NOTE = 2, M_COPY = 3, M_LOOK = 4, M_SHARE = 5;
+    static final int M_HL = 1, M_NOTE = 2, M_COPY = 3, M_LOOK = 4, M_SHARE = 5, M_FIND = 6;
 
     /** The menu beside picked words: a book's, with the same names in the same order. */
     class SelMenu extends ActionMode.Callback2 {
@@ -607,8 +635,9 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             menu.add(Menu.NONE, M_HL, 0, "Highlight");
             menu.add(Menu.NONE, M_NOTE, 1, "Note");
             menu.add(Menu.NONE, M_LOOK, 2, "Look up");
-            menu.add(Menu.NONE, M_COPY, 3, "Copy");
-            menu.add(Menu.NONE, M_SHARE, 4, "Share");
+            menu.add(Menu.NONE, M_FIND, 3, "Find in PDF");
+            menu.add(Menu.NONE, M_COPY, 4, "Copy");
+            menu.add(Menu.NONE, M_SHARE, 5, "Share");
             return true;
         }
         @Override public boolean onPrepareActionMode(ActionMode m, Menu menu) { return false; }
@@ -625,6 +654,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             case M_HL: addHighlight(s); break;
             case M_NOTE: highlightSheet(addHighlight(s), true); break;
             case M_LOOK: Marks.lookUp(this, s.text); break;
+            case M_FIND: searchSheet(Marks.findable(s.text)); break;
             case M_COPY:
                 ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("Text", s.text));
                 if (Build.VERSION.SDK_INT < 33) Ui.toast(this, "Copied");
@@ -637,6 +667,8 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     }
 
     Store.Highlight addHighlight(PdfText.Sel s) {
+        float[] at = PdfWords.even(s.rects);
+        for (Store.Highlight x : book.highlights) if (x.sec == s.page && Arrays.equals(x.rects, at)) return x;      // marked already
         Store.Highlight hl = new Store.Highlight();
         hl.id = "h" + Long.toString(System.currentTimeMillis(), 36);
         hl.sec = s.page;
@@ -713,11 +745,14 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     /** One Chinese character is a word. */
     static boolean tooShort(String q) { return q.length() < 2 && !(q.length() == 1 && Character.isIdeographic(q.charAt(0))); }
 
-    void searchSheet() {
+    void searchSheet() { searchSheet(null); }
+
+    /** With words to look for, it looks at once and leaves the keyboard down. */
+    void searchSheet(String ask) {
         pdf.clearSelection();
         final LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        final EditText et = Marks.searchField(this, "Search in this PDF", lastQuery);
+        final EditText et = Marks.searchField(this, "Search in this PDF", ask != null ? ask : lastQuery);
         LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
         el.leftMargin = el.rightMargin = Ui.dp(20);
         c.addView(et, el);
@@ -740,6 +775,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
                 if (p >= hits.size()) return;
                 Marks.hideKeyboard(PdfActivity.this, et);
                 Sheet.dismissCurrent();
+                jumped();
                 goToHit(p);
             }
         });
@@ -766,11 +802,12 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             h.removeCallbacks(run);
             if (searchChanged == changed) searchChanged = null;
         } });
+        if (ask != null) { run.run(); return; }
+        if (hitIdx > 2) lv.setSelectionFromTop(hitIdx, Ui.dp(60));
         et.requestFocus();
         et.postDelayed(new Runnable() { public void run() {
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
         } }, 280);
-        if (hitIdx > 2) lv.setSelectionFromTop(hitIdx, Ui.dp(60));
     }
 
     void showSearch() {
@@ -859,6 +896,11 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
 
     /** At the top, under the title while that is shown; at the bottom, above the dock, when the result itself is up there. */
     void placeHitPill() {
+        placePill();
+        if (jumps != null) jumps.place();
+    }
+
+    void placePill() {
         if (hitPill == null) return;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) hitPill.getLayoutParams();
         int gravity = (hitLow ? Gravity.BOTTOM : Gravity.TOP) | Gravity.CENTER_HORIZONTAL;

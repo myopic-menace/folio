@@ -46,6 +46,11 @@ public class PdfView extends View {
     final GestureDetector gd;
     final ScaleGestureDetector sgd;
     boolean scaling;
+    /** This touch stopped a gliding page; how far the finger has gone; whether it only goes up and down. */
+    boolean stopped, straight;
+    float goneX, goneY;
+    /** How the PDF was left: zoomed in, and how far to the side (as a part of the whole width). */
+    float startX = -1;
     /** The place on the screen was come to by turning pages, not by a jump (the slider, contents, a search result). */
     boolean byHand;
     ValueAnimatorLite zoomAnim;
@@ -69,21 +74,31 @@ public class PdfView extends View {
         };
         scroller = new OverScroller(c);
         gd = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent e) { scroller.forceFinished(true); return true; }
+            @Override public boolean onDown(MotionEvent e) {
+                stopped = !scroller.isFinished();
+                scroller.forceFinished(true);
+                goneX = goneY = 0;
+                straight = true;
+                return true;
+            }
             @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
-                if (scaling) return true;
+                if (scaling) { straight = false; return true; }
                 byHand = true;
-                scrollByPx(dx, dy);
+                // reading down a page that is zoomed in: a thumb's slant doesn't push the lines sideways
+                goneX += Math.abs(dx); goneY += Math.abs(dy);
+                if (straight && goneX > Ui.dp(12) && goneX > goneY * 0.5f) straight = false;
+                scrollByPx(straight ? 0 : dx, dy);
                 return true;
             }
             @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
-                scroller.fling((int) sx, (int) sy, (int) -vx, (int) -vy, 0, (int) maxX(), 0, (int) maxY());
+                scroller.fling((int) sx, (int) sy, straight ? 0 : (int) -vx, (int) -vy, 0, (int) maxX(), 0, (int) maxY());
                 postInvalidateOnAnimation();
                 return true;
             }
             @Override public boolean onSingleTapUp(MotionEvent e) {
-                tapDone = sel != null;
-                if (tapDone) clearSelection();
+                if (sel != null) clearSelection();
+                else if (!stopped) { tapDone = false; return true; }
+                tapDone = true;         // it let go of the words, or stopped a page that was still gliding
                 return true;
             }
             @Override public boolean onSingleTapConfirmed(MotionEvent e) {
@@ -147,6 +162,9 @@ public class PdfView extends View {
             main.post(new Runnable() { public void run() { if (!closed) listener.onError(locked); } });
         }
     }
+
+    /** Before the first layout: the zoom and the sideways place it had when it was closed. */
+    void startAt(float z, float x) { if (z >= 1 && z <= 4 && x >= 0 && x < 1) { zoom = z; startX = x; } }
 
     public void setPads(int top, int bottom) {
         if (top == padTop && bottom == padBottom) return;       // showing the menu asks again with the same numbers: no reason to draw every page anew
@@ -256,6 +274,7 @@ public class PdfView extends View {
         }
         contentH = y - gap + padBottom;
         cache.evictAll();
+        if (startX >= 0) { sx = startX * W * zoom; startX = -1; }
         boolean was = byHand;
         goToPage(keepPage, keepOff);
         byHand = was;

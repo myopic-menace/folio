@@ -123,4 +123,8 @@ public class LooksTest {
     @Test @Config(qualifiers = WIDE) public void wideLibrarySheets() throws Exception { librarySheets("wide"); }
     @Test @Config(qualifiers = WIDE) public void wideReading() throws Exception { reading("wide"); }
     @Test @Config(qualifiers = WIDE) public void widePdf() throws Exception { pdf("wide-pdf"); }
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightLibrary() throws Exception { library("tight"); }
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightLibrarySheets() throws Exception { librarySheets("tight"); }
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightReading() throws Exception { reading("tight"); }
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) public void tightPdf() throws Exception { pdf("tight-pdf"); }
 }

@@ -301,6 +301,7 @@ public class PdfView extends View {
 
     public void goToPage(int page, float offset) {
         byHand = false;
+        zoomStop();         // a page still gliding would carry on from where it was, away from this one
         if (tops == null) { pendingPage = page; pendingOff = offset; return; }
         page = Math.max(0, Math.min(count - 1, page));
         // the top of a page shows a sliver of the gap above it; a place further down comes back exactly where it was

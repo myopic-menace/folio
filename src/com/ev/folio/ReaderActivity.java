@@ -40,7 +40,14 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     static final int[] MARGINS = {16, 24, 36};
     static final int[] LINE = {14, 16, 19};
 
-    static final class Section { String path; String html; long size; String title; String cls; }
+    static final class Section { String path; String html; long size; String title; String cls;
+        /** The contents entries that point into this file, in order: one file often holds several chapters. */
+        int[] entries = {};
+        /** Where each of them starts, 0 to 1 of the file; null until {@link #findHeads} has looked. */
+        volatile float[] at;
+        /** Letters of text in it, known with {@link #at}. */
+        volatile int length = 1;
+    }
 
     /** Current theme colours with the warm tint applied (bg, text, secondary, link, rule, codebg, popup). */
     String[] theme() {
@@ -78,6 +85,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     int section = 0;
     float secFrac = 0, secEnd = 0;
     int page, pages;
+    /** The entry of the open file the reader is in, as the page tells it: -1 before the first one. And the last page of it. */
+    int head, headEnd = -1;
     /** When the chapter now loading was asked for; 0 once it shows. */
     long turningAt;
     volatile String paramsJson = "{}";
@@ -264,10 +273,95 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         cum = new long[sections.size() + 1];
         for (int i = 0; i < sections.size(); i++) cum[i + 1] = cum[i] + sections.get(i).size;
         total = Math.max(1, cum[sections.size()]);
-        // title per section from TOC (first entry pointing into it)
-        for (Epub.Toc t : toc) if (t.spine >= 0 && t.spine < sections.size() && sections.get(t.spine).title == null) sections.get(t.spine).title = t.title;
+        // title per section from TOC: the first entry pointing into it, or else the last one before it
+        for (int i = 0; i < toc.size(); i++) {
+            int sp = toc.get(i).spine;
+            if (sp < 0 || sp >= sections.size()) continue;
+            Section s = sections.get(sp);
+            s.entries = Arrays.copyOf(s.entries, s.entries.length + 1);
+            s.entries[s.entries.length - 1] = i;
+        }
         String last = null;
-        for (Section s : sections) { if (s.title == null) s.title = last; else last = s.title; }
+        for (Section s : sections) {
+            int n = s.entries.length;
+            s.title = n > 0 ? toc.get(s.entries[0]).title : last;
+            if (n > 0) last = toc.get(s.entries[n - 1]).title;
+        }
+    }
+
+    /** Is there more than one place in this file that the contents point at, or one that isn't its start? */
+    boolean split(Section s) {
+        if (deck || sheet) return false;
+        for (int e : s.entries) if (toc.get(e).frag != null && !toc.get(e).frag.isEmpty()) return true;
+        return false;
+    }
+
+    /** The contents entry the reader is in, or -1. */
+    int entryNow() {
+        Section s = sections.get(section);
+        if (!split(s)) return s.entries.length > 0 ? s.entries[0] : entryBefore(section);
+        return head >= 0 && head < s.entries.length ? s.entries[head] : entryBefore(section);
+    }
+
+    /** The last entry of the files before this one, or -1. */
+    int entryBefore(int sec) {
+        for (int i = Math.min(sec, sections.size()) - 1; i >= 0; i--) { int[] e = sections.get(i).entries; if (e.length > 0) return e[e.length - 1]; }
+        return -1;
+    }
+
+    /** The chapter at a place in a file (0 to 1), or null when there is none. */
+    String titleAt(int sec, float f) {
+        Section s = sections.get(sec);
+        float[] at = s.at;
+        if (!split(s) || at == null) return s.title;
+        int best = -1;
+        for (int i = 0; i < at.length; i++) if (at[i] >= 0 && at[i] <= f + 1e-6f && (best < 0 || at[i] >= at[best])) best = i;
+        int e = best >= 0 ? s.entries[best] : entryBefore(sec);
+        return e >= 0 ? toc.get(e).title : s.title;
+    }
+
+    /** Which entry the page about to open belongs to, until it tells itself. */
+    int guessHead(int idx, float frac, String anchor) {
+        int[] e = sections.get(idx).entries;
+        for (int i = 0; anchor != null && i < e.length; i++) if (anchor.equals(toc.get(e[i]).frag)) return i;
+        if (frac >= 1f) return e.length - 1;
+        if (frac > 0 && book.where != null) for (int i = 0; i < e.length; i++) if (book.where.equals(toc.get(e[i]).title)) return i;
+        return 0;
+    }
+
+    boolean headsAsked;
+    /** Redraws the list that shows where chapters start, once that is known. */
+    Runnable headsFound;
+
+    /** Finds out in the background where the chapters start in files that hold several. */
+    void findHeads() {
+        if (headsAsked) return;
+        headsAsked = true;
+        final List<Integer> todo = new ArrayList<>();
+        for (int i = 0; i < sections.size(); i++) if (sections.get(i).entries.length > 1 && split(sections.get(i))) todo.add(i);
+        if (todo.isEmpty()) return;
+        Thread t = new Thread(new Runnable() { public void run() {
+            for (int i : todo) {
+                if (isDestroyed()) return;
+                Section s = sections.get(i);
+                try {
+                    List<String> ids = new ArrayList<>();
+                    for (int e : s.entries) { String g = toc.get(e).frag; ids.add(g == null ? "" : g); }
+                    String html = sectionHtml(s);
+                    int[] at = TextIndex.anchors(html, ids);
+                    boolean coded = false;      // a contents list may write them with % codes
+                    for (int k = 0; k < at.length; k++) if (at[k] < 0 && ids.get(k).indexOf('%') >= 0) { ids.set(k, Uri.decode(ids.get(k))); coded = true; }
+                    if (coded) at = TextIndex.anchors(html, ids);
+                    s.length = Math.max(1, TextIndex.ofHtml(html).length());
+                    float[] f = new float[at.length];
+                    for (int k = 0; k < f.length; k++) f[k] = at[k] < 0 ? -1 : at[k] / (float) s.length;
+                    s.at = f;
+                } catch (Exception ignored) {}
+            }
+            h.post(new Runnable() { public void run() { if (headsFound != null) headsFound.run(); } });
+        } });
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
     }
 
     void splitText(String text) {
@@ -755,6 +849,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         barsShown = !barsShown;
         WindowInsetsController ic = Ui.insets(this);
         if (barsShown) {
+            findHeads();
             if (ic != null) ic.show(WindowInsets.Type.systemBars());
             updateBars();
             show(topBar, -1);
@@ -786,8 +881,13 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     String placeTitle() {
         Section s = sections.get(section);
         if (deck && pages > 0 && page < toc.size()) return toc.get(page).title.replaceFirst("^\\d+\\.\\s+", "");
-        return s.title != null ? s.title : book.title;
+        if (!split(s)) return s.title != null ? s.title : book.title;
+        int e = entryNow();
+        return e >= 0 ? toc.get(e).title : book.title;
     }
+
+    /** Pages after this one in the chapter. */
+    int pagesLeft() { return Math.max(0, (headEnd >= 0 && split(sections.get(section)) ? headEnd : pages - 1) - page); }
 
     void updateBars() {
         if (sections.isEmpty()) return;
@@ -795,7 +895,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         float g = globalProgress();
         String extra = deck && pages > 0 ? "Slide " + (page + 1) + " of " + pages + "   " : "";
         if (paged() && pages > 0) {
-            int left = pages - page - 1;
+            int left = pagesLeft();
             if (sections.size() == 1) extra = "Page " + (page + 1) + " of " + pages + "   ";
             else if (left > 0) extra = left + (left == 1 ? " page" : " pages") + " left   ";
         }
@@ -853,6 +953,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         turningAt = SystemClock.uptimeMillis();
         secFrac = frac; secEnd = 0;
         page = 0; pages = 0;
+        head = guessHead(idx, frac, anchor); headEnd = -1;
         try {
             JSONObject o = new JSONObject();
             o.put("css", css());
@@ -865,6 +966,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             org.json.JSONArray hls = new org.json.JSONArray();
             for (Store.Highlight hl : book.highlights) if (hl.sec == idx) hls.put(hlJson(hl));
             o.put("hls", hls);
+            if (split(sections.get(idx))) {
+                org.json.JSONArray heads = new org.json.JSONArray();
+                for (int e : sections.get(idx).entries) heads.put(toc.get(e).frag == null ? "" : toc.get(e).frag);
+                o.put("heads", heads);
+            }
             o.put("tap", st.prefs.getInt("tapmode", 0));
             o.put("turn", st.prefs.getInt("turn", 0));
             o.put("zoom", (double) st.prefs.getFloat("zoom_" + book.id, 1f));
@@ -1023,11 +1129,19 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         }
     }
 
+    /** A key held down repeats twenty times a second, which would run through a chapter: it turns a page about twice a second. */
+    static boolean held(KeyEvent e) {
+        if (e.getRepeatCount() > 0 && e.getEventTime() - heldAt < 450) return true;
+        heldAt = e.getEventTime();
+        return false;
+    }
+    static long heldAt;
+
     /** Before the page sees the key: it would scroll by itself. While the bars are up, the arrows move between buttons. */
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int t = turnKey(e.getKeyCode(), e);
         if (t != 0 && !sheet && !barsShown && Sheet.current == null && imageOverlay == null && web != null) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN) js(t > 0 ? "F.next()" : "F.prev()");
+            if (e.getAction() == KeyEvent.ACTION_DOWN && !held(e)) js(t > 0 ? "F.next()" : "F.prev()");
             return true;
         }
         return super.dispatchKeyEvent(e);
@@ -1035,7 +1149,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
         if (st.volumeKeys() && Sheet.current == null && imageOverlay == null && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
-            js(code == KeyEvent.KEYCODE_VOLUME_DOWN ? "F.next()" : "F.prev()");
+            if (!held(e)) js(code == KeyEvent.KEYCODE_VOLUME_DOWN ? "F.next()" : "F.prev()");
             return true;
         }
         return super.onKeyDown(code, e);
@@ -1058,6 +1172,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 h.removeCallbacks(saveLater);
                 h.postDelayed(saveLater, 1200);
             } });
+        }
+        /** Which of the file's contents entries is on the page, told before each onPos. */
+        @JavascriptInterface public void onHead(final int i, final int end) {
+            h.post(new Runnable() { public void run() { if (!turning()) { head = i; headEnd = end; } } });
         }
         @JavascriptInterface public void next() { h.post(new Runnable() { public void run() { ReaderActivity.this.next(); } }); }
         @JavascriptInterface public void prev() { h.post(new Runnable() { public void run() { ReaderActivity.this.prev(); } }); }
@@ -1130,8 +1248,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         } else {
             Store.Bookmark b = new Store.Bookmark();
             b.pos = section + ":" + secFrac;
-            Section s = sections.get(section);
-            b.label = s.title != null ? s.title : book.title;
+            b.label = placeTitle();
             b.progress = globalProgress();
             b.time = System.currentTimeMillis();
             book.bookmarks.add(b);
@@ -1198,14 +1315,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         lv.setVerticalScrollBarEnabled(false);
         if (tab == 0) {
             final List<Epub.Toc> items = toc;
-            int cur = -1;
-            for (int i = 0; i < items.size(); i++) if (items.get(i).spine == section) { cur = i; if (!isDoc || md || sheet) break; }
-            final boolean exact = cur >= 0;
             // a part of the book with no entry of its own belongs to the last entry before it
-            if (!exact && !isDoc && !sheet)
-                for (int i = 0; i < items.size(); i++) { int s = items.get(i).spine; if (s >= 0 && s < section && (cur < 0 || s >= items.get(cur).spine)) cur = i; }
-            if (md || deck) cur = -1;
-            final int current = cur;
+            final int current = deck ? -1 : entryNow();
+            final boolean exact = current >= 0 && items.get(current).spine == section;
+            findHeads();
             if (items.isEmpty()) {
                 c.addView(emptyNote(md ? "No headings in this note" : office ? "No headings in this document" : "No table of contents"));
             } else {
@@ -1219,9 +1332,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         int state = current < 0 ? 0 : p < current ? 1 : p == current ? 2 : 0;
                         String right = "";
                         if (p == current && exact && paged() && pages > 0 && !isDoc) {
-                            int left = Math.max(0, pages - page - 1);
+                            int left = pagesLeft();
                             right = left == 0 ? "Last page" : left + (left == 1 ? " page left" : " pages left");
-                        } else if (!md && !deck && t.spine >= 0 && t.spine < sections.size()) right = Math.round(100f * cum[t.spine] / total) + "%";
+                        } else if (!md && !deck && t.spine >= 0 && t.spine < sections.size()) right = Math.round(100f * (cum[t.spine] + startOf(p) * sections.get(t.spine).size) / total) + "%";
                         row.bind(t.title, t.depth, state, right, p == 0, p == items.size() - 1);
                         return row;
                     }
@@ -1237,6 +1350,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                     }
                 });
                 if (current > 2) lv.setSelectionFromTop(current, Ui.dp(80));
+                redrawWhenFound(lv);
                 c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
             }
         } else if (tab == 2) {
@@ -1676,17 +1790,37 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     void hideKeyboard(View v) { Marks.hideKeyboard(this, v); }
 
+    /** How far into its file a contents entry starts, 0 to 1. */
+    float startOf(int entry) {
+        Section s = sections.get(toc.get(entry).spine);
+        if (s.at != null) for (int i = 0; i < s.entries.length; i++) if (s.entries[i] == entry) return Math.max(0, s.at[i]);
+        return 0;
+    }
+
+    void redrawWhenFound(final ListView lv) {
+        headsFound = new Runnable() { public void run() { lv.invalidateViews(); } };
+    }
+
+    /** The chapter of a highlight or a search result, from how far into its file it is. */
+    String chapterOf(int sec, int offset, String none) {
+        if (sec < 0 || sec >= sections.size()) return none;
+        String t = titleAt(sec, offset / (float) Math.max(1, sections.get(sec).length));
+        return t != null ? t : none;
+    }
+
     void highlightList(LinearLayout c, ListView lv) {
         if (book.highlights.isEmpty()) {
             c.addView(emptyNote("Press and hold on text, then tap Highlight or Note"));
             return;
         }
         Marks.list(this, lv, book, new Marks.Row() {
-            public String where(Store.Highlight hl) { return (hl.sec < sections.size() && sections.get(hl.sec).title != null ? sections.get(hl.sec).title + " · " : "") + Math.round(hl.progress * 100) + "%"; }
+            public String where(Store.Highlight hl) { String t = chapterOf(hl.sec, hl.start, null); return (t != null ? t + " · " : "") + Math.round(hl.progress * 100) + "%"; }
             public void go(Store.Highlight hl) { goToHighlight(hl); }
             public void open(final Store.Highlight hl) { h.postDelayed(new Runnable() { public void run() { highlightSheet(hl, false); } }, 260); }
         });
         c.addView(lv, new LinearLayout.LayoutParams(-1, -2));
+        findHeads();
+        redrawWhenFound(lv);
     }
 
     void goToHighlight(Store.Highlight hl) {
@@ -1695,6 +1829,12 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     }
 
     // ---------------- search ----------------
+    String sectionHtml(Section s) throws IOException {
+        if (s.html != null) return s.html;
+        if (mime(s.path).startsWith("image/")) return "";
+        try (InputStream in = epub.entry(s.path)) { return Store.readText(in); }
+    }
+
     String[] sectionText(int i) {
         synchronized (textCache) {
             String[] t = textCache.get(i);
@@ -1703,10 +1843,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         String text = "";
         int[] breaks = {};
         try {
-            Section s = sections.get(i);
-            String html = s.html;
-            if (html == null && mime(s.path).startsWith("image/")) html = "";
-            if (html == null) try (InputStream in = epub.entry(s.path)) { html = Store.readText(in); }
+            String html = sectionHtml(sections.get(i));
             text = TextIndex.ofHtml(html);
             breaks = TextIndex.breaks(html);
         } catch (Exception ignored) {}
@@ -1736,11 +1873,12 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             public long getItemId(int p) { return p; }
             public View getView(int p, View cv, ViewGroup parent) {
                 TextIndex.Hit hit = hits.get(p);
-                return Marks.hitRow(ReaderActivity.this, cv, hit, hit.section < sections.size() && sections.get(hit.section).title != null ? sections.get(hit.section).title
-                        : sections.size() > 1 ? "Section " + (hit.section + 1) : book.title, p == hitIdx);
+                return Marks.hitRow(ReaderActivity.this, cv, hit, chapterOf(hit.section, hit.start, sections.size() > 1 ? "Section " + (hit.section + 1) : book.title), p == hitIdx);
             }
         };
         lv.setAdapter(ad);
+        findHeads();
+        redrawWhenFound(lv);
         lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> a, View v, int p, long id) {
                 if (p >= hits.size()) return;
@@ -2083,7 +2221,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                     long target = (long) (v * total);
                     int idx = 0;
                     while (idx < sections.size() - 1 && cum[idx + 1] <= target) idx++;
-                    String t = sections.get(idx).title;
+                    String t = titleAt(idx, (target - cum[idx]) / (float) Math.max(1, sections.get(idx).size));
                     Ui.setTextSteady(barChapter, t != null ? t : book.title);
                     invalidate();
                     return true;

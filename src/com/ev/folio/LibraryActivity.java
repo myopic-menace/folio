@@ -265,6 +265,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
 
     @Override protected void onResume() {
         super.onResume();
+        openedAt = 0;
         Sync.setListener(this);
         refresh(true);
         // a folder check that ended while the library was out of sight had nobody to tell: take down what still says it is running
@@ -407,6 +408,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     List<Store.Book> visible() {
         List<Store.Book> out = new ArrayList<>();
         String q = fold(query.trim());
+        String[] words = q.split("\\s+");
         String key = searching ? null : activeKey();
         boolean hideFin = st.hideFinished();
         synchronized (st) {
@@ -414,8 +416,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
                 if (pendingRemove.contains(b) || !b.shown()) continue;
                 if (!matches(b, key)) continue;
                 if (hideFin && b.finished && q.isEmpty()) continue;
-                if (!q.isEmpty() && !(has(b.title, q) || has(b.author, q) || has(b.series, q)
-                        || has(b.publisher, q) || has(b.isbn, q) || (b.year > 0 && String.valueOf(b.year).equals(q)) || hasAny(b.subjects, q))) continue;
+                if (!q.isEmpty() && !found(b, q) && !foundAll(b, words)) continue;
                 out.add(b);
             }
         }
@@ -460,6 +461,16 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
             size = b.size; added = b.added; opened = b.opened;
             year = b.year > 0 ? b.year : Integer.MAX_VALUE;
         }
+    }
+
+    static boolean found(Store.Book b, String q) {
+        return has(b.title, q) || has(b.author, q) || has(b.series, q) || has(b.publisher, q) || has(b.isbn, q)
+                || (b.year > 0 && String.valueOf(b.year).equals(q)) || hasAny(b.subjects, q);
+    }
+    /** Every word somewhere, in any order: "tolkien hobbit", "harry stone". */
+    static boolean foundAll(Store.Book b, String[] words) {
+        for (String w : words) if (!found(b, w)) return false;
+        return true;
     }
 
     static boolean has(String s, String q) { return s != null && fold(s).contains(q); }
@@ -1480,13 +1491,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         for (Store.Book b : books) { if (!b.finished) allFinished = false; if (b.linked()) anyLinked = true; else anyImported = true; }
         final boolean markUnread = allFinished;
         selBottom.addView(action(markUnread ? Ic.UNDO : Ic.CHECK, markUnread ? "Unread" : "Finished", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
-            for (Store.Book b : books) {
-                b.finished = !markUnread;
-                if (markUnread) { b.progress = 0; b.pos = ""; b.where = ""; b.opened = 0; }
-                else b.progress = 1f;
-            }
-            st.save();
             endSelection();
+            markFinished(books, !markUnread);
         } }), new LinearLayout.LayoutParams(0, -2, 1f));
         selBottom.addView(action(Ic.LAYERS, "Collection", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) { collectionSheet(books); } }),
                 new LinearLayout.LayoutParams(0, -2, 1f));
@@ -1649,8 +1655,14 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     }
 
     // ---------------- actions ----------------
+    /** When a book was last asked for; 0 once the library is on the screen again. */
+    long openedAt;
     void open(Store.Book b, View from) {
         if (b == null) return;
+        // a second tap before the book is up would open it twice, one over the other
+        long now = System.nanoTime();
+        if (openedAt != 0 && now - openedAt < 1500000000L) return;
+        openedAt = now;
         if (b.fresh) { b.fresh = false; st.save(); }
         Intent i = new Intent(this, b.fmt.equals("pdf") ? PdfActivity.class : ReaderActivity.class);
         i.putExtra("id", b.id);
@@ -2139,11 +2151,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         }
         c.addView(Sheet.row(this, b.finished ? Ic.UNDO : Ic.CHECK, b.finished ? "Mark as unread" : "Mark as finished", Ui.TEXT, new View.OnClickListener() {
             public void onClick(View v) {
-                b.finished = !b.finished;
-                if (!b.finished) { b.progress = 0; b.pos = ""; b.where = ""; b.opened = 0; } else b.progress = 1f;
-                st.save();
                 Sheet.dismissCurrent();
-                refresh(false);
+                markFinished(Collections.singletonList(b), !b.finished);
             }
         }));
         c.addView(Sheet.row(this, b.linked() ? Ic.EYE_OFF : Ic.TRASH, b.linked() ? "Hide from library" : "Remove from library",
@@ -3410,7 +3419,8 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
     static String sizeText(long s) {
         if (s < 1024) return s + " B";
         if (s < 1024 * 1024) return (s / 1024) + " KB";
-        return String.format(Locale.US, "%.1f MB", s / 1048576.0);
+        if (s < 1024L * 1024 * 1024) return String.format(Locale.US, "%.1f MB", s / 1048576.0);
+        return String.format(Locale.US, "%.1f GB", s / 1073741824.0);
     }
 
     void removeWithUndo(List<Store.Book> books) {
@@ -3511,6 +3521,35 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         stack();
         b.animate().alpha(0).translationY(Ui.dp(20)).setDuration(180).withEndAction(new Runnable() { public void run() { root.removeView(b); } }).start();
     } };
+
+    /** Finished, or back to unread. Unread forgets the place, and either is easily tapped by mistake, so there is an Undo. */
+    void markFinished(final List<Store.Book> books, final boolean finished) {
+        if (books.isEmpty()) return;
+        final class Was {
+            final Store.Book b; final boolean finished; final float progress; final String pos, where; final long opened;
+            Was(Store.Book b) { this.b = b; finished = b.finished; progress = b.progress; pos = b.pos; where = b.where; opened = b.opened; }
+        }
+        final List<Was> before = new ArrayList<>();
+        final List<Long> after = new ArrayList<>();
+        for (Store.Book b : books) {
+            before.add(new Was(b));
+            b.finished = finished;
+            if (finished) b.progress = 1f; else { b.progress = 0; b.pos = ""; b.where = ""; b.opened = 0; }
+            after.add(b.opened);
+        }
+        st.save();
+        refresh(false);
+        String how = "arked as " + (finished ? "finished" : "unread");
+        showUndoBar(books.size() == 1 ? "M" + how : books.size() + " books m" + how, new Runnable() { public void run() {
+            for (int i = 0; i < before.size(); i++) {
+                Was w = before.get(i);
+                if (w.b.opened != after.get(i)) continue;       // read since: that place counts
+                w.b.finished = w.finished; w.b.progress = w.progress; w.b.pos = w.pos; w.b.where = w.where; w.b.opened = w.opened;
+            }
+            st.save();
+            refresh(false);
+        } });
+    }
 
     /** A message bar with an Undo button that goes away by itself after a few seconds. */
     void showUndoBar(String msg, final Runnable onUndo) {

@@ -29,6 +29,14 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no internet and
 - 3.4.1: a page turn saves only the place (`Store.savePlace`, `place.json`), not the whole library; the next full save takes it over.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 3.4.5 — everyday rough edges (Dec 24 2026)
+- One file often holds several chapters. `Section.entries` are the contents entries that point into a file; `openSection` hands their anchors to the page (`heads`), and `reportHead` in folio.js answers with the entry on the page and its last page (`Bridge.onHead`, always just before `onPos`). For "which chapter is this" use `placeTitle()` / `entryNow()`, never `Section.title`, which is only the first entry in the file.
+- Text before the first anchor belongs to the chapter before, unless it is under 200 letters (an ornament, a picture).
+- Chapters of places that aren't on the screen (highlights, search results, the slider, percentages in Contents) come from `titleAt` / `chapterOf` / `startOf`. They need `Section.at`, which `findHeads` works out in the background once the bars, Contents or search open; until then they fall back to the first entry. `TextIndex.anchors` counts like `ofHtml`.
+- Saved places, bookmarks and highlights are stored as before.
+- `LibraryActivity.open` ignores a second tap until the library is back on the screen. `markFinished` is the one way to mark books finished or unread; its Undo skips a book that was opened since.
+- `PdfView.goToPage` stops a fling and a zoom itself. `ReaderActivity.held` thins out the repeats of a key held down.
+
 ## 3.4.4 — work goes on when you leave (Dec 24 2026)
 - Android freezes an app about ten seconds after it leaves the screen. Work on books now runs through `Steady.run(context, title, work)`: a thread, plus a dataSync service that is started when Folio leaves the screen (or after three seconds) and ends with the work. Use it, not a bare thread, for anything that changes files or goes through many books. The service must never be stopped before its note is up (Android ends the app for that).
 - A folder inside a linked folder that can't be read no longer keeps the rest out (`Sync.walk` returns false). Until it can be read, nothing in that linked folder counts as deleted.

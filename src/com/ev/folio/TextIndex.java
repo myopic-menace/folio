@@ -67,6 +67,47 @@ public final class TextIndex {
         return Arrays.copyOf(at, n);
     }
 
+    static final Pattern ANCHOR = Pattern.compile("<[a-zA-Z][^<>]*?\\s(?:id|name)\\s*=\\s*(?:\"([^\"<>]*)\"|'([^'<>]*)')");
+
+    /** Where in {@link #ofHtml}'s text each of these anchors is: 0 for an empty one (the start of the file), -1 for one that isn't there. */
+    public static int[] anchors(String html, List<String> ids) {
+        int[] at = new int[ids.size()];
+        Map<String, List<Integer>> want = new HashMap<>();
+        for (int i = 0; i < at.length; i++) {
+            String id = ids.get(i);
+            if (id == null || id.isEmpty()) continue;
+            at[i] = -1;
+            if (!want.containsKey(id)) want.put(id, new ArrayList<Integer>());
+            want.get(id).add(i);
+        }
+        if (want.isEmpty()) return at;
+        // a mark before each of their tags, counted in the text
+        char mark = '\uF8F6';
+        Matcher bm = BODY.matcher(html);
+        String s = DROP.matcher(bm.find() ? html.substring(bm.end()) : html).replaceAll("").replace(String.valueOf(mark), "");
+        List<List<Integer>> order = new ArrayList<>();
+        StringBuilder out = new StringBuilder(s.length() + 64);
+        int from = 0;
+        for (Matcher m = ANCHOR.matcher(s); !want.isEmpty() && m.find(); ) {
+            List<Integer> l = want.remove(decode(m.group(1) != null ? m.group(1) : m.group(2)));
+            if (l == null) continue;
+            out.append(s, from, m.start()).append(mark);
+            from = m.start();
+            order.add(l);
+        }
+        s = decode(untag(out.append(s, from, s.length()).toString(), ""));
+        int len = 0, k = 0;
+        boolean lastSpace = true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == mark) { if (k < order.size()) for (int x : order.get(k++)) at[x] = len; continue; }
+            if (c == '\u00ad') continue;
+            if (ws(c)) { if (!lastSpace) len++; lastSpace = true; }
+            else { len++; lastSpace = false; }
+        }
+        return at;
+    }
+
     /** Stands for the start or end of a block while looking for breaks; a private character no book uses for text. */
     static final String BREAK = "\uF8F7";
     static final Set<String> BLOCKS = new HashSet<>(Arrays.asList(("p div h1 h2 h3 h4 h5 h6 li ul ol dl dt dd blockquote section article aside header footer nav "

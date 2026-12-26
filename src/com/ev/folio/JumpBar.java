@@ -16,13 +16,16 @@ final class JumpBar {
     final FrameLayout root;
     LinearLayout bar;
     String from;
+    To to;
+    Object callback;
     final Runnable leave = new Runnable() { public void run() { hide(); } };
 
     JumpBar(Activity a, FrameLayout root) { this.a = a; this.root = root; }
 
     void left(final String pos, String words, final To to) {
         if (bar != null) { root.removeCallbacks(leave); root.postDelayed(leave, 9000); return; }
-        from = pos;
+        from = pos; this.to = to;
+        listen(true);
         bar = new LinearLayout(a);
         bar.setTag("jumpbar");
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -38,7 +41,7 @@ final class JumpBar {
         u.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12));
         u.setBackground(Ui.ripple(null, 18));
         u.setSingleLine(true);
-        u.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { String p = from; hide(); to.back(p); } });
+        u.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { back(); } });
         bar.addView(u);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lp.leftMargin = lp.rightMargin = Ui.dp(20);
@@ -48,6 +51,27 @@ final class JumpBar {
         bar.setTranslationY(Ui.dp(24));
         bar.animate().alpha(1).translationY(0).setDuration(Ui.SLIDE).setInterpolator(Ui.floaty()).start();
         root.postDelayed(leave, 9000);
+    }
+
+    /** While the bar is up the phone's Back does the same as its button. False when it isn't. */
+    boolean back() {
+        if (bar == null) return false;
+        String p = from;
+        hide();
+        to.back(p);
+        return true;
+    }
+
+    private void listen(boolean on) {
+        if (android.os.Build.VERSION.SDK_INT < 33 || on == (callback != null)) return;
+        if (on) {
+            android.window.OnBackInvokedCallback cb = new android.window.OnBackInvokedCallback() { public void onBackInvoked() { back(); } };
+            callback = cb;
+            a.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+        } else {
+            a.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback) callback);
+            callback = null;
+        }
     }
 
     /** Above the dock while that is shown, and above a search pill that sits at the bottom. */
@@ -66,6 +90,7 @@ final class JumpBar {
     void hide() {
         root.removeCallbacks(leave);
         if (bar == null) return;
+        listen(false);
         final View b = bar;
         bar = null;
         b.animate().alpha(0).translationY(Ui.dp(20)).setDuration(180).withEndAction(new Runnable() { public void run() { root.removeView(b); } }).start();

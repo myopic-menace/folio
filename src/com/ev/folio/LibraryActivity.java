@@ -996,6 +996,7 @@ public class LibraryActivity extends Activity implements Sync.Listener, Ui.Floor
         if (!searching) Ui.onArt(t);
         LinearLayout.LayoutParams ttl = new LinearLayout.LayoutParams(-2, -2);
         ttl.topMargin = Ui.dp(6);
+        ttl.rightMargin = Ui.dp(10);
         tcol.addView(t, ttl);
         top.addView(tcol, new LinearLayout.LayoutParams(0, -2, 1f));
         headTop = top;

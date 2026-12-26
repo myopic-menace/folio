@@ -29,6 +29,11 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no internet and
 - 3.4.1: a page turn saves only the place (`Store.savePlace`, `place.json`), not the whole library; the next full save takes it over.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 3.4.9 — Back after a jump (Dec 26 2026)
+- While `JumpBar` is up, Back and the top arrow do what its button does. Following a link takes the bar away, so Back returns from the link first.
+- `pagesLeft` measures the files not yet read by those that were (`Section.pages`); a changed count of the current file drops them all.
+- `astray`: words may hang into the right margin, but not within 8 px of the screen's edge.
+
 ## 3.4.8 — finding your place again (Dec 24 2026)
 - Call `jumped()` before every jump inside a book or PDF that isn't a link (links use `WayBack`). `JumpBar` keeps the first place of several jumps.
 - `Pace` learns bytes (books) or pages (PDFs) per minute, pref `pace_<id>`; `pview_<id>` is a PDF's zoom and sideways place. Both stay out of backups and go with the book (`Store.dropExtras`).

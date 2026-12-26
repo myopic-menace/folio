@@ -30,7 +30,7 @@ public final class Importer {
         String fmt = formatOf(name, cr.getType(uri));
         if (fmt == null) {
             String legacy = Office.legacy(name.toLowerCase(Locale.ROOT));
-            r.error = legacy != null ? legacy : "Folio reads EPUB, PDF, Markdown, text and Office files";
+            r.error = legacy != null ? legacy : "“" + name + "” isn't a kind Folio reads: EPUB, PDF, Markdown, text and Office files";
             return r;
         }
         Store st = Store.get(c);
@@ -74,8 +74,10 @@ public final class Importer {
                 }
                 if (!mended) {
                     BookEdit.forget(c, b);
+                    String not = notThat(dst, fmt);
                     dst.delete();
                     r.error = "pdf".equals(fmt) && e instanceof SecurityException ? "“" + name + "” needs a password, which Folio can't ask for"
+                            : not != null ? "“" + name + "” " + not
                             : "“" + name + "” looks damaged, so it wasn't added";
                     return r;
                 }
@@ -249,5 +251,16 @@ public final class Importer {
         if (!n.contains(" ")) n = n.replace('_', ' ').replace('-', ' ');
         n = n.replaceAll("\\s+", " ").trim();
         return n.isEmpty() ? name : n;
+    }
+
+    /** What is wrong when the file isn't what its name says (an empty download, a web page saved in its place), or null. */
+    static String notThat(File f, String fmt) {
+        if (f.length() == 0) return "is an empty file. Try downloading it again";
+        byte[] b = new byte[1024];
+        int n;
+        try (InputStream in = new FileInputStream(f)) { n = in.read(b); } catch (IOException e) { return null; }
+        String s = new String(b, 0, Math.max(0, n), java.nio.charset.StandardCharsets.ISO_8859_1).toLowerCase(java.util.Locale.ROOT);
+        if (!s.contains("%pdf") && !s.startsWith("pk") && (s.contains("<html") || s.contains("<!doctype html"))) return "is a web page, not a book. The site may want you to sign in before downloading";
+        return null;
     }
 }

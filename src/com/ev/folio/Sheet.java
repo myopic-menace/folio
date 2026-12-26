@@ -520,7 +520,7 @@ public class Sheet {
         if (sub != null) {
             TextView s = Ui.text(a, sub, 13.5f, Ui.TEXT2, Ui.REG);
             s.setPadding(0, Ui.dp(3), 0, 0);
-            s.setMaxLines(3);
+            s.setMaxLines(5);
             s.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(s);
         }
@@ -676,7 +676,7 @@ public class Sheet {
         LinearLayout col = new LinearLayout(a);
         col.setOrientation(LinearLayout.VERTICAL);
         TextView lt = Ui.text(a, label, 15, color, color == Ui.TEXT ? Ui.REG : Ui.MED);
-        lt.setSingleLine(true);
+        lt.setMaxLines(2);          // one line but for very large text
         lt.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(lt);
         if (sub != null) {

@@ -1,0 +1,25 @@
+// a book kept in one long file: only the pages around the reader are drawn, but whatever is on the screen always is, wherever you go
+const {open,wrap,chromium}=require('./lib.js');let bad=0;const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'BAD ',m)};
+const T='The harbour was quiet that evening and nobody on the long stone wall had anything to say about it, not even the old man with the lantern. ';
+const HTML=wrap('<h2>One</h2>'+Array.from({length:700},(_,i)=>`<p id="p${i}">Paragraph ${i}. ${T.repeat(1+i%4)}${i===3?'<a href="#n1" id="r1"><sup>1</sup></a>':''}</p>`).join('')+'<section><div><p>Notes</p><div id="n1"><p>1. The whole note, <i>word</i> for word.</p></div></div></section>');
+const HID=()=>{const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),r=document.createRange();let t,n=0,h=0;while(t=w.nextNode()){if(!t.data.trim()||/SCRIPT|STYLE/.test(t.parentNode.nodeName))continue;r.selectNodeContents(t);for(const c of r.getClientRects())if(c.right>-innerWidth&&c.left<2*innerWidth&&c.bottom>0&&c.top<innerHeight){n++;if(getComputedStyle(t.parentNode).visibility!=='visible')h++;break;}}return [n,h];};
+(async()=>{const b=await chromium.launch();const q=await open({browser:b,html:HTML,params:{turn:2}}),p=q.page;
+const seen=async m=>{const [n,h]=await p.evaluate(HID);ok(n>0&&h===0,m+(h?': '+h+' of '+n+' hidden':''));};
+const far=()=>p.evaluate(()=>document.querySelectorAll('.folio-far').length);
+ok(await p.evaluate(()=>F.pages)>60&&await far()>100,'far pages are left out');
+let miss=0;for(let i=0;i<45;i++){await p.evaluate(()=>F.next());const [n,h]=await p.evaluate(HID);if(!n||h)miss++;}ok(miss===0,'45 pages forward, all of them drawn: '+miss);
+for(const f of [.99,.5,0,.73])await p.evaluate(f=>F.goFrac(f),f),await seen('jump to '+f);
+for(let i=0;i<14;i++)await p.evaluate(()=>F.prev());await seen('14 pages back');
+await p.evaluate(()=>F.goOffset(60000));await seen('a highlight far away');
+const at=await p.evaluate(()=>F.goAnchor('p500'));await seen('a link inside the file');
+await p.evaluate(()=>{F.find(F._text().indexOf('Paragraph 77.'),13,'Paragraph 77.')});await seen('a search result');
+await p.evaluate(()=>F.goFrac(0));await p.waitForTimeout(100);await p.evaluate(()=>{const a=document.getElementById('r1');F.goAnchor('r1');});await p.waitForTimeout(100);
+const c=await p.evaluate(()=>{const r=document.getElementById('r1').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]});await p.touchscreen.tap(...c);await p.waitForTimeout(500);
+const note=await p.evaluate(()=>{const n=document.querySelector('.folio-pop-body');if(!n)return null;return [n.textContent.trim(),[...n.querySelectorAll('*')].every(e=>getComputedStyle(e).visibility==='visible')]});ok(note&&/The whole note, word/.test(note[0])&&note[1],'a note from the last page shows: '+JSON.stringify(note));
+await p.evaluate(()=>{F.closePop();F.goFrac(.4)});await p.setViewportSize({width:700,height:500});await p.waitForTimeout(400);await seen('the phone turned');
+const css=await p.evaluate(()=>JSON.parse(Folio.params()).css);
+await p.evaluate(css=>F.setCss(css.replace('font-size: 19px','font-size: 26px'),true,62,48),css);await p.waitForTimeout(400);await seen('bigger letters');
+await p.evaluate(css=>F.setCss(css,false,62,48),css);await p.waitForTimeout(400);ok(await far()===0,'scrolling draws everything');
+await p.evaluate(css=>F.setCss(css,true,62,48),css);await p.waitForTimeout(400);ok(await far()>100,'and pages again only those near');await seen('there too');
+ok(!q.calls.some(x=>x[0]==='ERR'),'no errors '+q.calls.filter(x=>x[0]==='ERR').join());
+await b.close();process.exit(bad?1:0);})();

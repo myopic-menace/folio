@@ -97,6 +97,20 @@ public class NT {
     ok(m.headings.get(1).text.equals("The snake_case guide") && m.headings.get(1).id.equals("the-snakecase-guide-https-a-org-xy"), "a heading's title in the contents has words only: " + m.headings.get(1).text + " " + m.headings.get(1).id);
     ok(doc.contains("<p>Words first:</p>") && doc.contains("<td>1</td><td>2</td>"), "a table right after a line of text");
     ok(m.headings.size() == 3 && m.headings.get(2).text.equals("a | b") && doc.contains("<th>c</th>"), "a line with a bar over --- is a heading, one column in bars is a table");
+    // ---- 3.4.8: how fast a book is read
+    Pace p = new Pace("");
+    long at = 0;
+    p.at(0, 1000, at);
+    for (int i = 1; i <= 4; i++) p.at(i * 1000, 1000, at += 60000);
+    ok(p.minutes(10000) == -1, "four pages are too few to tell");
+    for (int i = 5; i <= 20; i++) p.at(i * 1000, 1000, at += 60000);
+    ok(p.minutes(10000) == 10, "a page a minute: ten pages, ten minutes: " + p.minutes(10000));
+    p.at(21000, 1000, at += 1000); p.at(22000, 1000, at += 3600000);
+    ok(p.minutes(10000) == 10, "a page flicked past and an hour away don't count: " + p.minutes(10000));
+    p.at(90000, 1000, at += 60000); p.at(91000, 1000, at += 60000);
+    ok(p.minutes(10000) == 10, "a jump isn't reading: " + p.minutes(10000));
+    ok(new Pace(p.keep()).minutes(10000) == 10 && new Pace("x").minutes(1) == -1 && new Pace(null).seen == 0, "the pace is kept between openings");
+    ok(Pace.say(12).equals("12 min") && Pace.say(43).equals("45 min") && Pace.say(58).equals("1 h") && Pace.say(52).equals("50 min") && Pace.say(60).equals("1 h") && Pace.say(131).equals("2 h 10 min") && Pace.say(1000).equals("17 h"), "times in words: " + Pace.say(58) + ", " + Pace.say(131) + ", " + Pace.say(1000));
     System.out.println(bad == 0 ? "all passed" : bad + " failed");
     if (bad > 0) System.exit(1);
   }

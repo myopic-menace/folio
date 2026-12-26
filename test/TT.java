@@ -42,6 +42,7 @@ public class TT { static int bad = 0;
     return b(h.append("> >>").toString());
   }
 
+  static List<PdfOutline.Item> read(File f) { try (PdfLinks k = new PdfLinks(f, null)) { return k.outline(); } catch (IOException e) { return new ArrayList<>(); } }
   public static void main(String[] a) throws Exception {
     // the text both sides count in must not change
     String html = "<html><body><h2>Chapter 4</h2><p>One end.</p><p>Second start<br/>after a break</p>\n<p>and <i>it</i>al</p></body></html>";
@@ -95,23 +96,23 @@ public class TT { static int bad = 0;
 
     // PDF titles
     byte[] cat = b("<< /Type /Catalog /Pages 2 0 R >>"), pages = b("<< /Type /Pages /Count 0 /Kids [] >>");
-    eq("Plain Title", PdfOutline.title(pdf("/Info 3 0 R", cat, pages, b("<< /Title (Plain Title) /Author (X) >>"))), "PDF title");
-    eq("Näïve “Café” Ωμέγα", PdfOutline.title(pdf("/Info 3 0 R", cat, pages, utf16Title("Näïve “Café” Ωμέγα"))), "PDF title in other letters");
-    eq("Brackets (and) more", PdfOutline.title(pdf("/Info 3 0 R", cat, pages, b("<< /Title (Brackets \\(and\\) more) >>"))), "PDF title with brackets");
-    eq(null, PdfOutline.title(pdf("", cat, pages)), "no title");
-    eq(null, PdfOutline.title(pdf("/Info 3 0 R /Encrypt 4 0 R", cat, pages, b("<< /Title (\u0091\u00e7garbled) >>"), b("<< /Filter /Standard >>"))), "a locked PDF gives none, not garbled letters");
+    eq("Plain Title", PdfOutline.title(pdf("/Info 3 0 R", cat, pages, b("<< /Title (Plain Title) /Author (X) >>")), null), "PDF title");
+    eq("Näïve “Café” Ωμέγα", PdfOutline.title(pdf("/Info 3 0 R", cat, pages, utf16Title("Näïve “Café” Ωμέγα")), null), "PDF title in other letters");
+    eq("Brackets (and) more", PdfOutline.title(pdf("/Info 3 0 R", cat, pages, b("<< /Title (Brackets \\(and\\) more) >>")), null), "PDF title with brackets");
+    eq(null, PdfOutline.title(pdf("", cat, pages), null), "no title");
+    eq(null, PdfOutline.title(pdf("/Info 3 0 R /Encrypt 4 0 R", cat, pages, b("<< /Title (\u0091\u00e7garbled) >>"), b("<< /Filter /Standard >>")), null), "a locked PDF gives none, not garbled letters");
     // a page or bookmark called something is not the document's title
-    eq(null, PdfOutline.title(pdf("", cat, pages, b("<< /Title (Figure 3) /Parent 9 0 R >>"))), "a bookmark's name isn't taken for the title");
+    eq(null, PdfOutline.title(pdf("", cat, pages, b("<< /Title (Figure 3) /Parent 9 0 R >>")), null), "a bookmark's name isn't taken for the title");
     File junk = File.createTempFile("folio-tt", ".pdf"); junk.deleteOnExit();
     Files.write(junk.toPath(), b("not a pdf at all"));
-    eq(null, PdfOutline.title(junk), "a file that isn't a PDF");
+    eq(null, PdfOutline.title(junk, null), "a file that isn't a PDF");
     // 3.2.3: contents of PDFs whose table is wrong, and of very large ones
     String root = "<< /Type /Catalog /Pages 2 0 R /Outlines 3 0 R >>", outl = "<< /Type /Outlines /First 4 0 R /Last 4 0 R >>";
     int many = 40000;
     StringBuilder kids = new StringBuilder("<< /Type /Pages /Count " + many + " /Kids [");
     for (int i = 0; i < many; i++) kids.append(i == many - 1 ? 5 : 100000 + i).append(" 0 R ");
     byte[][] big = {b(root), b(kids.append("] >>").toString()), b(outl), b("<< /Title (Last page) /Parent 3 0 R /Dest [5 0 R /Fit] >>"), b("<< /Type /Page /Parent 2 0 R >>")};
-    List<PdfOutline.Item> items = PdfOutline.read(pdf("", big));
+    List<PdfOutline.Item> items = read(pdf("", big));
     ok(items.size() == 1 && items.get(0).page == 0, "a page list longer than 256 KB is read to its end" + (items.isEmpty() ? "" : ": " + items.get(0).page));
     byte[][] small = {b(root), b("<< /Type /Pages /Count 2 /Kids [6 0 R 5 0 R] >>"), b(outl), b("<< /Title (Second) /Parent 3 0 R /Dest [5 0 R /Fit] >>"), b("<< /Type /Page /Parent 2 0 R >>"), b("<< /Type /Page /Parent 2 0 R >>")};
     byte[] whole = Files.readAllBytes(pdf("", small).toPath());
@@ -121,7 +122,7 @@ public class TT { static int bad = 0;
       ByteArrayOutputStream o = new ByteArrayOutputStream();
       o.write(b(front)); o.write(whole);
       Files.write(f.toPath(), o.toByteArray());
-      items = PdfOutline.read(f);
+      items = read(f);
       ok(items.size() == 1 && items.get(0).page == 1 && items.get(0).title.equals("Second"), "contents " + (front.isEmpty() ? "as they should be" : "with other letters before the PDF starts"));
     }
     // words in PDFs (3.3)
@@ -145,7 +146,7 @@ public class TT { static int bad = 0;
     String annots = "[ << /Subtype /Link /Rect [10 180 50 190] /Dest [5 0 R /XYZ 0 50 0] >> << /Subtype /Link /Rect [10 150 50 160] /A << /S /GoTo /D /chap >> >>"
       + " << /Subtype /Link /Rect [10 100 90 140] /QuadPoints [50 140 90 140 50 125 90 125 10 115 30 115 10 100 30 100] /A << /S /URI /URI (HTTPS://a.b/c) >> >>"
       + " << /Subtype /Link /Rect [10 60 50 70] /A << /S /Launch /F (x.exe) >> >> << /Subtype /Link /F 2 /Rect [10 40 50 50] /Dest [5 0 R /Fit] >> << /Subtype /Link /Rect [10 20 50 30] /Dest [9 0 R /Fit] >> 7 0 R ]";
-    for (String turn : new String[]{"", " /Rotate 90"}) try (PdfLinks pl = new PdfLinks(pdf("", b(lcat), b(lpages), b("null"), b("<< /Type /Page /Parent 2 0 R" + turn + " /Annots " + annots + " >>"), b("<< /Type /Page /Parent 2 0 R >>")))) {
+    for (String turn : new String[]{"", " /Rotate 90"}) try (PdfLinks pl = new PdfLinks(pdf("", b(lcat), b(lpages), b("null"), b("<< /Type /Page /Parent 2 0 R" + turn + " /Annots " + annots + " >>"), b("<< /Type /Page /Parent 2 0 R >>")), null)) {
       List<PdfLinks.Link> ll = pl.on(0);
       eq(3, ll.size(), "links that lead somewhere" + turn);
       if (ll.size() != 3) continue;

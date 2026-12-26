@@ -29,7 +29,7 @@ public final class Backup {
         JSONObject prefs = new JSONObject();
         for (Map.Entry<String, ?> e : st.prefs.getAll().entrySet()) {
             String k = e.getKey();
-            if (SKIP_PREFS.contains(k) || k.startsWith("folds_") || k.startsWith("pace_") || k.startsWith("pview_")) continue;
+            if (SKIP_PREFS.contains(k) || k.startsWith("folds_") || k.startsWith("pace_") || k.startsWith("pview_") || k.startsWith("flow_")) continue;
             Object v = e.getValue();
             JSONObject t = new JSONObject();
             if (v instanceof Boolean) t.put("t", "b");

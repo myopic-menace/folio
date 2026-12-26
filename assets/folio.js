@@ -292,6 +292,31 @@
     Folio.onHead(at, end);
   }
 
+  var seenTimer = 0;
+  /** For a PDF read as text: the first letter on the page, which says where on its own pages that is. */
+  function tellSeen() {
+    if (!F.ready || dragging || !body()) return;
+    // measured against the text itself, so that a page still sliding in doesn't have to be stopped for it
+    var I = index(), len = I.nodes.length, slid = 0, from = F.paged ? F.page * W() - 1 : P.top - 2;
+    if (F.paged) { var t = getComputedStyle(body()).transform; slid = t && t !== 'none' ? new DOMMatrix(t).m41 : 0; }
+    function side(i) { var q = I.nodes[i] && charRect(I.nodes[i], I.offs[i]); return q && (q.width || q.height) ? (F.paged ? q.left - slid : q.top) : null; }
+    var lo = 0, hi = len, at;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1, k = mid;
+      while (k < hi && (at = side(k)) === null) k++;
+      if (k >= hi || at >= from) hi = mid; else lo = k + 1;
+    }
+    while (lo < len && (at = side(lo)) === null) lo++;
+    // a page with only a picture has no letter to come back to
+    var bare = lo >= len || at >= (F.paged ? (F.page + 1) * W() - 1 : window.innerHeight);
+    // a picture above that letter may belong to an earlier page
+    var pic = '', all = document.querySelectorAll('img[src*="__pdf/"]'), first = lo < len ? I.nodes[lo] : null;
+    for (var j = 0; j < all.length && !pic; j++) {
+      var b = all[j].getBoundingClientRect(), to = /__pdf\/(\d+)\/[\d.-]+_([\d.-]+)_/.exec(all[j].src);
+      if (to && (F.paged ? b.left - slid : b.bottom - 40) >= from && (!first || all[j].compareDocumentPosition(first) & 4)) { if (bare || F.paged || b.top < window.innerHeight) pic = to[1] + ':' + to[2]; break; }
+    }
+    Folio.onSeen(lo, frac(), bare, pic);
+  }
   function report() {
     reportHead();
     var f = frac(), end;
@@ -299,6 +324,7 @@
     else { var m = maxScroll(); end = m <= 0 ? 1 : Math.min(1, (scTop() + viewH()) / fullH()); if (scTop() >= m - 2) end = 1; }
     if (DECK && !F.paged) { var sl = currentSlide(); Folio.onPos(f, end, sl[0], sl[1]); return; }
     Folio.onPos(f, end, F.paged ? F.page : 0, F.paged ? F.pages : 0);
+    if (P.seen) { clearTimeout(seenTimer); if (F.paged) tellSeen(); else seenTimer = setTimeout(tellSeen, 200); }
   }
 
   // ---- keeping the place when the page is laid out again (text size, margins, theme, a turned phone, late pictures) ----
@@ -856,6 +882,9 @@
     if (P.goHl && markOf(P.goHl)) P.offset = pointIndex(markOf(P.goHl), 0);
     if (!placed && P.offset >= 0 && P.offset !== undefined && P.offset !== null) {
       F.goOffset(P.offset);
+      // scrolling, the first line on the screen comes back as the first line
+      var line = P.first && !F.paged ? rectOfIndex(P.offset) : null;
+      if (line) { scTo(scTop() + line.top - P.top); report(); }
       placed = true;
       var I = index(), at = Math.max(0, Math.min(I.nodes.length - 1, P.offset));
       if (early && I.nodes.length) keepAt(I.nodes[at], I.offs[at]);

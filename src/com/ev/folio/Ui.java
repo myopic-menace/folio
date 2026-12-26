@@ -820,6 +820,30 @@ public final class Ui {
         return f;
     }
 
+    /** A round glass button for the top bar of a reader, the size of the one that goes back. */
+    static View roundTool(Context c, int icon, String says, View.OnClickListener go) {
+        FrameLayout f = new FrameLayout(c);
+        f.setBackground(readerBar());
+        ImageView iv = new ImageView(c);
+        iv.setImageDrawable(new Ic(icon, TEXT));
+        f.addView(iv, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        f.setContentDescription(says);
+        f.setClickable(true);
+        f.setFocusable(true);
+        pressable(f);
+        f.setOnClickListener(go);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        lp.leftMargin = dp(12);
+        f.setLayoutParams(lp);
+        return f;
+    }
+
+    /** The widest a reader's title may be with a round button on either side of it. */
+    static int titleBetween(Context c) {
+        int w = c.getResources().getDisplayMetrics().widthPixels;
+        return Math.min(Math.round(w * 0.62f), w - dp(156));
+    }
+
     /** A chip: 44dp tall, 12dp corners. Chosen = accent 1 to 3 with ink 600; not chosen = white 9% with a 22% white edge. */
     public static TextView pill(Context c, String s, boolean on) {
         TextView t = text(c, s, 14, TEXT, REG);

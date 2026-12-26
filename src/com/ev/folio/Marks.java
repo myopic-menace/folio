@@ -161,6 +161,14 @@ final class Marks {
         }
     }
 
+    /** Puts the cursor in a field and brings the keyboard up, once the sheet it is in has come. */
+    static void keyboard(final Activity a, final EditText et) {
+        et.requestFocus();
+        et.postDelayed(new Runnable() { public void run() {
+            ((android.view.inputmethod.InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(et, 0);
+        } }, 280);
+    }
+
     static void hideKeyboard(Activity a, View v) {
         ((android.view.inputmethod.InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(), 0);
     }
@@ -168,10 +176,14 @@ final class Marks {
     /** The highlights as a list: a tap goes to one, holding it opens it. */
     static void list(final Activity a, ListView lv, final Store.Book book, final Row on) {
         final List<Store.Highlight> items = book.highlights;
-        if (items.size() > 1) lv.addFooterView(Sheet.row(a, Ic.COPY, "Share all highlights", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
-            Intent si = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, book.title).putExtra(Intent.EXTRA_TEXT, allText(book, on));
-            a.startActivity(Intent.createChooser(si, "Share highlights"));
-        } }), null, false);
+        if (items.size() > 1) {
+            View all = Sheet.row(a, Ic.COPY, "Share all highlights", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
+                Intent si = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, book.title).putExtra(Intent.EXTRA_TEXT, allText(book, on));
+                a.startActivity(Intent.createChooser(si, "Share highlights"));
+            } });
+            all.setLayoutParams(new AbsListView.LayoutParams(-1, -2));      // or Folio closes when the list is so long that this row isn't on the screen yet
+            lv.addFooterView(all, null, false);
+        }
         lv.setAdapter(new BaseAdapter() {
             public int getCount() { return items.size(); }
             public Object getItem(int p) { return items.get(p); }
@@ -304,7 +316,7 @@ final class Marks {
             in.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(in);
             TextView sn = Ui.text(a, "", 14.5f, Ui.TEXT2, Ui.REG);
-            sn.setMaxLines(3);
+            sn.setMaxLines(5);
             sn.setEllipsize(TextUtils.TruncateAt.END);
             sn.setLineSpacing(Ui.dp(2), 1f);
             sn.setPadding(0, Ui.dp(4), 0, 0);

@@ -83,6 +83,9 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     Docs.Handle offFile;
     java.util.zip.ZipFile offZip;
     View loading;
+    /** Set while a PDF is read as text; book is then its stand-in. */
+    FlowBook flow;
+    boolean asText;
 
     int section = 0;
     float secFrac = 0, secEnd = 0;
@@ -105,7 +108,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     int cutTop, cutLeft, cutRight, sysTop, sysBottom;
     final Handler h = new Handler(Looper.getMainLooper());
     /** Not once the book is being left: that saved the place already, and it may be open again by now. */
-    final Runnable saveLater = new Runnable() { public void run() { if (!isFinishing() && !isDestroyed() && keepPos()) st.savePlace(book); } };
+    final Runnable saveLater = new Runnable() { public void run() { if (!isFinishing() && !isDestroyed() && keepPos()) st.savePlace(flow != null ? flow.real : book); } };
     // search
     String lastQuery = "";
     final List<TextIndex.Hit> hits = new ArrayList<>();
@@ -141,10 +144,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         sheet = "xlsx".equals(book.fmt);
         deck = "pptx".equals(book.fmt);
         note = md || office;
+        asText = "pdf".equals(book.fmt);
         try {
             cssTemplate = asset("reader.css");
             js = asset("folio.js");
-            if (!office) loadBook();
+            if (!office && !asText) loadBook();
         } catch (Throwable e) {
             e.printStackTrace();
             // the system's own message: one drawn in this screen would close with it
@@ -156,6 +160,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         }
         buildUi();
         if (office) loadOffice();
+        else if (asText) loadText();
         else { opened(); restorePosition(); }
     }
 
@@ -211,6 +216,103 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 } });
             }
         } }).start();
+    }
+
+    /** The wait while a PDF's words are taken out; its text is still empty. */
+    TextView waitForText() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER);
+        ProgressBar pb = new ProgressBar(this);
+        pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        c.addView(pb, new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40)));
+        TextView t = Ui.text(this, "", 14.5f, Color.parseColor(theme()[2]), Ui.REG);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Ui.dp(32), Ui.dp(18), Ui.dp(32), 0);
+        c.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        loading = c;
+        root.addView(c, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        return t;
+    }
+
+    /** A PDF's words are taken out off the main thread; the first time that takes a moment for a long one, so it says how far it is. */
+    void loadText() {
+        final TextView t = waitForText();
+        final Store.Book b = book;
+        new Thread(new Runnable() { public void run() {
+            try {
+                final long began = SystemClock.elapsedRealtime();
+                final FlowBook f = FlowBook.open(ReaderActivity.this, st, b, new PdfFlow.Progress() {
+                    int said = -1;
+                    public boolean at(float x) {
+                        final int pct = Math.round(x * 100);
+                        if (pct != said && SystemClock.elapsedRealtime() - began > 400) {
+                            said = pct;
+                            h.post(new Runnable() { public void run() { Ui.setTextSteady(t, "Turning the pages into text  ·  " + pct + "%"); } });
+                        }
+                        return !isFinishing() && !isDestroyed();
+                    }
+                });
+                h.post(new Runnable() { public void run() {
+                    if (isFinishing() || isDestroyed()) { f.close(); return; }
+                    flow = f;
+                    f.take();
+                    book = f.shown;
+                    st.before = give;
+                    pace = new Pace(st.prefs.getString("pace_" + book.id, ""));
+                    applyText(f.flow);
+                    root.removeView(loading);
+                    loading = null;
+                    opened();
+                    int[] at = f.start();
+                    f.seenSec = at[0]; f.seenAt = at[1];
+                    if (f.bare < 0) pendingOffset = at[1];
+                    atTop = true;
+                    Object[] top = f.kept ? null : f.top(f.real.pos);
+                    if (top != null) { pendingOffset = -1; f.seenSec = (Integer) top[0]; openSection(f.seenSec, 0, (String) top[1]); }
+                    else openSection(at[0], Math.max(0, f.bare), null);
+                } });
+            } catch (final Throwable e) {
+                if (!(e instanceof FlowBook.No) && !(e instanceof PdfFlow.Stopped)) e.printStackTrace();
+                h.post(new Runnable() { public void run() {
+                    if (isFinishing() || isDestroyed()) return;
+                    Ui.toast(getApplicationContext(), e instanceof FlowBook.No ? e.getMessage() : e instanceof java.io.FileNotFoundException ? "Couldn't open this PDF — it may have been moved or deleted" : "This PDF can't be read as text");
+                    asPages();
+                } });
+            }
+        } }).start();
+    }
+
+    final Runnable give = new Runnable() { public void run() { if (flow != null) flow.give(); } };
+
+    void applyText(PdfFlow f) {
+        isDoc = true;
+        for (int i = 0; i < f.sections.size(); i++) {
+            Section s = new Section();
+            s.html = f.sections.get(i).html;
+            // counted in pages of the PDF, so that the percent here is the one the pages show
+            float[] a = f.onPage(i, 0), z = i + 1 < f.sections.size() ? f.onPage(i + 1, 0) : new float[]{f.w.length, 0};
+            s.size = Math.max(1, Math.round(((z[0] - a[0]) + (z[1] / f.h[Math.min(f.w.length - 1, (int) z[0])]) - a[1] / f.h[(int) a[0]]) * 1000));
+            s.cls = "folio-doc folio-flow" + (f.indented ? " fl-novel" : "");
+            s.path = "__doc/" + i + ".html";
+            sections.add(s);
+        }
+        for (PdfFlow.Toc x : f.toc) {
+            Epub.Toc t = new Epub.Toc();
+            t.title = x.title; t.frag = x.frag; t.depth = x.depth; t.spine = x.sec;
+            t.path = "__doc/" + x.sec + ".html";
+            toc.add(t);
+        }
+        indexSections();
+    }
+
+    /** Back to the pages of the PDF, at the same place. */
+    void asPages() {
+        savePos();
+        FlowBook.set(st, flow != null ? flow.real : book, false);
+        startActivity(new Intent(this, PdfActivity.class).putExtra("id", flow != null ? flow.real.id : book.id));
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        finish();
     }
 
     static void closeQuietly(java.util.zip.ZipFile z, Docs.Handle hd) {
@@ -504,6 +606,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 return resp("text/html", docHtml(sections.get(i)).getBytes(StandardCharsets.UTF_8));
             }
             if (path.startsWith("__z/")) return offZip == null ? resp("text/plain", new byte[0], 404) : resp(mime(path), Ooxml.bytes(offZip, path.substring(4)));
+            if (path.startsWith("__pdf/")) return flow == null ? resp("text/plain", new byte[0], 404) : resp(mime(path), flow.picture(path.substring(6), getResources().getDisplayMetrics().widthPixels));
             if (epub == null) return resp("text/plain", new byte[0], 404);
             String m = mime(path);
             if (mainFrame && m.startsWith("image/") && !m.equals("image/svg+xml")) {
@@ -732,10 +835,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         barTitle.setGravity(Gravity.CENTER);
         barTitle.setPadding(Ui.dp(18), 0, Ui.dp(18), 0);
         barTitle.setBackground(Ui.readerBar());
-        barTitle.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
+        barTitle.setMaxWidth(asText ? Ui.titleBetween(this) : Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-2, Ui.dp(44));
         tl.leftMargin = Ui.dp(12);
         topBar.addView(barTitle, tl);
+        if (asText) topBar.addView(Ui.roundTool(this, Ic.PDF, "See the pages", new View.OnClickListener() { public void onClick(View v) { asPages(); } }));
         root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         // bottom: one glass dock with the place, the slider and the four tools
@@ -756,8 +860,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         barPct.setSingleLine(true);
         barPct.setPadding(Ui.dp(10), 0, 0, 0);
         info.addView(barPct);
+        if (asText) GoPage.button(barPct, new Runnable() { public void run() { if (flow != null) GoPage.sheet(ReaderActivity.this, root, web, flow.numbers, toPage); } });
         info.setPadding(Ui.dp(6), 0, Ui.dp(6), 0);
         dock.addView(info);
+        if (asText) GoPage.tall(barPct, dock);
         slider = new Slider();
         slider.setContentDescription("Place in book");
         dock.addView(slider, new LinearLayout.LayoutParams(-1, Ui.dp(44)));
@@ -829,7 +935,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     @Override public void onConfigurationChanged(android.content.res.Configuration cf) {
         super.onConfigurationChanged(cf);
-        if (barTitle != null) barTitle.setMaxWidth(Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
+        if (barTitle != null) barTitle.setMaxWidth(asText ? Ui.titleBetween(this) : Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
         if (root != null) root.requestApplyInsets();
     }
 
@@ -995,9 +1101,13 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         String extra = deck && pages > 0 ? "Slide " + (page + 1) + " of " + pages + "   " : "";
         if (paged() && pages > 0) {
             int left = pagesLeft();
-            if (sections.size() == 1) extra = "Page " + (page + 1) + " of " + pages + "   ";
+            if (flow != null) extra = pdfPage() + (left > 0 && sections.size() > 1 ? "   ·   " + left + (left == 1 ? " page" : " pages") + " left   " : "   ");
+            else if (sections.size() == 1) extra = "Page " + (page + 1) + " of " + pages + "   ";
             else if (left > 0) extra = left + (left == 1 ? " page" : " pages") + " left   ";
         }
+        else if (flow != null) extra = pdfPage() + "   ";
+        // with very large letters the chapter's name gets the room; the page stands at the foot of the screen
+        if (flow != null && getResources().getConfiguration().fontScale > 1.5f) extra = "";
         String time = timeLeft(sections.size() == 1 && toc.isEmpty());
         if (time != null && Ui.pct(g) < 100) extra = (sections.size() == 1 ? extra : "") + time + " left   ";      // the pages left are in Contents
         if (sections.size() > 1 && !deck && getResources().getConfiguration().fontScale > 1.6f) extra = "";        // the chapter's name needs the room
@@ -1014,6 +1124,13 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     /** Tag key: whether the bookmark button shows the filled bookmark. */
     static final int R_MARKED = 0x7f0f0002;
 
+    /** The page of the PDF these words are printed on. */
+    /** The page of the PDF that is on the screen. */
+    String pdfPage() {
+        if (!turning()) guessSeen();
+        return GoPage.name(this, flow.numbers, flow.page());
+    }
+
     float globalProgress() {
         if (section == sections.size() - 1 && secEnd >= 0.999f) return 1f;
         return (cum[section] + secFrac * sections.get(section).size) / (float) total;
@@ -1025,6 +1142,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         int pct = Ui.pct(globalProgress());
         String right = deck && pages > 0 ? (page + 1) + " / " + pages
                 : paged() && pages > 1 && sections.size() == 1 ? (page + 1) + " / " + pages + "  ·  " + pct + "%" : pct + "%";
+        if (flow != null) { if (!turning()) guessSeen(); right = (flow.numbers.printed == null ? flow.numbers.place(flow.page()) : flow.numbers.name(flow.page())) + "  ·  " + pct + "%"; }
         String time = footTime() == 0 || pct >= 100 ? null : timeLeft(footTime() == 2);
         if (time != null) right = time + " left  ·  " + right;
         if (st.prefs.getBoolean("clock", false)) right = clockText() + "     " + right;
@@ -1075,6 +1193,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 for (int e : sections.get(idx).entries) heads.put(toc.get(e).frag == null ? "" : toc.get(e).frag);
                 o.put("heads", heads);
             }
+            if (flow != null) o.put("seen", true).put("first", atTop);
+            atTop = false;
             o.put("tap", st.prefs.getInt("tapmode", 0));
             o.put("turn", st.prefs.getInt("turn", 0));
             o.put("zoom", (double) st.prefs.getFloat("zoom_" + book.id, 1f));
@@ -1151,10 +1271,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         byJump = true;
         if (sections.isEmpty() || cum == null || turning()) return;
         if (jumps == null) jumps = new JumpBar(this, root);
-        String where = deck && pages > 0 ? "slide " + (page + 1) : paged() && pages > 0 && sections.size() == 1 ? "page " + (page + 1) : Ui.pct(globalProgress()) + "%";
+        String where = flow != null ? "page " + flow.numbers.name(flow.page()).substring(5) : deck && pages > 0 ? "slide " + (page + 1) : paged() && pages > 0 && sections.size() == 1 ? "page " + (page + 1) : Ui.pct(globalProgress()) + "%";
         jumps.left(section + ":" + secFrac, "You were " + (where.endsWith("%") ? "at " : "on ") + where, new JumpBar.To() { public void back(String pos) {
             String[] a = pos.split(":");
             pace.stop();
+            if (flow != null) flow.asked = null;        // the page that was asked for never came
             goTo(Integer.parseInt(a[0]), Float.parseFloat(a[1]));
         } });
     }
@@ -1170,12 +1291,35 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         else openSection(idx, f, null);
     }
 
+    /** The place asked for is the first line on the screen, not one to show in the middle of what is around it. */
+    boolean atTop;
+
+    /** Where in the section the page was when it told its first letter. */
+    float seenFrac = -1;
+
+    /** The page tells its first letter a moment after it settled; until then it is worked out from how far on that is. */
+    void guessSeen() {
+        int size = flow.flow.sections.get(section).length;
+        if (flow.seenSec != section) flow.seenAt = Math.round(secFrac * size);
+        else if (seenFrac >= 0 && flow.seenAt >= 0 && Math.abs(secFrac - seenFrac) > 1e-4f) flow.seenAt = (int) Math.max(0, Math.min(size, flow.seenAt + Math.round((secFrac - seenFrac) * size)));
+        else if (seenFrac >= 0) return;
+        flow.bare = -1;
+        flow.pic = null;
+        flow.seenSec = section; seenFrac = secFrac;
+    }
+
     void savePos() { if (keepPos()) st.save(); }
 
     /** Puts where you are into the book; saving it is up to the caller. */
     boolean keepPos() {
         if (book == null || sections.isEmpty()) return false;
         if (atNote && way != null && way.going()) return false;
+        if (flow != null) {
+            if (turning()) return false;
+            guessSeen();
+            book.pos = section + ":" + secFrac;
+            return flow.place(globalProgress());
+        }
         String at = section + ":" + secFrac;
         if (turning() && at.equals(book.pos)) return false;       // closed again before the page came: nothing moved, and only the page knows how far down it ends
         book.pos = at;
@@ -1198,10 +1342,12 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (pace.seen > 0) st.prefs.edit().putString("pace_" + book.id, pace.keep()).apply();     // not at every page: that wrote all the settings anew
         pace.stop();
         if (tick != null) { try { unregisterReceiver(tick); } catch (Exception ignored) {} tick = null; }
+        if (st.before == give) st.before = null;
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (flow != null) st.before = give;
         if (awake != null) awake.touched();
         updateTick();
         if (footRight != null) updateFooter();
@@ -1253,6 +1399,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (epubFile != null) epubFile.close();
         closeQuietly(offZip, offFile);
         offZip = null; offFile = null;
+        if (flow != null) { final FlowBook f = flow; new Thread(new Runnable() { public void run() { f.close(); } }).start(); }
     }
 
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f && !barsShown) hideSystemBars(); }
@@ -1313,6 +1460,15 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 h.postDelayed(saveLater, 1200);
             } });
         }
+        /** The first letter on the page, a moment after it settled. */
+        @JavascriptInterface public void onSeen(final int at, final float f, final boolean bare, final String pic) {
+            h.post(new Runnable() { public void run() {
+                if (flow == null || turning() || Math.abs(f - secFrac) > 1e-3f) return;
+                flow.seen(section, at); flow.bare = bare ? f : -1; flow.pic = pic == null || pic.isEmpty() ? null : FlowBook.read(pic); seenFrac = f;
+                updateFooter();
+                if (barsShown) updateBars();
+            } });
+        }
         /** Which of the file's contents entries is on the page, told before each onPos. */
         @JavascriptInterface public void onHead(final int i, final int end) {
             h.post(new Runnable() { public void run() { if (!turning()) { head = i; headEnd = end; } } });
@@ -1371,6 +1527,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     // ---------------- bookmarks ----------------
     Store.Bookmark currentBookmark() {
+        if (flow != null) {
+            for (Store.Bookmark b : book.bookmarks) if (FlowBook.read(b.pos)[0] == flow.page()) return b;
+            return null;
+        }
         float tol = paged() && pages > 0 ? 1f / pages : 0.04f;
         for (Store.Bookmark b : book.bookmarks) {
             String[] a = b.pos.split(":");
@@ -1392,6 +1552,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             b.pos = section + ":" + secFrac;
             b.label = placeTitle();
             b.progress = globalProgress();
+            if (flow != null) {
+                if (!keepPos()) return;
+                b.pos = flow.real.pos; b.progress = flow.real.progress; b.label = flow.numbers.name(flow.page());
+            }
             b.time = System.currentTimeMillis();
             book.bookmarks.add(b);
             Collections.sort(book.bookmarks, new Comparator<Store.Bookmark>() {
@@ -1520,7 +1684,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         LinearLayout col = new LinearLayout(ReaderActivity.this);
                         col.setOrientation(LinearLayout.VERTICAL);
                         col.setPadding(Ui.dp(16), 0, 0, 0);
-                        TextView t = Ui.text(ReaderActivity.this, b.label, 15.5f, Ui.TEXT, Ui.REG);
+                        TextView t = Ui.text(ReaderActivity.this, flow != null ? flow.numbers.name((int) FlowBook.read(b.pos)[0]) : b.label, 15.5f, Ui.TEXT, Ui.REG);
                         t.setSingleLine(true);
                         t.setEllipsize(TextUtils.TruncateAt.END);
                         col.addView(t);
@@ -1548,6 +1712,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         Store.Bookmark b = items.get(p);
                         Sheet.dismissCurrent();
                         String[] x = b.pos.split(":");
+                        if (flow != null) { jumped(); goInText(b.pos); return; }
                         try { jumped(); goTo(Integer.parseInt(x[0]), Float.parseFloat(x[1])); } catch (Exception ignored) {}
                     }
                 });
@@ -1620,6 +1785,22 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                 p.setStyle(Paint.Style.FILL);
             }
         }
+    }
+
+    final GoPage.To toPage = new GoPage.To() { public void page(int p) {
+        Sheet.dismissCurrent();
+        jumped();
+        goInText(p + ":0");
+    } };
+
+    /** To a place given as a page of the PDF. */
+    void goInText(String pos) {
+        flow.asked = pos;
+        Object[] top = flow.top(pos);
+        if (top != null) { openSection((Integer) top[0], 0, (String) top[1]); return; }
+        int[] at = flow.inText(pos);
+        if (at[0] == section) js("F.goOffset(" + at[1] + ")");
+        else { pendingOffset = at[1]; openSection(at[0], 0, null); }
     }
 
     void goTo(int sec, float f) {
@@ -2018,6 +2199,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(Ui.dp(24), Ui.dp(10), Ui.dp(24), Ui.dp(6));
         c.addView(status);
+        final TextView go = GoPage.row(this);
+        c.addView(go);
         final ListView lv = new ListView(this);
         lv.setDivider(null);
         lv.setSelector(new android.graphics.drawable.ColorDrawable(0));
@@ -2051,7 +2234,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         et.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence x, int a, int b, int d) {}
             public void onTextChanged(CharSequence x, int a, int b, int d) {}
-            public void afterTextChanged(android.text.Editable e) { h.removeCallbacks(run[0]); h.postDelayed(run[0], 350); }
+            public void afterTextChanged(android.text.Editable e) { if (flow != null) GoPage.fill(go, flow.numbers, e.toString(), toPage); h.removeCallbacks(run[0]); h.postDelayed(run[0], 350); }
         });
         et.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int a, KeyEvent e) { h.removeCallbacks(run[0]); run[0].run(); hideKeyboard(et); return true; }
@@ -2180,13 +2363,18 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     // ---------------- image viewer ----------------
     void showImage(final String src) {
-        if (imageOverlay != null || (epub == null && offZip == null)) return;
+        if (imageOverlay != null || (epub == null && offZip == null && flow == null)) return;
         new Thread(new Runnable() { public void run() {
             Bitmap bm = null;
             try {
                 Uri u = Uri.parse(src);
                 String path = u.getPath() == null ? "" : u.getPath();
                 if (path.startsWith("/")) path = path.substring(1);
+                if (path.startsWith("__pdf/")) {
+                    final Bitmap part = flow.part(path.substring(6), 3000);
+                    h.post(new Runnable() { public void run() { openImage(part); } });
+                    return;
+                }
                 byte[] data;
                 if (path.startsWith("__z/")) { if (offZip == null) return; data = Ooxml.bytes(offZip, path.substring(4)); }
                 else { if (epub == null) return; try (InputStream in = epub.entry(path)) { data = Store.readAll(in); } }

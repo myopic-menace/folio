@@ -65,6 +65,40 @@ public class TextTest {
         assertNotNull("the bookmark is on this screen", r.currentBookmark());
     }
 
+    /** What stands on no page, here the space between two words, is still kept when it is marked. */
+    @Test public void markedNothing() throws Exception {
+        ActivityController<Rig.Reader> c = Rig.text(null);
+        ReaderActivity r = c.get();
+        Store st = Store.get(r);
+        int at = words(r).indexOf(THREE) + 9;
+        assertTrue(r.flow.flow.marks(r.section, at, at + 1, words(r)).isEmpty());
+        r.book.highlights.add(Rig.hl(" ", "My note", "y", r.section, at)); st.save();
+        assertEquals(1, st.byId("pdf").highlights.size());
+        assertEquals("My note", st.byId("pdf").highlights.get(0).note); assertEquals(4, st.byId("pdf").highlights.get(0).sec);
+        c.pause(); c.stop(); c.destroy(); Rig.idle(1500);
+        r = Rig.textAgain(r).get();
+        assertEquals("My note", r.book.highlights.get(0).note);
+        assertTrue("beside where it was", Math.abs(r.book.highlights.get(0).start - at) < 12);
+    }
+
+    /** A PDF's password is nowhere that a backup looks, and goes with the book. */
+    @Test public void passwordStaysHere() throws Exception {
+        LibraryActivity a = Rig.lib().get();
+        Store st = Store.get(a);
+        Store.Book b = st.byId("pdf");
+        PdfPass.keep(a, b, "caf\u00e9 secret");
+        assertEquals("caf\u00e9 secret", PdfPass.of(a, b));
+        for (Object v : st.prefs.getAll().values()) assertFalse(String.valueOf(v).contains("secret"));
+        List<java.io.File> at = new ArrayList<>();
+        try (java.util.stream.Stream<java.nio.file.Path> all = java.nio.file.Files.walk(a.getDataDir().toPath())) {
+            for (java.nio.file.Path p : (Iterable<java.nio.file.Path>) all::iterator) if (java.nio.file.Files.isRegularFile(p) && new String(java.nio.file.Files.readAllBytes(p), "UTF-8").contains("secret")) at.add(p.toFile());
+        }
+        assertEquals("only in the one file", 1, at.size());
+        assertTrue(at.get(0).getPath(), at.get(0).getPath().startsWith(a.getNoBackupFilesDir().getPath()));
+        st.dropExtras(b);
+        assertNull(PdfPass.of(a, b)); assertFalse(at.get(0).exists());
+    }
+
     @Test public void pageNumbers() throws Exception {
         ReaderActivity r = Rig.text(null).get();
         Store.Book b = Store.get(r).byId("pdf");

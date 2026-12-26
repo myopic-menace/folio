@@ -103,6 +103,19 @@ public class FT {
             }
         }
         ok(tried > 50, "places tried: " + tried);
+        // every single letter that can be marked has a place on the pages, also what stands on none of them
+        int alone = 0;
+        for (int sec = 0; sec < w.sections.size(); sec++) {
+            String x = TextIndex.ofHtml(w.sections.get(sec).html);
+            for (int i = 0; i < x.length(); i++) {
+                if (!w.marks(sec, i, i + 1, x).isEmpty()) continue;
+                alone++;
+                List<PdfFlow.Mark> m = w.beside(sec, i, i + 1, x);
+                int[] back = m.isEmpty() ? null : w.under(m.get(0).page, m.get(0).rects);
+                if (back == null || back[0] != sec || Math.min(Math.abs(back[1] - i), Math.abs(back[2] - i)) > 3) ok(false, "the word beside letter " + i + ": " + Arrays.toString(back));
+            }
+        }
+        ok(alone > 100, "letters without a place of their own: " + alone);
         ByteArrayOutputStream kept = new ByteArrayOutputStream();
         w.write(new DataOutputStream(kept));
         PdfFlow again = PdfFlow.read(new DataInputStream(new ByteArrayInputStream(kept.toByteArray())));

@@ -124,6 +124,7 @@ final class FlowBook {
             List<Store.Highlight> l = new ArrayList<>();
             String text = k.sec >= 0 && k.sec < flow.sections.size() ? TextIndex.ofHtml(flow.sections.get(k.sec).html) : "";
             List<PdfFlow.Mark> on = flow.marks(k.sec, k.start, Math.min(k.end, text.length()), text);
+            if (on.isEmpty()) on = flow.beside(k.sec, k.start, Math.min(k.end, text.length()), text);
             for (PdfFlow.Mark m : on) {
                 Store.Highlight h = new Store.Highlight();
                 h.id = l.isEmpty() ? k.id : k.id + "-" + (l.size() + 1);
@@ -270,7 +271,7 @@ final class FlowBook {
         float x0 = Float.parseFloat(a[0]), y0 = Float.parseFloat(a[1]), x1 = Float.parseFloat(a[2]), y1 = Float.parseFloat(a[3]);
         synchronized (this) {
             if (closed) throw new IOException("closed");
-            if (renderer == null) { pfd = ParcelFileDescriptor.open(file.file, ParcelFileDescriptor.MODE_READ_ONLY); renderer = PdfPass.open(pfd, st.prefs.getString("pass_" + real.id, null)); }
+            if (renderer == null) { pfd = ParcelFileDescriptor.open(file.file, ParcelFileDescriptor.MODE_READ_ONLY); renderer = PdfPass.open(pfd, PdfPass.of(st.ctx, real)); }
             PdfRenderer.Page g = renderer.openPage(page);
             try {
                 // the page's size in whole points may be a little off from the one the places were counted in

@@ -35,10 +35,10 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no internet and
 - The result is kept in the cache folder (`flow/<id>-<size>-<time>-v<VERSION>`). Raise `PdfFlow.VERSION` whenever its output changes, or old text stays with new places.
 - `FlowBook` is a stand-in book (`shown`, id `<id>_t`, never in the library) for the real PDF entry. `Store.before` runs on every save and carries highlights, notes, bookmarks and the place over. A highlight across two pages is one in the text and two on the pages.
 - The place: `flow_at_<id>` keeps the exact first letter. `asked`/`came`: the first screen after going to a page counts as that page, although it may begin a few lines earlier. Without this the place slipped back at each switch. Going back must clear `asked`.
-- `flow_on_<id>`: opens as text next time. `flow_`, `pass_`: not in backups, removed with the book.
+- `flow_on_<id>`: opens as text next time. `flow_` settings stay out of backups and go with the book.
 - Titles at the top of pages are taken out when the same words stand in the same spot on other pages near. Large letters whose number changes ("Chapter 2") only count with a page or two between. Test PDFs need lines that differ, or they are taken for such titles.
 - `PdfNumbers`: the file's own `/PageLabels`, or 26 pages are read and a steady run of numbers is looked for. No steady run, no printed numbers. Say pages with `place`, `name`, `brief` or `GoPage.name`, never `page + 1`.
-- `PdfLock` makes the keys (RC4 and AES, R2 to R6) for the words, links and contents; the pages are drawn by Android, which takes a password from version 15 on (`PdfPass.canAsk`). The class with `LoadParams` is apart, so older phones never load it.
+- `PdfLock` makes the keys (RC4 and AES, R2 to R6) for the words, links and contents; the pages are drawn by Android, which takes a password from version 15 on (`PdfPass.canAsk`). Passwords are files in `getNoBackupFilesDir()`, never settings: Android backs those up (`allowBackup`). The class with `LoadParams` is apart, so older phones never load it.
 - Damaged files: `PdfOutline.Lex.next` must not read a list twice; nested ones took for ever.
 - A footer of a `ListView` needs `AbsListView.LayoutParams` before it is added. Without them Folio closed when the list was longer than the screen.
 

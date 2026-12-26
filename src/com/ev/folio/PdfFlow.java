@@ -1752,6 +1752,32 @@ final class PdfFlow {
         return out;
     }
 
+    /** For a passage that is nowhere on the pages, such as the dots of a contents list: the word next to it, or else the line it would be on. */
+    List<Mark> beside(int sec, int a, int b, String text) {
+        if (sections.isEmpty()) return new ArrayList<>();
+        sec = Math.max(0, Math.min(sections.size() - 1, sec));
+        int from = -1, to = -1, near = Integer.MAX_VALUE;
+        for (Piece p : sections.get(sec).pieces) {
+            int x = p.off, z = Math.min(text.length(), p.off + p.len());
+            while (x < z && text.charAt(x) == ' ') x++;
+            while (z > x && text.charAt(z - 1) == ' ') z--;
+            int away = z <= a ? a - z : x >= b ? x - b : 0;
+            if (x >= z || away >= near) continue;
+            near = away;
+            int c = Math.max(x, Math.min(z - 1, a));
+            while (c > x && text.charAt(c) == ' ') c--;
+            for (from = c; from > x && text.charAt(from - 1) != ' '; ) from--;
+            for (to = c + 1; to < z && text.charAt(to) != ' '; ) to++;
+        }
+        if (from >= 0) { List<Mark> l = marks(sec, from, to, text); if (!l.isEmpty()) return l; }
+        float[] at = onPage(sec, a);
+        Mark m = new Mark();
+        m.page = Math.max(0, Math.min(w.length - 1, (int) at[0]));
+        m.raw = "";
+        m.rects = new float[]{0, at[1], w[m.page], at[1] + 12};
+        return new ArrayList<>(Collections.singletonList(m));
+    }
+
     /** The passage under some boxes on a page: section, from, to. Null when nothing there became text. */
     int[] under(int page, float[] boxes) {
         int[] r = null;

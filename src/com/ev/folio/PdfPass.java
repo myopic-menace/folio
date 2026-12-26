@@ -10,18 +10,48 @@ import android.text.InputType;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
+import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.*;
 
 /**
  * PDFs that open only with a password (Android 15 and later take one). It is asked for once and kept on this phone:
- * a backup leaves it out.
+ * no backup takes it along, neither Folio's nor Android's.
  */
 final class PdfPass {
     private PdfPass() {}
 
     static boolean canAsk() { return Build.VERSION.SDK_INT >= 35; }
 
-    static String of(Context c, Store.Book b) { return Store.get(c).prefs.getString("pass_" + b.id, null); }
+    /** Those used since Folio started, by book: a phone too full to write one down can still open the PDF. */
+    private static final Map<String, String> known = new HashMap<>();
+
+    /** Each password is a small file where Android's own backup and the move to a new phone never look. */
+    private static File file(Context c, String id) { return new File(new File(c.getNoBackupFilesDir(), "pdf"), id); }
+
+    static synchronized String of(Context c, Store.Book b) {
+        String p = known.get(b.id);
+        if (p != null) return p;
+        File f = file(c, b.id);
+        if (!f.isFile()) return null;
+        try { p = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8); } catch (IOException e) { e.printStackTrace(); return null; }
+        known.put(b.id, p);
+        return p;
+    }
+
+    static synchronized void keep(Context c, Store.Book b, String pass) {
+        known.put(b.id, pass);
+        File f = file(c, b.id), part = new File(f.getPath() + ".part");
+        try {
+            f.getParentFile().mkdirs();
+            Files.write(part.toPath(), pass.getBytes(StandardCharsets.UTF_8));
+            if (!part.renameTo(f)) throw new IOException("not renamed");
+        } catch (IOException e) { e.printStackTrace(); part.delete(); }       // asked for again next time
+    }
+
+    static synchronized void forget(Context c, String id) { known.remove(id); file(c, id).delete(); }
 
     static PdfRenderer open(Context c, Store.Book b, ParcelFileDescriptor pfd) throws IOException { return open(pfd, of(c, b)); }
 
@@ -75,7 +105,7 @@ final class PdfPass {
                 String wrong = null;
                 try {
                     if (right(a, b, pass)) {
-                        Store.get(a).prefs.edit().putString("pass_" + b.id, pass).apply();
+                        keep(a, b, pass);
                         try { Importer.describe(a, b); } catch (Throwable e) { e.printStackTrace(); }
                     } else wrong = "That isn’t the password. Capital letters count.";
                 } catch (Throwable e) { e.printStackTrace(); wrong = "Couldn’t open this PDF — it may have been moved or damaged"; }

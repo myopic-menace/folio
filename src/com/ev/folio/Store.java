@@ -498,8 +498,9 @@ public final class Store {
     void dropExtras(Book b) {
         BookEdit.forget(ctx, b);
         PdfView.sizesFile(ctx, b.id).delete();
+        PdfPass.forget(ctx, b.id);
         prefs.edit().remove("folds_" + b.id).remove("zoom_" + b.id).remove("pace_" + b.id).remove("pview_" + b.id)
-                .remove("flow_on_" + b.id).remove("pass_" + b.id).remove("flow_at_" + b.id).remove("folds_" + b.id + "_t").remove("zoom_" + b.id + "_t").remove("pace_" + b.id + "_t").apply();
+                .remove("flow_on_" + b.id).remove("flow_at_" + b.id).remove("folds_" + b.id + "_t").remove("zoom_" + b.id + "_t").remove("pace_" + b.id + "_t").apply();
     }
 
     public synchronized void unhideAll() {

@@ -62,6 +62,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         pill = Ui.text(this, "", 13, Ui.TEXT, Ui.MED);
         pill.setBackground(Ui.pagePill());
         pill.setPadding(Ui.dp(14), Ui.dp(7), Ui.dp(14), Ui.dp(7));
+        pill.setMaxLines(1);
         pill.setAlpha(0);
         FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         pl.bottomMargin = Ui.dp(22);
@@ -78,7 +79,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         back.setContentDescription("Back");
         back.setClickable(true);
         Ui.pressable(back);
-        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (way == null || !way.back()) finish(); } });
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if ((jumps == null || !jumps.back()) && (way == null || !way.back())) finish(); } });
         topBar.addView(back, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
         topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         TextView title = barTitle = Ui.heading(this, book.title, 15);
@@ -200,6 +201,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
     @Override public void onBackPressed() {
         if (Sheet.dismissCurrent()) return;
         if (pdf != null && pdf.sel != null) { pdf.clearSelection(); return; }
+        if (jumps != null && jumps.back()) return;
         if (way != null && way.back()) return;
         super.onBackPressed();
     }
@@ -450,6 +452,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             catch (Exception e) { Ui.toast(this, "No app here can open this link"); }
             return;
         }
+        if (jumps != null) jumps.hide();        // Back first returns from the link
         way.leave(pdf.currentPage() + ":" + pdf.pageOffset(), "page " + (pdf.currentPage() + 1));
         pdf.goToPlace(l.page, l.y, sysTop + Ui.dp(barsShown ? 10 + 44 + 16 : 16));
     }

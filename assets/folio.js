@@ -128,11 +128,12 @@
       boxes.set(el, c);
       return c;
     }
-    function outside(c) {
-      var x = c.left - ox;
-      if (!F.paged) return x < -1 || x + c.width > w + 2 || c.top + oy < -1;
+    // words may hang into the margin a little, but not as far as the edge of the screen; a picture may fill it
+    function outside(c, pic) {
+      var x = c.left - ox, end = w + (pic ? 2 : -8);
+      if (!F.paged) return x < -1 || x + c.width > end || c.top + oy < -1;
       var p = Math.floor((x + 1) / w), l = x - p * w;
-      return p < 0 || c.top < -2 || c.bottom > H + 2 || l + c.width > w + 2;
+      return p < 0 || c.top < -2 || c.bottom > H + 2 || l + c.width > end;
     }
     var t = document.createTreeWalker(b, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: function (x) {
       return x.nodeType === 1 && /^(script|style|svg|math|rt|rp|noscript|template)$/i.test(x.localName) && x.localName !== 'svg' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; } });
@@ -145,7 +146,7 @@
         for (i = 0; i < cs.length && !wrong; i++) {
           var c = cs[i];
           if (c.width < 2 || c.height < 2) continue;
-          if (outside(c)) wrong = true;
+          if (outside(c, pic)) wrong = true;
           else if (cut && !pic) {
             var inside = false;
             for (k = 0; k < cut.length && !inside; k++) inside = c.left >= cut[k].left - 3 && c.right <= cut[k].right + 3 && c.top >= cut[k].top - c.height * 0.4 && c.bottom <= cut[k].bottom + c.height * 0.4;

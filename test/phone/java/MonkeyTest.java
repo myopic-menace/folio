@@ -91,6 +91,29 @@ public class MonkeyTest {
         });
     }
 
+    /** A PDF as text, and afterwards its entry in the library is still whole. */
+    @Test public void pdfText() throws Exception {
+        ReaderActivity r = Rig.text(null).get();
+        Store st = Store.get(r);
+        Random z = new Random(7);
+        int all = TextTest.words(r).length();
+        did.add("(a PDF as text)");
+        run(r, 7 + MORE, () -> {
+            while (Shadows.shadowOf(r).getNextStartedActivity() != null);
+            if (r.isFinishing()) return;
+            if (z.nextInt(3) == 0) Rig.seen(r, z.nextInt(all));
+            if (z.nextInt(9) == 0) r.toggleBars();
+            if (z.nextInt(12) == 0) { int at = z.nextInt(all - 300); r.book.highlights.add(Rig.hl(TextTest.words(r).substring(at, at + 5 + z.nextInt(290)), null, "y", 0, at)); st.save(); }
+        });
+        st.save();
+        Store.Book b = st.byId("pdf");
+        int page = (int) FlowBook.read(b.pos)[0];
+        assertTrue("the place is a page of the PDF: " + b.pos, page >= 0 && page < 24);
+        assertNull(st.byId("pdf_t"));
+        for (Store.Highlight h : b.highlights) { assertTrue(h.sec >= 0 && h.sec < 24); assertTrue("a highlight without its place on the page", h.rects != null && h.rects.length > 3); }
+        for (Store.Bookmark m : b.bookmarks) assertTrue(m.pos, m.label.startsWith("Page "));
+    }
+
     @Test public void library1() throws Exception { library(1); }
     @Test public void library2() throws Exception { library(2); }
     @Test @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 2f) public void library3() throws Exception { library(3); }

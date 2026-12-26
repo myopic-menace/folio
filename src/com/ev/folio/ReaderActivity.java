@@ -41,6 +41,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     static final int[] LINE = {14, 16, 19};
 
     static final class Section { String path; String html; long size; String title; String cls;
+        /** How many pages it had when it was last on the screen, 0 before that. */
+        int pages;
         /** The contents entries that point into this file, in order: one file often holds several chapters. */
         int[] entries = {};
         /** Where each of them starts, 0 to 1 of the file; null until {@link #findHeads} has looked. */
@@ -824,7 +826,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         back.setContentDescription("Back");
         back.setClickable(true);
         Ui.pressable(back);
-        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if (way == null || !way.back()) finish(); } });
+        back.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { if ((jumps == null || !jumps.back()) && (way == null || !way.back())) finish(); } });
         topBar.addView(back, new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
         topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         barTitle = Ui.heading(this, book.title, 15);
@@ -947,6 +949,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     @Override public void onBackPressed() {
         if (Sheet.dismissCurrent()) return;
         if (imageOverlay != null) { closeImage(); return; }
+        if (jumps != null && jumps.back()) return;
         if (way != null && way.back()) return;
         super.onBackPressed();
     }
@@ -1078,9 +1081,13 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         boolean ends = headEnd >= 0 && headEnd < pages - 1 && split(s);
         int left = Math.max(0, (headEnd >= 0 && split(s) ? headEnd : pages - 1) - page);
         if (ends || deck || sheet || pages <= 0 || entryNow() < 0) return left;
-        // a long chapter is often kept in several files, and only the first is in the contents: the others count by their size
+        // a long chapter is often kept in several files, and only the first is in the contents: the others count by their size,
+        // measured by those already read (the last page of a file is half empty on average)
+        if (s.pages != pages) { if (s.pages > 0) for (Section x : sections) x.pages = 0; s.pages = pages; }     // other letters, another margin: all counts are old
+        float read = 0; long size = 0;
+        for (Section x : sections) if (x.pages > 0) { read += Math.max(0.5f, x.pages - 0.5f); size += x.size; }
         for (int i = section + 1; i < sections.size() && sections.get(i).entries.length == 0 && samePart(s.path, sections.get(i).path); i++)
-            left += Math.max(1, Math.round(pages * sections.get(i).size / (float) Math.max(1, s.size)));
+            left += sections.get(i).pages > 0 ? sections.get(i).pages : Math.max(1, Math.round(read * sections.get(i).size / Math.max(1, size) + 0.5f));
         return left;
     }
 
@@ -1249,6 +1256,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             if (idx == section) js("F.goFrac(" + f + ")");
             else openSection(idx, f, null);
         } });
+        if (jumps != null) jumps.hide();        // Back first returns from the link
         way.leave(section + ":" + secFrac, "where you were");
     }
 
@@ -1263,10 +1271,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         byJump = true;
         if (sections.isEmpty() || cum == null || turning()) return;
         if (jumps == null) jumps = new JumpBar(this, root);
-        String where = deck && pages > 0 ? "slide " + (page + 1) : paged() && pages > 0 && sections.size() == 1 ? "page " + (page + 1) : Ui.pct(globalProgress()) + "%";
+        String where = flow != null ? "page " + flow.numbers.name(flow.page()).substring(5) : deck && pages > 0 ? "slide " + (page + 1) : paged() && pages > 0 && sections.size() == 1 ? "page " + (page + 1) : Ui.pct(globalProgress()) + "%";
         jumps.left(section + ":" + secFrac, "You were " + (where.endsWith("%") ? "at " : "on ") + where, new JumpBar.To() { public void back(String pos) {
             String[] a = pos.split(":");
             pace.stop();
+            if (flow != null) flow.asked = null;        // the page that was asked for never came
             goTo(Integer.parseInt(a[0]), Float.parseFloat(a[1]));
         } });
     }
@@ -1631,6 +1640,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         if (p == current && exact && paged() && pages > 0 && !isDoc) {
                             int left = pagesLeft();
                             right = left == 0 ? "Last page" : left + (left == 1 ? " page left" : " pages left");
+                            String time = left == 0 ? null : timeLeft(false);
+                            if (time != null) right = left + (left == 1 ? " page · " : " pages · ") + time;
                         } else if (!md && !deck && t.spine >= 0 && t.spine < sections.size()) right = Ui.pct((cum[t.spine] + startOf(p) * sections.get(t.spine).size) / (float) total) + "%";
                         row.bind(t.title, t.depth, state, right, p == 0, p == items.size() - 1);
                         return row;

@@ -96,6 +96,9 @@ public class StuckTest {
         r.toggleBookmark(); Rig.idle(5000);
         for (int k = 0; k < 3; k++) { int tab = k; sheet(r, "contents " + k, () -> r.tocSheet(tab)); }
         sheet(r, "text and page", r::settingsSheet); sheet(r, "more settings", r::moreSheet); sheet(r, "highlight", () -> r.highlightSheet(r.book.highlights.get(0), false)); sheet(r, "search", r::searchSheet);
+        // more highlights than fit on the screen
+        for (int i = 1; i < 30; i++) r.book.highlights.add(Rig.hl("a plain sort of day " + i, i % 2 == 0 ? "Remember" : null, "y", 0, 9 + i));
+        sheet(r, "a long list of highlights", () -> r.tocSheet(2));
         // a link: Back returns to where it was followed, and then leaves the book
         r.leave(); r.openSection(2, 0, "c5"); Rig.at(r, 0, 5, 0, 0, 12); Rig.idle(900);
         assertTrue(back(r)); assertEquals(0, r.section); assertEquals(.2f, r.secFrac, 1e-4);
@@ -104,6 +107,9 @@ public class StuckTest {
         Rig.at(r, 0, 5, .2f, 2, 12); r.jumped(); r.goTo(2, 0); Rig.at(r, 0, 5, .5f, 6, 12); r.jumped(); r.goTo(1, 0); Rig.at(r, 0, 5, .1f, 1, 12); Rig.idle(900);
         Rig.click(Rig.find(r.root, v -> v instanceof TextView && ((TextView) v).getText().toString().equals("Go back"))); Rig.idle(900);
         assertEquals(0, r.section); assertNull(r.root.findViewWithTag("jumpbar"));
+        // so does the phone's Back while the bar is up, and then it closes the book again
+        Rig.at(r, 0, 5, .2f, 2, 12); r.jumped(); r.goTo(2, 0); Rig.at(r, 0, 5, .5f, 6, 12); Rig.idle(900);
+        assertTrue(back(r)); Rig.idle(900); assertEquals(0, r.section); assertEquals(.2f, r.secFrac, 1e-4); assertFalse(back(r));
         Rig.at(r, 0, 5, .2f, 2, 12); r.jumped(); Rig.idle(11000); assertNull(r.root.findViewWithTag("jumpbar"));
     }
 
@@ -117,15 +123,25 @@ public class StuckTest {
         boolean[] left = {false};
         sheet(r, "password", () -> PdfPass.ask(r, r.root, r.flow.real, () -> {}, () -> left[0] = true));
         assertTrue("closed without a password, it goes back to the library", left[0]);
+        // a jump to a page: the bar says the printed number, and Back returns to the place, also before the page came
+        for (boolean came : new boolean[]{true, false}) {
+            String t = TextTest.words(r); int at = t.indexOf("Paragraph 41.");
+            Rig.seen(r, at); r.toPage.page(20);
+            if (came) Rig.seen(r, t.indexOf("Paragraph 200.") + 1);
+            assertTrue("where it was", shows(r, "You were on page 131"));
+            assertTrue(back(r)); Rig.seen(r, at); r.savePos(); assertEquals("Page 131 (5 of 24)", r.flow.real.where);
+            assertFalse(back(r));
+        }
         // to its pages, and it stays that way
         Rig.click(Rig.named(r, "See the pages")); Rig.idle(900);
         assertTrue(r.isFinishing()); assertFalse(FlowBook.on(Store.get(r), Store.get(r).byId("pdf")));
         // closed while the words are still being taken out: nothing is left behind, nothing crashes
         FlowBook.set(Store.get(r), Store.get(r).byId("pdf"), true);
+        String was = Store.get(r).byId("pdf").pos;
         org.robolectric.android.controller.ActivityController<Rig.Reader> c = Rig.start(Rig.Reader.class, new android.content.Intent(r, Rig.Reader.class).putExtra("id", "pdf")); c.setup();
         assertFalse("Back leaves", back(c.get())); c.get().finish(); c.pause(); c.stop(); c.destroy();
         for (int i = 0; i < 40; i++) { Thread.sleep(20); Rig.idle(20); }
-        assertNull(Store.get(r).before); assertEquals("0:0", Store.get(r).byId("pdf").pos.replaceAll("\\.0+$", "").replaceAll(":0\\..*", ":0"));
+        assertNull(Store.get(r).before); assertEquals("the place stays", was, Store.get(r).byId("pdf").pos);
     }
 
     // ---- settings ----

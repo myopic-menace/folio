@@ -176,10 +176,14 @@ final class Marks {
     /** The highlights as a list: a tap goes to one, holding it opens it. */
     static void list(final Activity a, ListView lv, final Store.Book book, final Row on) {
         final List<Store.Highlight> items = book.highlights;
-        if (items.size() > 1) lv.addFooterView(Sheet.row(a, Ic.COPY, "Share all highlights", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
-            Intent si = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, book.title).putExtra(Intent.EXTRA_TEXT, allText(book, on));
-            a.startActivity(Intent.createChooser(si, "Share highlights"));
-        } }), null, false);
+        if (items.size() > 1) {
+            View all = Sheet.row(a, Ic.COPY, "Share all highlights", Ui.TEXT, new View.OnClickListener() { public void onClick(View v) {
+                Intent si = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, book.title).putExtra(Intent.EXTRA_TEXT, allText(book, on));
+                a.startActivity(Intent.createChooser(si, "Share highlights"));
+            } });
+            all.setLayoutParams(new AbsListView.LayoutParams(-1, -2));      // or Folio closes when the list is so long that this row isn't on the screen yet
+            lv.addFooterView(all, null, false);
+        }
         lv.setAdapter(new BaseAdapter() {
             public int getCount() { return items.size(); }
             public Object getItem(int p) { return items.get(p); }

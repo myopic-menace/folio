@@ -29,6 +29,24 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no internet and
 - 3.4.1: a page turn saves only the place (`Store.savePlace`, `place.json`), not the whole library; the next full save takes it over.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 3.5.0 — PDFs as text, printed page numbers, passwords (Dec 26 2026)
+- `PdfInk` reads the letters, pictures and lines of a page (fonts in `PdfFont`), `PdfFlow` puts them in reading order and makes sections of html, each with a map of pieces that leads from a letter to its box on the page and back (`onPage`, `inText`, `marks`, `under`). All pure Java; nothing of Android's is used, so `test/FT.java` runs it on a computer.
+- A section's `length` must equal `TextIndex.ofHtml(html).length()`, which must equal `index()` in folio.js. Highlights are places in that text.
+- The result is kept in the cache folder (`flow/<id>-<size>-<time>-v<VERSION>`). Raise `PdfFlow.VERSION` whenever its output changes, or old text stays with new places.
+- `FlowBook` is a stand-in book (`shown`, id `<id>_t`, never in the library) for the real PDF entry. `Store.before` runs on every save and carries highlights, notes, bookmarks and the place over. A highlight across two pages is one in the text and two on the pages.
+- The place: `flow_at_<id>` keeps the exact first letter. `asked`/`came`: the first screen after going to a page counts as that page, although it may begin a few lines earlier. Without this the place slipped back at each switch. Going back must clear `asked`.
+- `flow_on_<id>`: opens as text next time. `flow_`, `pass_`: not in backups, removed with the book.
+- Titles at the top of pages are taken out when the same words stand in the same spot on other pages near. Large letters whose number changes ("Chapter 2") only count with a page or two between. Test PDFs need lines that differ, or they are taken for such titles.
+- `PdfNumbers`: the file's own `/PageLabels`, or 26 pages are read and a steady run of numbers is looked for. No steady run, no printed numbers. Say pages with `place`, `name`, `brief` or `GoPage.name`, never `page + 1`.
+- `PdfLock` makes the keys (RC4 and AES, R2 to R6) for the words, links and contents; the pages are drawn by Android, which takes a password from version 15 on (`PdfPass.canAsk`). The class with `LoadParams` is apart, so older phones never load it.
+- Damaged files: `PdfOutline.Lex.next` must not read a list twice; nested ones took for ever.
+- A footer of a `ListView` needs `AbsListView.LayoutParams` before it is added. Without them Folio closed when the list was longer than the screen.
+
+## 3.4.9 — Back after a jump (Dec 26 2026)
+- While `JumpBar` is up, Back and the top arrow do what its button does. Following a link takes the bar away, so Back returns from the link first.
+- `pagesLeft` measures the files not yet read by those that were (`Section.pages`); a changed count of the current file drops them all.
+- `astray`: words may hang into the right margin, but not within 8 px of the screen's edge.
+
 ## 3.4.8 — finding your place again (Dec 24 2026)
 - Call `jumped()` before every jump inside a book or PDF that isn't a link (links use `WayBack`). `JumpBar` keeps the first place of several jumps.
 - `Pace` learns bytes (books) or pages (PDFs) per minute, pref `pace_<id>`; `pview_<id>` is a PDF's zoom and sideways place. Both stay out of backups and go with the book (`Store.dropExtras`).

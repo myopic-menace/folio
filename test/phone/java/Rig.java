@@ -216,7 +216,7 @@ final class Rig {
     static void seen(ReaderActivity r, int letter) {
         float f = letter / (float) r.flow.flow.sections.get(r.section).length;
         ReaderActivity.Bridge b = r.new Bridge();
-        b.ready(); b.onHead(0, 1); b.onPos(f, f, Math.round(f * 99), 100); idle(20); b.onSeen(letter, f, false, null); idle(50);
+        b.ready(); b.onHead(0, 1); b.onPos(f, f, Math.round(f * 99), 100); idle(20); b.onSeen(letter, letter + 400, f, false, null); idle(50);
     }
 
     /** The page says where it is, as folio.js does. */

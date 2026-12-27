@@ -1751,8 +1751,10 @@ final class PdfFlow {
     int[] inText(int page, float y) {
         if (pageSec.length == 0) return new int[]{0, 0};
         page = Math.max(0, Math.min(pageSec.length - 1, page));
+        int[] last = null;
         if (y > 1) for (int s = Math.max(0, pageSec[page] - 1); s < sections.size() && s <= pageSec[page] + 1; s++)
-            for (Piece p : sections.get(s).pieces) if (p.page == page && p.y1 > y + 1 && (s > pageSec[page] || p.off >= pageOff[page])) return new int[]{s, p.off};
+            for (Piece p : sections.get(s).pieces) if (p.page == page && (s > pageSec[page] || p.off >= pageOff[page])) { last = new int[]{s, p.off}; if (p.y1 > y + 1) return last; }
+        if (last != null) return last;      // below the last line of the page
         return new int[]{pageSec[page], pageOff[page]};
     }
 

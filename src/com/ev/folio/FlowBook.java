@@ -19,6 +19,8 @@ final class FlowBook {
     final PdfFlow flow;
     /** The first letter on the screen, as the page tells it: -1 until it has. */
     int seenSec = -1, seenAt = -1;
+    /** The first letter that is no longer on the screen. */
+    int seenEnd = -1;
     /** Where only a picture is on the screen, no letter says where that is: how far on in the section it is instead. */
     float bare = -1;
     /** The picture above the first letter on the screen: its page, and how far down that it stands. Null without one. */
@@ -177,15 +179,15 @@ final class FlowBook {
     /** Set before going to a place: the screen that shows next is the one for it. */
     String asked;
 
-    void seen(int sec, int at) {
-        seenSec = sec; seenAt = at;
+    void seen(int sec, int at, int end) {
+        seenSec = sec; seenAt = at; seenEnd = end;
         if (asked != null) { came = asked; cameSec = sec; cameAt = at; asked = null; }
     }
 
     private boolean there() { return came != null && cameSec == seenSec && cameAt == seenAt; }
 
     /** The page of the PDF whose words are at the top of the screen, counted from 0. */
-    int page() { return there() ? Math.max(0, Math.min(flow.w.length - 1, (int) read(came)[0])) : pic != null ? Math.min(flow.w.length - 1, (int) pic[0]) : seenAt < 0 ? 0 : (int) flow.onPage(seenSec, seenAt)[0]; }
+    int page() { return there() ? Math.max(0, Math.min(flow.w.length - 1, (int) down(came)[0])) : pic != null ? Math.min(flow.w.length - 1, (int) pic[0]) : seenAt < 0 ? 0 : (int) flow.onPage(seenSec, seenAt)[0]; }
 
     /** That place as the PDF view writes it: the page, and how far down it. */
     String pos() {
@@ -234,12 +236,11 @@ final class FlowBook {
         bare = -1;
         kept = false;
         asked = real.pos;
-        float[] p = read(real.pos == null ? "" : real.pos);
         try {
             String[] k = st.prefs.getString("flow_at_" + real.id, "").split("\\|");
-            float[] was = read(k[0]);
+            float[] was = down(k[0]), is = down(real.pos);
             // letters counted by an earlier version may be others now
-            if (k.length >= 4 && k[3].equals(String.valueOf(PdfFlow.VERSION)) && was[0] == p[0] && Math.abs(was[1] - p[1]) < 0.02f) {
+            if (k.length >= 4 && k[3].equals(String.valueOf(PdfFlow.VERSION)) && was[0] == is[0] && Math.abs(was[1] - is[1]) < 0.035f) {
                 float[] a = read(k[1]);
                 if (a[0] < flow.sections.size() && a[1] <= flow.sections.get((int) a[0]).length) {
                     kept = true;
@@ -254,16 +255,43 @@ final class FlowBook {
     /** Where the text of a page begins, for a place at its very top: a picture there has no letter to go to. Null for any other place. */
     Object[] top(String pos) {
         float[] p = read(pos == null ? "" : pos);
-        if (p[1] > 0.02f) return null;
+        if (p[1] > 0.02f || p[1] < -0.02f) return null;
         int page = Math.max(0, Math.min(flow.w.length - 1, (int) p[0])), sec = flow.inText(page, 0)[0];
         String name = "pg" + (page + 1);
         for (int s = sec; s >= Math.max(0, sec - 1); s--) if (flow.sections.get(s).html.contains("id=\"" + name + "\"")) return new Object[]{s, name};
         return null;
     }
 
-    int[] inText(String pos) {
+    /**
+     * A place as a page and how far down it. The PDF view counts from the page that fills most of the screen: "5:-0.4" is
+     * the last part of page 4, still at the top. The gap between two pages, a fiftieth of one, isn't known here.
+     */
+    float[] down(String pos) {
         float[] p = read(pos == null ? "" : pos);
-        // zoomed out the PDF view may stand above the page, over the end of the one before
+        int page = Math.max(0, Math.min(flow.w.length - 1, (int) p[0]));
+        while (p[1] < -0.02f && page > 0) {
+            float tall = flow.h[page] / Math.max(1, flow.w[page]), above = flow.h[page - 1] / Math.max(1, flow.w[page - 1]);
+            p[1] = Math.min(1, 1 + p[1] * tall / Math.max(0.01f, above));
+            page--;
+        }
+        p[0] = page;
+        return p;
+    }
+
+    /** The place a bookmark leads to. One made on the pages is for the whole page, so it leads to its top when that was lower on the screen. */
+    static String place(Store.Bookmark b) { float[] p = read(b.pos); return p[1] < 0 ? (int) p[0] + ":0" : b.pos; }
+
+    /** Is this bookmark on the screen? A page of the PDF is several screens of text. */
+    boolean shows(Store.Bookmark b) {
+        if (seenAt < 0) return false;
+        if (b.at == null && pos().equals(b.pos)) return true;       // a screen with only a picture has no letter
+        int[] at = b.at == null ? null : letter(b.at, b.pos);
+        if (at == null) at = inText(place(b));
+        return at[0] == seenSec && at[1] >= seenAt && at[1] < seenEnd;
+    }
+
+    int[] inText(String pos) {
+        float[] p = down(pos);
         int page = Math.max(0, Math.min(flow.w.length - 1, (int) p[0]));
         return flow.inText(page, p[1] <= 0.01f ? 0 : p[1] * flow.h[page]);
     }

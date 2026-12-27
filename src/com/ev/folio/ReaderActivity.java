@@ -1299,10 +1299,11 @@ public class ReaderActivity extends Activity implements Ui.Floor {
 
     /** The page tells its first letter a moment after it settled; until then it is worked out from how far on that is. */
     void guessSeen() {
-        int size = flow.flow.sections.get(section).length;
+        int size = flow.flow.sections.get(section).length, was = flow.seenAt, sec = flow.seenSec;
         if (flow.seenSec != section) flow.seenAt = Math.round(secFrac * size);
         else if (seenFrac >= 0 && flow.seenAt >= 0 && Math.abs(secFrac - seenFrac) > 1e-4f) flow.seenAt = (int) Math.max(0, Math.min(size, flow.seenAt + Math.round((secFrac - seenFrac) * size)));
         else if (seenFrac >= 0) return;
+        flow.seenEnd = sec == section && was >= 0 && flow.seenEnd > was ? flow.seenEnd + flow.seenAt - was : flow.seenAt + (pages > 0 ? size / pages : 1200);
         flow.bare = -1;
         flow.pic = null;
         flow.seenSec = section; seenFrac = secFrac;
@@ -1461,10 +1462,10 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             } });
         }
         /** The first letter on the page, a moment after it settled. */
-        @JavascriptInterface public void onSeen(final int at, final float f, final boolean bare, final String pic) {
+        @JavascriptInterface public void onSeen(final int at, final int next, final float f, final boolean bare, final String pic) {
             h.post(new Runnable() { public void run() {
                 if (flow == null || turning() || Math.abs(f - secFrac) > 1e-3f) return;
-                flow.seen(section, at); flow.bare = bare ? f : -1; flow.pic = pic == null || pic.isEmpty() ? null : FlowBook.read(pic); seenFrac = f;
+                flow.seen(section, at, next); flow.bare = bare ? f : -1; flow.pic = pic == null || pic.isEmpty() ? null : FlowBook.read(pic); seenFrac = f;
                 updateFooter();
                 if (barsShown) updateBars();
             } });
@@ -1528,7 +1529,8 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     // ---------------- bookmarks ----------------
     Store.Bookmark currentBookmark() {
         if (flow != null) {
-            for (Store.Bookmark b : book.bookmarks) if (FlowBook.read(b.pos)[0] == flow.page()) return b;
+            if (!turning()) guessSeen();
+            for (Store.Bookmark b : book.bookmarks) if (flow.shows(b)) return b;
             return null;
         }
         float tol = paged() && pages > 0 ? 1f / pages : 0.04f;
@@ -1712,7 +1714,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         Store.Bookmark b = items.get(p);
                         Sheet.dismissCurrent();
                         String[] x = b.pos.split(":");
-                        if (flow != null) { jumped(); goInText(b.pos, b.at == null ? null : flow.letter(b.at, b.pos)); return; }
+                        if (flow != null) { jumped(); goInText(FlowBook.place(b), b.at == null ? null : flow.letter(b.at, b.pos)); return; }
                         try { jumped(); goTo(Integer.parseInt(x[0]), Float.parseFloat(x[1])); } catch (Exception ignored) {}
                     }
                 });

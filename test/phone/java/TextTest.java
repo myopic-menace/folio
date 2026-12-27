@@ -136,6 +136,47 @@ public class TextTest {
     }
 
     /** A damaged PDF says so and goes to its pages; one without words too. Neither loses anything. */
+    /** Several screens of text are one page of the PDF: each can have its bookmark. */
+    @Test public void bookmarksByScreen() throws Exception {
+        ReaderActivity r = Rig.text(null).get();
+        Store.Book b = Store.get(r).byId("pdf");
+        int at = words(r).indexOf("Paragraph 42.");
+        Rig.seen(r, at);
+        r.toggleBookmark(); assertNotNull(r.currentBookmark());
+        Rig.seen(r, at + 400);
+        assertEquals("still the same page of the PDF", (int) FlowBook.read(b.bookmarks.get(0).pos)[0], r.flow.page());
+        assertNull("the next screen has none", r.currentBookmark());
+        r.toggleBookmark();
+        assertEquals("the first one stays", 2, b.bookmarks.size());
+        Rig.seen(r, at + 100);
+        assertSame("a little further back it is the second", r.book.bookmarks.get(1), r.currentBookmark());
+        r.toggleBookmark();
+        assertEquals(1, b.bookmarks.size());
+        Rig.seen(r, at); assertNotNull(r.currentBookmark());
+        // one made on the pages, with the end of the page before still at the top, is for its page
+        Store.Bookmark p = new Store.Bookmark(); p.pos = "7:-0.3"; p.label = "Page 8"; r.book.bookmarks.add(p);
+        Rig.seen(r, r.flow.inText("7:0")[1]); assertSame(p, r.currentBookmark());
+    }
+
+    /** The PDF view may name the same place by the page after it: back in the text it is the same screen. */
+    @Test public void thereAndBack() throws Exception {
+        ActivityController<Rig.Reader> c = Rig.text(null);
+        ReaderActivity r = c.get();
+        Store.Book b = Store.get(r).byId("pdf");
+        int at = words(r).indexOf("Paragraph 48.");
+        Rig.seen(r, at); r.savePos();
+        float[] p = FlowBook.read(b.pos);
+        assertTrue("low on the page: " + b.pos, p[1] > 0.5f);
+        float[] d = r.flow.down((int) (p[0] + 1) + ":" + (p[1] - 1));
+        assertEquals(p[0], d[0], 0); assertEquals(p[1], d[1], 0.001f);
+        int[] in = r.flow.inText((int) (p[0] + 1) + ":" + (p[1] - 1));
+        assertTrue("never further on than it was: " + in[1] + " for " + at, in[1] <= at && in[1] > at - 200);
+        c.pause(); c.stop(); c.destroy(); Rig.idle(1500);
+        b.pos = (int) (p[0] + 1) + ":" + (p[1] - 1.015f);      // the gap between the pages is in it as well
+        r = Rig.textAgain(r).get();
+        assertEquals("the very letter", at, r.flow.seenAt);
+    }
+
     /** One digit in search is a page to go to, not a word that is too short. */
     @Test public void aDigitInSearch() throws Exception {
         ReaderActivity r = Rig.text(null).get();

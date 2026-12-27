@@ -293,19 +293,23 @@
   }
 
   var seenTimer = 0;
-  /** For a PDF read as text: the first letter on the page, which says where on its own pages that is. */
+  /** For a PDF read as text: the first letter on the page, which says where on its own pages that is, and the first one after it. */
   function tellSeen() {
     if (!F.ready || dragging || !body()) return;
     // measured against the text itself, so that a page still sliding in doesn't have to be stopped for it
     var I = index(), len = I.nodes.length, slid = 0, from = F.paged ? F.page * W() - 1 : P.top - 2;
     if (F.paged) { var t = getComputedStyle(body()).transform; slid = t && t !== 'none' ? new DOMMatrix(t).m41 : 0; }
     function side(i) { var q = I.nodes[i] && charRect(I.nodes[i], I.offs[i]); return q && (q.width || q.height) ? (F.paged ? q.left - slid : q.top) : null; }
-    var lo = 0, hi = len, at;
-    while (lo < hi) {
-      var mid = (lo + hi) >> 1, k = mid;
-      while (k < hi && (at = side(k)) === null) k++;
-      if (k >= hi || at >= from) hi = mid; else lo = k + 1;
+    function firstFrom(lo, from) {
+      var hi = len, at;
+      while (lo < hi) {
+        var mid = (lo + hi) >> 1, k = mid;
+        while (k < hi && (at = side(k)) === null) k++;
+        if (k >= hi || at >= from) hi = mid; else lo = k + 1;
+      }
+      return lo;
     }
+    var lo = firstFrom(0, from), at, next = firstFrom(lo, F.paged ? (F.page + 1) * W() - 1 : window.innerHeight);
     while (lo < len && (at = side(lo)) === null) lo++;
     // a page with only a picture has no letter to come back to
     var bare = lo >= len || at >= (F.paged ? (F.page + 1) * W() - 1 : window.innerHeight);
@@ -315,7 +319,7 @@
       var b = all[j].getBoundingClientRect(), to = /__pdf\/(\d+)\/[\d.-]+_([\d.-]+)_/.exec(all[j].src);
       if (to && (F.paged ? b.left - slid : b.bottom - 40) >= from && (!first || all[j].compareDocumentPosition(first) & 4)) { if (bare || F.paged || b.top < window.innerHeight) pic = to[1] + ':' + to[2]; break; }
     }
-    Folio.onSeen(lo, frac(), bare, pic);
+    Folio.onSeen(lo, next, frac(), bare, pic);
   }
   function report() {
     reportHead();

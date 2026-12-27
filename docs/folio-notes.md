@@ -29,6 +29,10 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no internet and
 - 3.4.1: a page turn saves only the place (`Store.savePlace`, `place.json`), not the whole library; the next full save takes it over.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 3.5.2 — the same screen after switching, bookmarks by screen (Dec 27 2026)
+- `PdfView.pageOffset()` may be below 0: "5:-0.4" is the end of page 4, still at the top of the screen. In the text, read places through `FlowBook.down()`, which says it as a page and a height on it. A bookmark made on the pages is for its whole page (`FlowBook.place()`).
+- The page tells its first letter and the first one after the screen (`onSeen`); `FlowBook.shows()` says whether a bookmark lies between them.
+
 ## 3.5.1 — nothing lost in a PDF read as text (Dec 27 2026)
 - `PdfFlow.margins()` takes a line at the top or foot for a running title only when a page nearby says the very same, or when a number in it goes up with the pages (`counts()`). `told()` keeps large letters, numbered parts ("Day 12") and notes at the foot unless they are said again word for word. When in doubt a line stays: a running title too many is seen, a lost heading isn't. `FT` has a list of kinds; add new ones there.
 - Raise `PdfFlow.VERSION` whenever the text can come out differently: the kept copies, `flow_at_` and `Bookmark.at` all count letters and go by it.

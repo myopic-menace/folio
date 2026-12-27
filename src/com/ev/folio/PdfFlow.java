@@ -12,7 +12,7 @@ import java.util.regex.*;
  */
 final class PdfFlow {
     /** Raised when the text comes out differently: what was kept is then made again. */
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     interface Progress { /** 0 to 1; false stops the work. */ boolean at(float f); }
     static final class Stopped extends IOException { Stopped() { super("stopped"); } }
@@ -938,6 +938,39 @@ final class PdfFlow {
         return s;
     }
 
+    /** "Day 12", "Recipe 4: Pie": the usual words for a part that has a number, in a few languages. */
+    private static final Pattern PART = Pattern.compile("(?iu)(chapter|part|book|day|week|month|lesson|unit|recipe|exercise|section|step|letter|poem|psalm|song|story|question|problem|session|scene|act|canto|sonnet"
+            + "|kapitel|teil|tag|woche|lektion|rezept|\u00fcbung|brief|chapitre|partie|jour|semaine|le\u00e7on|recette|exercice|lettre|cap\u00edtulo|parte|d\u00eda|semana|lecci\u00f3n|receta|carta|capitolo|giorno|settimana|lezione|ricetta)"
+            + " ([0-9]{1,4}|[ivxlc]{1,7})([.:\u2013\u2014 -].*)?");
+    private static final Pattern FOOTNOTE = Pattern.compile("([*\u2020\u2021\u00a7]+ ?|[0-9]{1,3}[.)] ?|[0-9]{1,3} )[\\p{L}\u201c\u2018\"'(].*\\p{L}.*");
+
+    /**
+     * Words of the book, though they stand where a running title may: large letters, the name of a numbered part, or a note at
+     * the foot. Such a line goes only when a page nearby says the very same.
+     */
+    private boolean told(Edge e, int p) {
+        String s = e.l.text.trim();
+        if (e.l.size > body * 1.15f && s.matches(".*\\p{L}{2}.*")) return true;
+        if (e.top) return PART.matcher(s).matches();
+        return FOOTNOTE.matcher(s).matches() && !(labels[p] != null && s.startsWith(labels[p] + " ")) && !s.startsWith((p + 1) + " ");
+    }
+
+    /** Two lines that differ in their numbers: does one of those go up with the pages, as a page number does? */
+    private static boolean counts(String a, String b, int pages) {
+        List<Integer> x = numbersIn(a), y = numbersIn(b);
+        for (int i = 0; i < Math.min(x.size(), y.size()); i++) { int d = y.get(i) - x.get(i); if (d == pages || d == pages * 2) return true; }
+        return false;
+    }
+
+    private static List<Integer> numbersIn(String s) {
+        List<Integer> l = new ArrayList<>();
+        for (String t : s.toLowerCase(Locale.ROOT).split("[^\\p{L}0-9]+")) {
+            if (t.matches("[0-9]{1,6}")) l.add(Integer.parseInt(t));
+            else if (t.matches("[ivxlc]{1,7}")) l.add(roman(t));
+        }
+        return l;
+    }
+
     /** Takes out the lines that belong to the paper: titles and numbers at the top and bottom of every page. */
     private void margins() {
         int n = pages.size();
@@ -967,7 +1000,7 @@ final class PdfFlow {
         numbers(edges);
         for (int p = 0; p < n; p++) for (Edge e : edges.get(p)) {
             if (e.l.gone) continue;
-            boolean out = e.l.aside;
+            boolean out = e.l.aside, told = told(e, p);
             int like = 0, spot = 0, near = 0;
             for (int q = Math.max(0, p - 6); q <= Math.min(n - 1, p + 6) && !out; q++) {
                 if (q == p) continue;
@@ -976,8 +1009,7 @@ final class PdfFlow {
                 for (Edge o : edges.get(q)) {
                     if (o.top != e.top) continue;
                     float dy = e.top ? o.l.y - e.l.y : (h[q] - o.l.y) - (h[p] - e.l.y);
-                    // "Chapter 2" in large letters, with other numbers a few pages on, begins a chapter
-                    if (Math.abs(dy) < 5 && o.key.equals(e.key) && (e.l.size < body * 1.25f || Math.abs(q - p) <= 2 || o.l.text.equals(e.l.text))) a = true;
+                    if (Math.abs(dy) < 5 && o.key.equals(e.key) && (o.l.text.equalsIgnoreCase(e.l.text) || !told && counts(e.l.text, o.l.text, q - p))) a = true;
                     if (Math.abs(dy) < 2.5f && Math.abs(o.l.size - e.l.size) < 0.6f && o.row == e.row) b = true;
                 }
                 if (a) like++;
@@ -986,9 +1018,9 @@ final class PdfFlow {
             if (like >= 2 || like == 1 && near <= 3) out = true;
             // the chapter's name changes, but it stands apart in a place that every page keeps for it
             boolean odd = Math.abs(e.l.size - body) > 0.7f || e.l.italic || e.l.bold || e.l.text.equals(e.l.text.toUpperCase(Locale.ROOT)) || e.l.text.matches("^[0-9]{1,4} .*|.* [0-9]{1,4}$");
-            if (!out && e.row == 0 && spot >= Math.max(2, near * 0.3f) && odd && e.gap > e.l.size * Math.max(1.5f, lead * 1.15f) && e.l.text.length() < 110) out = true;
+            if (!out && !told && e.row == 0 && spot >= Math.max(2, near * 0.3f) && odd && e.gap > e.l.size * Math.max(1.5f, lead * 1.15f) && e.l.text.length() < 110) out = true;
             if (!out && e.key.matches("[-\u2013\u2014\u00b7| ]*(page |p\\. ?|seite )?#( ?(of|/|von) ?#)?[-\u2013\u2014\u00b7| ]*") && e.row == 0 && (labels[p] != null && e.l.text.contains(labels[p]) || e.l.text.contains(String.valueOf(p + 1)))) out = true;
-            if (!out && e.row == 0 && labels[p] != null && e.l.text.length() < 90 && (e.l.text.endsWith(" " + labels[p]) || e.l.text.startsWith(labels[p] + " ")) && (odd && !e.l.text.matches("^[0-9]+ .*") || Math.abs(e.l.size - body) > 0.7f || e.gap > e.l.size * lead * 1.5f)) out = true;
+            if (!out && !told && e.row == 0 && labels[p] != null && e.l.text.length() < 90 && (e.l.text.endsWith(" " + labels[p]) || e.l.text.startsWith(labels[p] + " ")) && (odd && !e.l.text.matches("^[0-9]+ .*") || Math.abs(e.l.size - body) > 0.7f || e.gap > e.l.size * lead * 1.5f)) out = true;
             if (out) e.l.gone = true;
         }
         for (List<Region> p : pages) for (Iterator<Region> i = p.iterator(); i.hasNext(); ) {
@@ -1152,6 +1184,10 @@ final class PdfFlow {
         if (was.entry || l.entry) return true;
         if (r.rightSet) return false;
         boolean flush = Math.abs(l.x0 - was.x0) < 1.2f;
+        // two lines in a row at the step in, and the next one back at the edge or a new speaker: the first was a paragraph of its own
+        float in = was.x0 - r.left;
+        if (indented && flush && b.kind == P && b.lines.size() == 1 && in > l.size * 0.7f && in < l.size * 4.5f && (next == null || Math.abs(next.x0 - r.left) < 1.5f
+                || ".!?\u201d\u2019\"'\u00bb".indexOf(was.text.charAt(was.text.length() - 1)) >= 0 && "\u201c\u2018\"\u00ab\u2014\u2013".indexOf(l.text.charAt(0)) >= 0)) return true;
         if (centered(was, r) && centered(l, r) && !flush) return false;
         if (BULLET.matcher(l.text).find() && (b.kind == LIST && l.x0 <= first.x0 + l.size * 1.5f || endsEarly(was, r.right, l)) && !(b.kind == LIST && Math.abs(l.x0 - was.x0) < 1 && b.lines.size() > 1 && l.x0 > first.x0 + 2)) return true;
         // under the first word after a sign or number: the same point of the list
@@ -1164,7 +1200,7 @@ final class PdfFlow {
             // a part set in from both sides has its own right edge: where two of its lines end
             boolean own = false;
             if (flat && was.x0 > r.left + l.size * 0.9f) {
-                own = Math.abs(was.x1 - l.x1) < 1.5f || next != null && Math.abs(was.x1 - next.x1) < 1.5f;
+                own = Math.abs(was.x1 - l.x1) < 1.5f || next != null && Math.abs(was.x1 - next.x1) < 1.5f && Math.abs(was.x0 - next.x0) < 1.5f;
                 for (int i = 0; i < b.lines.size() - 1; i++) own |= Math.abs(b.lines.get(i).x1 - was.x1) < 1.5f;
             }
             if (own) return false;
@@ -1205,6 +1241,8 @@ final class PdfFlow {
         if (l.page - was.page > 2 || centered(l, r) && !(Character.isLowerCase(l.text.charAt(0)) && next != null && Math.abs(next.x0 - l.x0) < 1.5f)) return false;
         boolean step = !r.rightSet && l.x0 > r.left + l.size * 0.7f && !(next != null && Math.abs(next.x0 - l.x0) < 1.5f);
         char end = was.text.charAt(was.text.length() - 1), begin = l.text.charAt(0);
+        // a short paragraph at the top, with another one below it: the one above it ended at the edge, not at a step in
+        if (indented && b.kind == P && !r.rightSet && !Character.isLowerCase(begin) && ".!?\u201d\u2019\"'\u00bb".indexOf(end) >= 0 && l.x0 > r.left + l.size * 0.7f && l.x0 < r.left + l.size * 4.5f && was.x0 < b.left + 1.5f) step = true;
         if (end == '-' || end == '\u00ad' || Character.isLowerCase(begin)) return !step || end == '-';
         if (step || endsEarly(was, b.right, l) || BULLET.matcher(l.text).find()) return false;
         if (".!?:\u201d\"\u2019)".indexOf(end) < 0) return true;

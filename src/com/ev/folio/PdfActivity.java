@@ -792,7 +792,7 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
 
     String statusText() {
         if (lastQuery.isEmpty()) return SEARCH_HINT;
-        if (tooShort(lastQuery)) return "Type at least 2 letters";
+        if (tooShort(lastQuery)) return GoPage.find(numbers(), lastQuery) >= 0 ? SEARCH_HINT : "Type at least 2 letters";
         int n = hits.size();
         String found = n == 0 ? "" : (n >= MOST ? MOST + "+" : String.valueOf(n)) + (n == 1 ? " match" : " matches");
         if (searchPage >= 0) return (n == 0 ? "Searching…" : found) + (count > 20 ? " · page " + (searchPage + 1) + " of " + count : "");

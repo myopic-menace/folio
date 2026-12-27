@@ -11,6 +11,8 @@ import java.util.*;
 public final class Store {
     public static final class Bookmark {
         public String pos; public String label; public float progress; public long time;
+        /** Made in a PDF read as text: the first letter that was on the screen, as {@link FlowBook#letter} writes it. */
+        public String at;
     }
 
     public static final class Highlight {
@@ -174,6 +176,7 @@ public final class Store {
             for (Bookmark b : bookmarks) {
                 JSONObject j = new JSONObject();
                 j.put("pos", b.pos); j.put("label", b.label); j.put("progress", finite(b.progress)); j.put("time", b.time);
+                if (b.at != null) j.put("at", b.at);
                 bm.put(j);
             }
             o.put("bookmarks", bm);
@@ -213,6 +216,7 @@ public final class Store {
                 Bookmark k = new Bookmark();
                 k.pos = j.optString("pos"); k.label = j.optString("label");
                 k.progress = (float) j.optDouble("progress", 0); k.time = j.optLong("time");
+                k.at = emptyNull(j.optString("at"));
                 b.bookmarks.add(k);
             }
             JSONArray hl = o.optJSONArray("highlights");

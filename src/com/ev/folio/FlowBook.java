@@ -92,7 +92,7 @@ final class FlowBook {
         marks.clear(); pins.clear();
         for (Store.Bookmark b : real.bookmarks) {
             Store.Bookmark k = new Store.Bookmark();
-            k.pos = b.pos; k.label = b.label; k.progress = b.progress; k.time = b.time;
+            k.pos = b.pos; k.label = b.label; k.progress = b.progress; k.time = b.time; k.at = b.at;
             pins.put(k, b);
             shown.bookmarks.add(k);
         }
@@ -154,7 +154,7 @@ final class FlowBook {
         for (Store.Bookmark k : shown.bookmarks) {
             if (pins.containsKey(k)) continue;
             Store.Bookmark b = new Store.Bookmark();
-            b.pos = k.pos; b.label = k.label; b.progress = k.progress; b.time = k.time;
+            b.pos = k.pos; b.label = k.label; b.progress = k.progress; b.time = k.time; b.at = k.at;
             real.bookmarks.add(b);
             pins.put(k, b);
             more = true;
@@ -208,8 +208,22 @@ final class FlowBook {
         shown.progress = real.progress = progress;
         real.opened = System.currentTimeMillis();
         // the exact letter too: a line on the page is less exact, and would slip back a little at every opening
-        st.prefs.edit().putString("flow_at_" + real.id, real.pos + "|" + seenSec + ":" + seenAt + (bare >= 0 ? "|" + bare : "")).apply();
+        st.prefs.edit().putString("flow_at_" + real.id, real.pos + "|" + seenSec + ":" + seenAt + "|" + bare + "|" + PdfFlow.VERSION).apply();
         return true;
+    }
+
+    /** The first letter on the screen, for a bookmark: a line on the page is less exact, and with two columns it may be in the other one. Null when only a picture shows. */
+    String letter() { return seenAt < 0 || bare >= 0 || pic != null ? null : PdfFlow.VERSION + "|" + seenSec + ":" + seenAt; }
+
+    /** Where such a letter is, or null when it isn't on the page of that place any more: the file or the way it is read has changed. */
+    int[] letter(String at, String pos) {
+        try {
+            String[] k = at.split("\\|"), a = k[1].split(":");
+            int sec = Integer.parseInt(a[0]), i = Integer.parseInt(a[1]);
+            if (!k[0].equals(String.valueOf(PdfFlow.VERSION)) || sec < 0 || sec >= flow.sections.size() || i < 0 || i >= flow.sections.get(sec).length) return null;
+            // brought to a page, the screen may begin a little before it
+            return Math.abs((int) flow.onPage(sec, i)[0] - (int) read(pos)[0]) > 1 ? null : new int[]{sec, i};
+        } catch (Exception e) { return null; }
     }
 
     /** Whether start() knew the exact letter, rather than a place on the PDF's page. */
@@ -224,11 +238,12 @@ final class FlowBook {
         try {
             String[] k = st.prefs.getString("flow_at_" + real.id, "").split("\\|");
             float[] was = read(k[0]);
-            if (k.length >= 2 && was[0] == p[0] && Math.abs(was[1] - p[1]) < 0.02f) {
+            // letters counted by an earlier version may be others now
+            if (k.length >= 4 && k[3].equals(String.valueOf(PdfFlow.VERSION)) && was[0] == p[0] && Math.abs(was[1] - p[1]) < 0.02f) {
                 float[] a = read(k[1]);
                 if (a[0] < flow.sections.size() && a[1] <= flow.sections.get((int) a[0]).length) {
                     kept = true;
-                    if (k.length > 2) bare = Float.parseFloat(k[2]);
+                    bare = Float.parseFloat(k[2]);
                     return new int[]{(int) a[0], (int) a[1]};
                 }
             }

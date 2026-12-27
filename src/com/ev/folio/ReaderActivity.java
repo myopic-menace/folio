@@ -1554,7 +1554,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
             b.progress = globalProgress();
             if (flow != null) {
                 if (!keepPos()) return;
-                b.pos = flow.real.pos; b.progress = flow.real.progress; b.label = flow.numbers.name(flow.page());
+                b.pos = flow.real.pos; b.progress = flow.real.progress; b.label = flow.numbers.name(flow.page()); b.at = flow.letter();
             }
             b.time = System.currentTimeMillis();
             book.bookmarks.add(b);
@@ -1712,7 +1712,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
                         Store.Bookmark b = items.get(p);
                         Sheet.dismissCurrent();
                         String[] x = b.pos.split(":");
-                        if (flow != null) { jumped(); goInText(b.pos); return; }
+                        if (flow != null) { jumped(); goInText(b.pos, b.at == null ? null : flow.letter(b.at, b.pos)); return; }
                         try { jumped(); goTo(Integer.parseInt(x[0]), Float.parseFloat(x[1])); } catch (Exception ignored) {}
                     }
                 });
@@ -1790,15 +1790,15 @@ public class ReaderActivity extends Activity implements Ui.Floor {
     final GoPage.To toPage = new GoPage.To() { public void page(int p) {
         Sheet.dismissCurrent();
         jumped();
-        goInText(p + ":0");
+        goInText(p + ":0", null);
     } };
 
-    /** To a place given as a page of the PDF. */
-    void goInText(String pos) {
+    /** To a place given as a page of the PDF, with its section and letter where they are known. */
+    void goInText(String pos, int[] letter) {
         flow.asked = pos;
-        Object[] top = flow.top(pos);
+        Object[] top = letter != null ? null : flow.top(pos);
         if (top != null) { openSection((Integer) top[0], 0, (String) top[1]); return; }
-        int[] at = flow.inText(pos);
+        int[] at = letter != null ? letter : flow.inText(pos);
         if (at[0] == section) js("F.goOffset(" + at[1] + ")");
         else { pendingOffset = at[1]; openSection(at[0], 0, null); }
     }
@@ -2264,7 +2264,7 @@ public class ReaderActivity extends Activity implements Ui.Floor {
         if (query.length() < 2 && !(query.length() == 1 && Character.isIdeographic(query.charAt(0)))) {     // one Chinese character is a word
             hits.clear(); hitIdx = -1; lastQuery = query;
             closeHitPill();
-            status.setText(query.isEmpty() ? SEARCH_HINT : "Type at least 2 letters");
+            status.setText(query.isEmpty() || flow != null && GoPage.find(flow.numbers, query) >= 0 ? SEARCH_HINT : "Type at least 2 letters");
             ad.notifyDataSetChanged();
             return;
         }

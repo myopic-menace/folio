@@ -63,6 +63,12 @@ public class TextTest {
         assertEquals(at, r.book.highlights.get(0).start); assertEquals(at + THREE.length(), r.book.highlights.get(0).end);
         assertEquals("Paragraph 44.", t.substring(r.book.highlights.get(1).start, r.book.highlights.get(1).end));
         assertNotNull("the bookmark is on this screen", r.currentBookmark());
+        // a bookmark knows its letter, not only the line on the page, also after it was written down and read again
+        Store.Bookmark m = Store.Book.fromJson(b.toJson()).bookmarks.get(0);
+        assertArrayEquals(new int[]{r.section, at}, r.flow.letter(m.at, m.pos));
+        assertNull("not when the text is made in another way", r.flow.letter("0" + m.at, m.pos));
+        assertNull("nor when that letter is on another page now", r.flow.letter(m.at, "9:0.1"));
+        assertNull("nor when there is no such letter", r.flow.letter(PdfFlow.VERSION + "|0:99999999", m.pos));
     }
 
     /** What stands on no page, here the space between two words, is still kept when it is marked. */
@@ -130,6 +136,14 @@ public class TextTest {
     }
 
     /** A damaged PDF says so and goes to its pages; one without words too. Neither loses anything. */
+    /** One digit in search is a page to go to, not a word that is too short. */
+    @Test public void aDigitInSearch() throws Exception {
+        ReaderActivity r = Rig.text(null).get();
+        String page = r.flow.numbers.name(4).substring(5);
+        assertEquals(4, GoPage.find(r.flow.numbers, page));
+        assertEquals(-1, GoPage.find(r.flow.numbers, "x")); assertEquals(-1, GoPage.find(null, "1"));
+    }
+
     @Test public void noWords() throws Exception {
         for (String s : new String[]{"not a pdf", "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF"}) {
             ActivityController<Rig.Reader> c = Rig.text(b -> { try { java.nio.file.Files.write(java.nio.file.Paths.get(b.file), s.getBytes()); } catch (java.io.IOException e) { throw new RuntimeException(e); } b.pos = "3:0.5"; });

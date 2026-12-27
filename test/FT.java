@@ -124,6 +124,45 @@ public class FT {
         eq(Arrays.toString(w.labels), Arrays.toString(again.labels), "the same page numbers");
         eq(Arrays.toString(w.onPage(0, 500)), Arrays.toString(again.onPage(0, 500)), "the same places");
 
+        // ---- what stands at the top and foot of every page: running titles go, words of the book stay ----
+        String[] food = {"Porridge", "Apple pie", "Leek soup", "Brown bread", "Roast hen", "Plum jam", "Barley broth"};
+        String[][] kinds = {
+            // at the top, its size, at the foot, its size, a page number below; and whether the words marked with xx stay
+            {"Day #1 xx", "20", "", "9", "", "stay"}, {"Day #1 xx", "11", "", "9", "", "stay"}, {"Day #1 xx", "11", "", "9", "#9", "stay"},
+            {"Recipe #1: Pie xx", "17", "", "9", "#1", "stay"}, {"@ xx", "17", "", "9", "#1", "stay"}, {"@ xx", "17", "", "9", "", "stay"},
+            {"", "9", "#1. Ibid., p. #4. xx", "8.5", "", "stay"}, {"", "9", "#5 Letter to a friend, p. #30. xx", "8.5", "#1", "stay"}, {"", "9", "* So says the @ man. xx", "8.5", "#1", "stay"},
+            {"The Hound xx #7", "9", "", "9", "", "go"}, {"The Hound xx #7", "11", "", "9", "", "go"}, {"#7 THE HOUND XX", "9", "", "9", "", "go"},
+            {"The Hound xx", "17", "", "9", "#1", "go"}, {"Chapter 3 xx", "9", "", "9", "#1", "go"}, {"", "9", "Report xx page #1 of 21", "9", "", "go"}, {"", "9", "#1 The Hound xx", "9", "", "go"}};
+        for (String[] k : kinds) {
+            List<String> pp = new ArrayList<>();
+            for (int p = 0; p < 21; p++) {
+                String[] say = {k[0], k[2], k[4]};
+                for (int i = 0; i < 3; i++) {
+                    say[i] = say[i].replace("@", food[p % 7]).replace("#30", "" + (p * 7 + 30)).replace("#1", "" + (p + 1)).replace("#4", "" + (p * 3 + 4)).replace("#5", "" + (p * 2 + 5)).replace("#7", "" + (p + 7)).replace("#9", "" + (p + 9));
+                }
+                StringBuilder o = new StringBuilder();
+                if (!say[0].isEmpty()) o.append(line(40, 560, Float.parseFloat(k[1]), say[0]));
+                for (int i = 0; i < 30; i++) o.append(line(i % 6 == 0 || i % 6 == 3 ? 54 : 40, 520 - i * 14, 11, LINES[i % 6]));
+                if (!say[1].isEmpty()) o.append(line(40, 70, Float.parseFloat(k[3]), say[1]));
+                if (!say[2].isEmpty()) o.append(line(195, 30, 9, say[2]));
+                pp.add(o.toString());
+            }
+            StringBuilder o = new StringBuilder();
+            for (PdfFlow.Section x : flow(book("", pp), null).sections) o.append(TextIndex.ofHtml(x.html));
+            eq(k[5].equals("stay") ? 21 : 0, o.toString().split("(?i)xx", -1).length - 1, "of 21 pages with \u201c" + (k[0] + k[2]) + "\u201d in size " + (k[0].isEmpty() ? k[3] : k[1]) + ", kept");
+        }
+
+        // ---- short paragraphs one after another ----
+        List<String> talk = new ArrayList<>();
+        String[] said = {">\u0093What do you make of it, now that you have seen it all?\u0094", ">Holmes was sitting with his back to me, and I had given him no", "sign of my occupation at all.", ">\u0093How did you know what I was doing?\u0094", ">\u0093I have a well polished pot in front of me.\u0094",
+                ">He laughed, and turned the stick over in his long and thin hands", "before he put it down."};
+        for (int p = 0; p < 7; p++) { StringBuilder o = new StringBuilder(); for (int i = 0; i < 30; i++) { String l = said[(p * 30 + i) % 7];       // no two pages begin alike, or that line is a running title
+            o.append(line(l.startsWith(">") ? 54 : 40, 540 - i * 14, 11, l.replace(">", "").replace('\u0093', '"').replace('\u0094', '"'))); } talk.add(o.toString()); }
+        String spoken = "";
+        for (PdfFlow.Section x : flow(book("", talk), null).sections) spoken += x.html.replaceAll("<span id=[^>]*></span>", "");
+        for (String one : new String[]{"seen it all?", "no sign of my occupation at all.", "I was doing?", "in front of me.", "hands before he put it down."})
+            eq(30, spoken.split(java.util.regex.Pattern.quote(one) + "[^<]{0,7}</p>", -1).length - 1, "paragraphs that end with \u201c" + one + "\u201d");
+
         // ---- printed page numbers ----
         PdfNumbers n = new PdfNumbers(w.labels, 12);
         eq("Page 1 (3 of 12)", n.place(2), "the number on the page and where it is");

@@ -62,8 +62,11 @@ final class GoPage {
         return t;
     }
 
+    /** The page that what was typed in search may mean, or -1. */
+    static int find(PdfNumbers n, String typed) { return n == null || !typed.trim().matches("[0-9]{1,4}|[ivxl]{2,7}") ? -1 : n.find(typed); }
+
     static void fill(TextView row, final PdfNumbers n, String typed, final To to) {
-        final int p = n == null || !typed.trim().matches("[0-9]{1,4}|[ivxl]{2,7}") ? -1 : n.find(typed);
+        final int p = find(n, typed);
         row.setVisibility(p < 0 ? View.GONE : View.VISIBLE);
         if (p < 0) return;
         row.setText("Go to page " + typed.trim());

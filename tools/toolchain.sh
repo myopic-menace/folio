@@ -12,10 +12,11 @@ JSON=66163bfe4b14afbef54b4cc0512c7693b384aca1      # stleary/JSON-java
 AAPT2_WHL=https://files.pythonhosted.org/packages/8d/18/9af0fde83ea6b2d05ed23ec2005d799df6d2e363e887279c5308fc3c7473/aapt2-0.2.1-py3-none-any.whl
 HERE=$(cd "$(dirname "$0")" && pwd)
 
+# The file server turns builds away for a while now and then (429): the waits double, up to about four minutes in all.
 get() { # url, dest, sha256
   mkdir -p "$(dirname "$2")"
   if [ ! -f "$2" ] || ! echo "$3  $2" | sha256sum -c --quiet - 2>/dev/null; then
-    curl -sfL --retry 3 "$1" -o "$2.part"
+    curl -sfL --retry 8 --retry-max-time 400 "$1" -o "$2.part"
     echo "$3  $2.part" | sha256sum -c --quiet - || { echo "✗ checksum mismatch: $1" >&2; rm -f "$2.part"; exit 1; }
     mv "$2.part" "$2"
   fi

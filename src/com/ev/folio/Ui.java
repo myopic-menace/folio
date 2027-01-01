@@ -567,6 +567,15 @@ public final class Ui {
             boolean fits = true;
             for (int i = 0; i < n; i++) if (want[i] > room * own[i] / Math.max(0.01f, shares)) fits = false;
             float size = fits || all <= room ? px : px * Math.max(0.5f, (room - n * dp(8)) / Math.max(1f, all - n * dp(8)));
+            // a short word between long ones stays wide enough to hit
+            float least = Math.min(dp(44), room / Math.max(1, n)), left = room, rest = all;
+            boolean narrow = false;
+            if (!fits && all > 0) for (int i = 0; i < n; i++) if (want[i] * room / all < least) { narrow = true; left -= least; rest -= want[i]; want[i] = -1; }
+            if (narrow && rest > 0) {
+                int wide = 0;
+                for (int i = 0; i < n; i++) if (want[i] < 0) want[i] = least; else { want[i] *= left / rest; wide++; }
+                if (left < rest) size = px * Math.max(0.5f, (left - wide * dp(8)) / Math.max(1f, rest - wide * dp(8)));
+            }
             for (int i = 0; i < n; i++) if (getChildAt(i) instanceof TextView) {
                 TextView t = (TextView) getChildAt(i);
                 ((LayoutParams) t.getLayoutParams()).weight = fits ? own[i] : want[i];

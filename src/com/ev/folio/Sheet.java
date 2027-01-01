@@ -613,6 +613,110 @@ public class Sheet {
         return t;
     }
 
+    /** A one-line row with its setting at the end and a chevron; a tap opens what belongs to it right under it, in the same list. */
+    static final class Fold extends LinearLayout {
+        final LinearLayout inside;
+        final TextView value;
+        private final LinearLayout head;
+        private final ImageView chev;
+        Fold(Activity a, int icon, String label, String set, View... rows) {
+            super(a);
+            setOrientation(VERTICAL);
+            head = (LinearLayout) row(a, icon, label, Ui.TEXT, new View.OnClickListener() { public void onClick(View v) { open(!isOpen()); } });
+            head.setTag(null);
+            head.setPadding(0, head.getPaddingTop(), 0, head.getPaddingBottom());
+            value = Ui.text(a, "", 14, Ui.TEXT2, Ui.REG);
+            atEnd(head, value);
+            chev = new ImageView(a);
+            chev.setImageDrawable(new Ic(Ic.CHEVRON, Ui.TEXT2));
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18));
+            cl.leftMargin = Ui.dp(6);
+            head.addView(chev, cl);
+            addView(head, new LinearLayout.LayoutParams(-1, -2));
+            inside = new LinearLayout(a);
+            inside.setOrientation(VERTICAL);
+            android.graphics.drawable.GradientDrawable line = new android.graphics.drawable.GradientDrawable();
+            line.setColor(Ui.DIVIDER);
+            line.setSize(1, Math.max(1, Ui.dp(1)));
+            inside.setDividerDrawable(line);
+            inside.setShowDividers(SHOW_DIVIDER_BEGINNING | SHOW_DIVIDER_MIDDLE);
+            inside.setVisibility(GONE);
+            addView(inside, new LinearLayout.LayoutParams(-1, -2));
+            for (View r : rows) put(r);
+            set(set);
+            setTag(ROW);
+            head.setStateDescription("Closed");
+        }
+        /** Adds a row to what is inside; null is left out. */
+        void put(View r) {
+            if (r == null) return;
+            r.setPadding(0, r.getPaddingTop(), 0, r.getPaddingBottom());
+            inside.addView(r);
+        }
+        void set(String s) { value.setText(s == null ? "" : s); value.setVisibility(s == null || s.isEmpty() ? GONE : VISIBLE); }
+        boolean isOpen() { return inside.getVisibility() == VISIBLE; }
+        void open(boolean on) {
+            if (on == isOpen()) return;
+            inside.setVisibility(on ? VISIBLE : GONE);
+            head.setStateDescription(on ? "Open" : "Closed");
+            if (Fx.motion()) chev.animate().rotation(on ? 90 : 0).setDuration(180).start(); else chev.setRotation(on ? 90 : 0);
+            // what just opened comes into view, as much of it as fits under its own line
+            if (on && isLaidOut()) inside.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                    inside.removeOnLayoutChangeListener(this);
+                    post(new Runnable() { public void run() {
+                        View sv = Fold.this;
+                        while (sv != null && !(sv instanceof ScrollView)) sv = sv.getParent() instanceof View ? (View) sv.getParent() : null;
+                        int room = sv == null ? getHeight() : Math.min(getHeight(), sv.getHeight());
+                        requestRectangleOnScreen(new android.graphics.Rect(0, 0, getWidth(), room));
+                    } });
+                }
+            });
+        }
+    }
+
+    interface Pick { void pick(int i); }
+
+    /** A line with the chosen one of a few short choices at its end; a tap shows them all under it. */
+    static Fold choices(Activity a, String label, final String[] names, int chosen, final Pick pick) {
+        final Ui.Seg seg = new Ui.Seg(a);
+        final Fold f = new Fold(a, 0, label, names[chosen], seg);
+        for (int i = 0; i < names.length; i++) {
+            final int k = i;
+            seg.add(names[i]).setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                if (k == seg.chosen) return;
+                seg.choose(k, true);
+                f.set(names[k]);
+                pick.pick(k);
+            } });
+        }
+        seg.choose(chosen, false);
+        seg.setPadding(0, Ui.dp(4), 0, Ui.dp(10));
+        return f;
+    }
+
+    /** Lays chips side by side and goes on below when a line is full. */
+    static final class Chips extends ViewGroup {
+        Chips(android.content.Context c) { super(c); }
+        @Override protected void onMeasure(int w, int h) {
+            int wide = MeasureSpec.getSize(w);
+            setMeasuredDimension(wide, place(wide, true));
+        }
+        @Override protected void onLayout(boolean ch, int l, int t, int r, int b) { place(r - l, false); }
+        private int place(int wide, boolean measure) {
+            int gap = Ui.dp(8), x = getPaddingLeft(), y = getPaddingTop(), line = 0, end = wide - getPaddingRight();
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (measure) v.measure(MeasureSpec.makeMeasureSpec(Math.max(0, end - getPaddingLeft()), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                if (x > getPaddingLeft() && x + v.getMeasuredWidth() > end) { x = getPaddingLeft(); y += line + gap; line = 0; }
+                if (!measure) v.layout(x, y, x + v.getMeasuredWidth(), y + v.getMeasuredHeight());
+                x += v.getMeasuredWidth() + gap;
+                line = Math.max(line, v.getMeasuredHeight());
+            }
+            return y + line + getPaddingBottom();
+        }
+    }
+
     public interface Warm { void set(int value); }
 
     /** The warm tint: a sun, the slider in warm colours and the amount, on a card of its own. */
@@ -693,6 +797,30 @@ public class Sheet {
         r.setMinimumHeight(Ui.dp(58));
         r.setTag(ROW);
         r.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        return r;
+    }
+
+    /** Puts a row's short word at its end, or under its name when the text is so large that both don't fit side by side. */
+    private static void atEnd(LinearLayout row, TextView word) {
+        if (row.getResources().getConfiguration().fontScale > 1.4f) {
+            for (int i = 0; i < row.getChildCount(); i++) if (row.getChildAt(i) instanceof LinearLayout) ((LinearLayout) row.getChildAt(i)).addView(word);
+            return;
+        }
+        word.setGravity(Gravity.END);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.leftMargin = Ui.dp(10);
+        row.addView(word, lp);
+    }
+
+    /** A row with a short word at its end, or a chevron when it leads somewhere (end == null). */
+    static View rowTo(Activity a, int icon, String label, String end, View.OnClickListener l) {
+        LinearLayout r = (LinearLayout) row(a, icon, label, Ui.TEXT, l);
+        if (end != null) { atEnd(r, Ui.text(a, end, 14, Ui.TEXT2, Ui.REG)); return r; }
+        ImageView e = new ImageView(a);
+        e.setImageDrawable(new Ic(Ic.CHEVRON, Ui.TEXT2));
+        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18));
+        el.leftMargin = Ui.dp(10);
+        r.addView(e, el);
         return r;
     }
 }

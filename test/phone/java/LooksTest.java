@@ -18,6 +18,15 @@ public class LooksTest {
     Looks looks;
     android.app.Activity a;
     void open(String name) throws Exception { Rig.idle(1500); looks.check(name); ends(name); shut(); }
+    /** The same sheet closed, and with everything that folds open. */
+    void folds(String name, Runnable sheet) throws Exception {
+        sheet.run(); open(name);
+        sheet.run(); Rig.idle(1500);
+        List<View> all = StuckTest.all(Sheet.current.panel, v -> v instanceof Sheet.Fold, new ArrayList<>());
+        Assert.assertFalse(name + " has nothing that folds", all.isEmpty());
+        for (View f : all) ((Sheet.Fold) f).open(true);
+        open(name + "-open");
+    }
     /** The rest of a sheet that scrolls. */
     void ends(String name) throws Exception {
         if (Sheet.current == null) return;
@@ -45,7 +54,7 @@ public class LooksTest {
         a.showUndoBar("2 books marked as finished", () -> {}); Rig.idle(900); looks.check("undo"); Rig.idle(10000);
         a.showUndo("Removed 2 books"); Rig.idle(900); looks.check("undo-remove"); a.hideUndo(); Rig.idle(900);
         a.showBusy("Checking folders…"); Rig.idle(900); looks.check("busy"); a.hideBusy(); Rig.idle(900);
-        LibraryActivity.OptRun run = a.new OptRun(14); a.optRun = run; run.showCard(); run.k = 1; run.title = "Dracula"; run.what = "Pictures, 12 of 40"; run.done = .3f; run.update.run(); Rig.idle(1200); looks.check("optimizing"); run.hideCard(); a.optRun = null; Rig.idle(900);
+        LibraryActivity.OptRun run = a.new OptRun(14); a.optRun = run; run.showCard(); run.k = 1; run.title = "Dracula"; run.what = "Pictures, 12 of 40"; run.done = .3f; run.update.run(); Rig.idle(1200); looks.check("optimizing"); run.card.performClick(); Rig.idle(600); looks.check("optimizing-details"); run.hideCard(); a.optRun = null; Rig.idle(900);
         a.filterKey = "pdfs"; for (Store.Book b : st.books) if ("pdf".equals(b.fmt)) b.hidden = true; a.refresh(true); Rig.idle(600); looks.check("nothing-here");
         for (Store.Book b : st.books) b.opened = 0; a.filterKey = "all"; a.refresh(true); Rig.idle(900); looks.check("nothing-started");
         st.books.clear(); a.refresh(true); Rig.idle(900); looks.check("no-books");
@@ -57,15 +66,15 @@ public class LooksTest {
         Store st = Store.get(a);
         Store.Book whale = st.byId("whale"), white = st.byId("white");
         white.optReport = "Removed 3 pages: copyright, also by, newsletter\nSize: 4.6 MB → 1.5 MB"; white.optTime = System.currentTimeMillis();
-        for (String id : new String[]{"whale", "drac", "white", "drm", "pdf", "note"}) { a.bookActions(st.byId(id)); open("book-" + id); }
-        a.settingsSheet(); open("settings");
-        a.viewSheet(); open("view");
+        for (String id : new String[]{"whale", "drac", "white", "drm", "pdf", "note"}) folds("book-" + id, () -> a.bookActions(st.byId(id)));
+        folds("settings", a::settingsSheet);
+        folds("view", a::viewSheet);
         a.addSheet(); open("add");
-        a.shelvesSheet(); open("shelves");
+        folds("shelves", a::shelvesSheet);
         a.collectionSheet(Collections.singletonList(whale)); open("collections");
         a.newCollectionSheet(null); open("new-collection");
         a.newCollectionSheet(st.collections().get(0).id); open("edit-collection");
-        a.showEditor(whale, whale.details(), whale.details()); open("edit-details");
+        folds("edit-details", () -> a.showEditor(whale, whale.details(), whale.details()));
         List<Store.Book> disc = new ArrayList<>(); for (int i = 1; i <= 4; i++) disc.add(st.byId("disc" + i));
         a.seriesSheet("Discworld", null, disc); open("series");
         a.seriesSubSheet("Discworld", disc); open("series-subtitle");
@@ -73,6 +82,9 @@ public class LooksTest {
         a.confirmDeleteFiles(Collections.singletonList(whale)); open("delete-file");
         whale.opt = 0; a.confirmOptimizeAll(); open("optimize-all");
         whale.opt = 99; a.reportSheet(Arrays.asList(white), new HashSet<>(Arrays.asList("white"))); open("report");
+        Store.Book drm = st.byId("drm"), drac = st.byId("drac"); drm.optReport = "Needs attention: This book has DRM (copy protection)."; drm.attention = "This book has DRM (copy protection)."; drac.optReport = "Already fine";
+        folds("report-of-many", () -> a.reportSheet(Arrays.asList(white, drm, drac, whale), new HashSet<>(Arrays.asList("white"))));
+        a.moreActions(Arrays.asList(white, whale)); open("more-for-two");
         a.showProblem(whale, "Saved in Folio only", "Folio couldn't write the cover into the file. It is kept in Folio, so you see it here, but other apps won't.", "Open Settings, then Linked folders, and tap “Allow changes”.", "SecurityException: write denied"); open("problem");
         done();
     }
@@ -106,7 +118,7 @@ public class LooksTest {
         for (int i = 0; i < 8; i++) { PdfOutline.Item it = new PdfOutline.Item(); it.title = "Section " + (i + 1) + (i == 2 ? ". A rather long heading that needs two lines to fit in the list" : ""); it.page = i * 4; it.depth = i % 3 == 1 ? 1 : 0; p.outline.add(it); }
         p.tocSheet(0); open("contents"); p.tocSheet(1); open("no-bookmarks"); p.tocSheet(2); open("no-highlights");
         Store.Bookmark m = new Store.Bookmark(); m.pos = "11:0"; m.label = "Page 12"; p.book.bookmarks.add(m); p.tocSheet(1); open("bookmarks");
-        p.settingsSheet(); open("settings");
+        folds("settings", p::settingsSheet);
         String[] printed = new String[33]; for (int i = 0; i < 33; i++) printed[i] = i < 12 ? PdfNumbers.roman(i + 1) : String.valueOf(i + 138);
         p.numbers = new PdfNumbers(printed, 33); p.onPage(20, 33); Rig.idle(300); looks.check("printed-number");
         p.tocSheet(0); open("contents-printed-numbers");

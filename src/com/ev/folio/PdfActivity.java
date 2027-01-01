@@ -989,14 +989,22 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.addView(Sheet.title(this, "PDF settings"));
-        c.addView(Sheet.toggleRow(this, "Night mode", "Dark pages with light text", st.pdfNight(), new Sheet.OnToggle() { public void toggled(boolean on) {
+        c.addView(Sheet.toggleRow(this, "Night mode", null, st.pdfNight(), new Sheet.OnToggle() { public void toggled(boolean on) {
             st.put("pdf_night", on);
             pdf.setNight(on);
             ((ImageView) nightBtn.findViewWithTag("icon")).setImageDrawable(new Ic(Ic.MOON, on ? Ui.ACCENT : Ui.TEXT));
         } }));
-        c.addView(Sheet.toggleRow(this, "Auto-crop margins", "Trims white borders so the text is bigger", st.prefs.getBoolean("pdf_crop", false), new Sheet.OnToggle() { public void toggled(boolean on) {
+        c.addView(Sheet.toggleRow(this, "Auto-crop margins", null, st.prefs.getBoolean("pdf_crop", false), new Sheet.OnToggle() { public void toggled(boolean on) {
             st.put("pdf_crop", on);
             pdf.setCrop(on);
+        } }));
+        c.addView(Sheet.choices(this, "Screen stays on", Awake.NAMES, Awake.choice(st), new Sheet.Pick() { public void pick(int i) {
+            st.put("awake", Awake.MINUTES[i]);
+            awake.touched();
+        } }));
+        c.addView(Sheet.choices(this, "Rotation", new String[]{"Auto", "Portrait", "Landscape"}, Math.max(0, Math.min(2, st.prefs.getInt("rotation", 0))), new Sheet.Pick() { public void pick(int i) {
+            st.put("rotation", i);
+            ReaderActivity.applyRotation(PdfActivity.this, st);
         } }));
         c.addView(Sheet.label(this, "Warm tint"));
         LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, -2);
@@ -1005,26 +1013,6 @@ public class PdfActivity extends Activity implements PdfView.Listener, Ui.Floor 
             st.put("warm", v);
             pdf.setWarmth(v / 100f);
         } }), wl);
-        c.addView(Sheet.label(this, "Screen stays on"));
-        for (int i = 0; i < Awake.MINUTES.length; i++) {
-            final int k = i;
-            c.addView(Sheet.choice(this, Awake.MINUTES[i] == 0 ? "Always" : Awake.MINUTES[i] + " minutes after a touch", null, Awake.choice(st) == i, new View.OnClickListener() { public void onClick(View v) {
-                st.put("awake", Awake.MINUTES[k]);
-                awake.touched();
-                Sheet.dismissCurrent();
-            } }));
-        }
-        c.addView(Sheet.label(this, "Rotation"));
-        String[] rot = {"Auto", "Portrait", "Landscape"};
-        int cur = st.prefs.getInt("rotation", 0);
-        for (int i = 0; i < 3; i++) {
-            final int k = i;
-            c.addView(Sheet.choice(this, rot[i], null, cur == i, new View.OnClickListener() { public void onClick(View v) {
-                st.put("rotation", k);
-                ReaderActivity.applyRotation(PdfActivity.this, st);
-                Sheet.dismissCurrent();
-            } }));
-        }
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
         sv.addView(c);

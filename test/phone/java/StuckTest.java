@@ -183,6 +183,77 @@ public class StuckTest {
         LibraryActivity a = Rig.lib().get();
         settings(a, "view", a::viewSheet); settings(a, "settings", a::settingsSheet, "Daily auto-backup");
     }
+    @Test public void pdfSettingsHold() throws Exception {
+        Rig.fonts(); LibraryActivity l = org.robolectric.Robolectric.buildActivity(LibraryActivity.class).get(); Rig.library(l);
+        org.robolectric.android.controller.ActivityController<PdfActivity> c = Rig.start(PdfActivity.class, new android.content.Intent(l, PdfActivity.class).putExtra("id", "pdf")); c.setup();
+        PdfActivity p = c.get(); Rig.edges(p, 0, 0); Rig.idle(900); p.count = 33;
+        settings(p, "pdf settings", p::settingsSheet);
+    }
+
+    static boolean there(String words) { return Rig.find(Sheet.current.panel, v -> v instanceof TextView && v.isShown() && ((TextView) v).getText().toString().startsWith(words)) != null; }
+    static void press(String words) { Rig.click(Rig.find(Sheet.current.panel, v -> v instanceof TextView && v.isShown() && words.contentEquals(((TextView) v).getText()))); Rig.idle(900); }
+
+    /** What is folded away is one tap further, and nothing is missing. */
+    @Test public void foldsOpen() throws Exception {
+        LibraryActivity a = Rig.lib().get();
+        Store st = Store.get(a);
+        a.settingsSheet(); Rig.idle(1200);
+        assertFalse(there("Link a folder"));
+        press("Linked folders"); for (String s : new String[]{"Link a folder", "Unlink"}) assertTrue(s, there(s));
+        press("Backup"); for (String s : new String[]{"Back up now", "Daily auto-backup", "Restore from a backup"}) assertTrue(s, there(s));
+        press("Linked folders"); assertFalse(there("Link a folder"));
+        // the line says what was chosen under it
+        press("Keep originals for Undo"); press("Until I clear");
+        assertEquals(0, st.keepOriginals());
+        assertEquals("Until I clear", ((Sheet.Fold) Rig.find(Sheet.current.panel, v -> v instanceof Sheet.Fold)).value.getText().toString());
+        back(a);
+        a.viewSheet(); Rig.idle(1200);
+        press("More"); for (String s : new String[]{"Filters & shelves", "Re-read all books", "Optimize whole library"}) assertTrue(s, there(s));
+        press("Author"); assertEquals("author", st.prefs.getString("sort2", "")); assertNull(Sheet.current);
+        // choosing one book: More is the book's menu with all of it showing
+        a.startSelection(st.byId("whale")); Rig.idle(900);
+        Rig.click(Rig.find(a.selBottom, v -> v instanceof TextView && "More".contentEquals(((TextView) v).getText()))); Rig.idle(1500);
+        assertFalse(a.selecting);
+        for (String s : new String[]{"Edit details", "Collections", "Hide", "Optimize", "Reload from file", "Delete file from folder"}) assertTrue(s, there(s));
+        back(a);
+    }
+
+    /** A chip dragged by its handle, or moved with a screen reader, stays where it was put. */
+    @Test public void shelfOrder() throws Exception {
+        LibraryActivity a = Rig.lib().get();
+        Store st = Store.get(a);
+        a.shelvesSheet(); Rig.idle(1500);
+        List<String> was = new ArrayList<>(); for (LibraryActivity.Chip c : a.allChips()) was.add(c.key);
+        View grip = Rig.find(Sheet.current.panel, v -> v.getContentDescription() != null && v.getContentDescription().toString().startsWith("Move "));
+        View row = (View) grip.getParent(), deco = a.getWindow().getDecorView();
+        ViewGroup rows = (ViewGroup) row.getParent();
+        int[] at = new int[2]; grip.getLocationInWindow(at);
+        float x = at[0] + grip.getWidth() / 2f, y = at[1] + grip.getHeight() / 2f; int h = row.getHeight();
+        long t = android.os.SystemClock.uptimeMillis();
+        deco.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0));
+        for (int i = 1; i <= 20; i++) {
+            deco.dispatchTouchEvent(MotionEvent.obtain(t, t + i * 16, MotionEvent.ACTION_MOVE, x, y + i * h * 2.2f / 20, 0)); Rig.idle(16);
+            int[] r = new int[2]; row.getLocationInWindow(r);
+            assertEquals("under the finger", y + i * h * 2.2f / 20, r[1] + row.getHeight() / 2f, Ui.dp(12));
+        }
+        deco.dispatchTouchEvent(MotionEvent.obtain(t, t + 400, MotionEvent.ACTION_UP, x, y + h * 2.2f, 0)); Rig.idle(900);
+        assertNotNull("the sheet stays", Sheet.current);
+        assertEquals(2, rows.indexOfChild(row)); assertEquals(0, row.getTranslationY(), 0);
+        List<String> want = new ArrayList<>(was); want.add(2, want.remove(0));
+        List<String> now = new ArrayList<>(); for (LibraryActivity.Chip c : a.allChips()) now.add(c.key);
+        assertEquals(want, now); assertEquals(want, st.strList("chips_order"));
+        // the same with a screen reader, back to the start and no further
+        assertTrue(grip.performAccessibilityAction(android.R.id.button1, null)); assertTrue(grip.performAccessibilityAction(android.R.id.button1, null));
+        assertFalse(grip.performAccessibilityAction(android.R.id.button1, null));
+        assertEquals(was, st.strList("chips_order"));
+        // where Folio opens
+        press("Folio opens on");
+        Sheet.Fold f = (Sheet.Fold) Rig.find(Sheet.current.panel, v -> v instanceof Sheet.Fold);
+        LibraryActivity.Chip last = a.visibleChips().get(a.visibleChips().size() - 1);
+        Rig.click(Rig.find(f.inside, v -> v instanceof TextView && last.label.contentEquals(((TextView) v).getText()))); Rig.idle(900);
+        assertEquals(last.key, st.prefs.getString("chip_default", "")); assertEquals(last.key, a.filterKey);
+        assertTrue(last.label.startsWith(f.value.getText().toString().replace("…", "")));
+    }
     @Test public void pageSettingsHold() throws Exception {
         ReaderActivity r = Rig.reader("epub", null, "");
         Rig.at(r, 0, 5, .2f, 2, 12);

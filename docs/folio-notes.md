@@ -29,6 +29,13 @@ E-reader for Ev's Pixel 10 (GrapheneOS). Package `com.ev.folio`, no internet and
 - 3.4.1: a page turn saves only the place (`Store.savePlace`, `place.json`), not the whole library; the next full save takes it over.
 - 2.2 (sweep): PDFs finish at the end of the last page; library search ignores accents; title sort skips The/A/An and orders numbers naturally (`LibraryActivity.titleCmp`/`fold`); `Store.save()` serializes on the caller and writes on one background thread, keeps `library.json.bak` and sets aside an unreadable index as `library.json.bad-<time>` instead of overwriting it; `BookEdit` allows one file change per book at a time (`BookEdit.BUSY`); Sync never swaps an imported copy that is open in the reader; removing/forgetting a book drops its Undo copies and folds/zoom prefs (`Store.dropExtras`); `Docs.file` temp copies are unique per handle.
 
+## 3.6.0 — quieter screens (Jan 1 2027)
+- Everett picked all eleven from a page of before and after pictures. The rule: one line per thing, no small print, what is needed less often folded away, and nothing lost.
+- `Sheet.Fold` is a line that opens what belongs to it right under it (`put` rows, `set` its value, `open`). `Sheet.choices` is one with a few short choices, `Sheet.rowTo` a line with a word or a chevron at its end, `Sheet.Chips` buttons that wrap. With very large text the value goes under the name.
+- Shelves are dragged by their handle (`LibraryActivity.ShelfDrag`): the neighbour moves, never the row under the finger, or the touch is lost. Screen readers get "Move earlier" and "Move later". It repeats with `postDelayed`, since `postOnAnimation` never ends on the pretend phone.
+- In Edit details the sort names are under "More details", in the order of the authors. One that was never typed follows the name.
+- New sheets with folds go through `LooksTest.folds`, which looks at them closed and open.
+
 ## 3.5.2 — the same screen after switching, bookmarks by screen (Dec 27 2026)
 - `PdfView.pageOffset()` may be below 0: "5:-0.4" is the end of page 4, still at the top of the screen. In the text, read places through `FlowBook.down()`, which says it as a page and a height on it. A bookmark made on the pages is for its whole page (`FlowBook.place()`).
 - The page tells its first letter and the first one after the screen (`onSeen`); `FlowBook.shows()` says whether a bookmark lies between them.

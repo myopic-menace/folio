@@ -78,5 +78,6 @@ public class EverydayTest {
         n.setText("Jane Doe");
         Rig.click(Rig.find(Sheet.current.panel, v -> v instanceof TextView && !(v instanceof EditText) && "Save".equalsIgnoreCase(((TextView) v).getText().toString()))); Rig.settle();
         assertEquals("Jane Doe", b.author); assertEquals(1, b.authors.size());
+        assertEquals("the hidden sort name goes along", "Doe, Jane", b.authors.get(0)[1]);
     }
 }
